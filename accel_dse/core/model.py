@@ -9554,6 +9554,205 @@ def _bill_jais3_7b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.493: Qwen3.5-9B. Qwen3_5MLP is down(act_fn(gate) * up) with hidden_act
+# silu. All 32 main-stack layers, linear and full, use this MLP. The one
+# MTP layer is the same MLP and stays unbound. There is no FP8 twin.
+# Same-width clones stay off this id. The row is outside the front 60.
+_QWEN35_9B = "qwen3.5-9b"
+_QWEN35_9B_GEOM = (4096, 12288, 32, 16, 4, 256)
+_QWEN35_9B_LINEAR = (16, 128, 32, 128, 4)
+_QWEN35_9B_LAYER_TYPES = tuple(
+    "full_attention" if (i + 1) % 4 == 0 else "linear_attention" for i in range(32))
+_QWEN35_9B_ROPE = {
+    "mrope_interleaved": True,
+    "mrope_section": [11, 11, 10],
+    "partial_rotary_factor": 0.25,
+    "rope_theta": 10000000,
+    "rope_type": "default",
+}
+_QWEN35_9B_VISION_DEPTH = 27
+
+
+def _bill_qwen35_9b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.493: bill published Qwen3.5-9B dense silu(gate)*up.
+
+    Qwen3_5MLP.forward (transformers 4.57.0.dev0 modeling_qwen3_5.py) is
+    down_proj(act_fn(gate_proj(x)) * up_proj(x)). hidden_act is silu.
+    ACT2FN["silu"] is x * sigmoid(x). The class does not upcast the
+    product. SiLU stays act and moves before mlp.down. The product is
+    mlp_mul. Width is intermediate_size, not the fused gate_up rows.
+    There is no expert pool. mlp_only_layers is empty, so every main
+    stack layer is this dense MLP. The width is 32 * 12288 = 393,216
+    elements per token. The one MTP layer is the same MLP and stays
+    unbound, so the width does not include it. vec_kind stays empty.
+    product_rule is the existing dense_silu_product id. Block RMSNorm
+    stays on the historical dtype. q/k RMSNorm on the full-attention
+    layers stays off this bill. mRoPE stays on the existing rope op.
+    attn_output_gate is true and output_gate_type is omitted, so the
+    published q projection is already heads * head_dim * 2. That gate
+    stays the existing q GEMM and is not a second product rule. The
+    vision tower's hidden_act is gelu_pytorch_tanh and is not this
+    product. The row stays outside the first 60 catalog rows and is
+    not moved. There is no FP8 twin. Same-width clones are other ids
+    and are not this row.
+    """
+    if spec.id != _QWEN35_9B:
+        raise ValueError("qwen35 9b id is not the published row")
+    if c.get("model_type") != "qwen3_5_text":
+        raise ValueError("qwen35 9b model_type is not qwen3_5_text")
+    if c.get("architectures") != ["Qwen3_5ForConditionalGeneration"]:
+        raise ValueError("qwen35 9b architecture is not qwen3_5")
+    if c.get("transformers_version") != "4.57.0.dev0":
+        raise ValueError("qwen35 9b transformers_version is not 4.57.0.dev0")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("qwen35 9b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("qwen35 9b swiglu_limit is set")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "n_shared_experts",
+                "shared_expert_intermediate_size"):
+        if c.get(key):
+            raise ValueError("qwen35 9b moe key is set")
+    if c.get("mlp_only_layers") != []:
+        raise ValueError("qwen35 9b mlp_only_layers is not empty")
+    if "output_gate_type" in c:
+        raise ValueError("qwen35 9b output_gate_type is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("qwen35 9b partial_rotary_factor is set")
+    if "language_model_only" in c:
+        raise ValueError("qwen35 9b language_model_only is set")
+    if c.get("attention_bias") is not False:
+        raise ValueError("qwen35 9b attention_bias is not false")
+    if c.get("attention_dropout") not in (0, 0.0):
+        raise ValueError("qwen35 9b attention_dropout is not 0")
+    if c.get("attn_output_gate") is not True:
+        raise ValueError("qwen35 9b attn_output_gate is not true")
+    if c.get("tie_word_embeddings") is not False:
+        raise ValueError("qwen35 9b tie_word_embeddings is not false")
+    if c.get("rms_norm_eps") != 1e-6:
+        raise ValueError("qwen35 9b rms_norm_eps is not 1e-6")
+    if c.get("mamba_ssm_dtype") != "float32":
+        raise ValueError("qwen35 9b mamba_ssm_dtype is not float32")
+    if c.get("dtype") != "bfloat16" or c.get("torch_dtype") not in (None, "bfloat16"):
+        raise ValueError("qwen35 9b dtype is not bfloat16")
+    if c.get("full_attention_interval") != 4:
+        raise ValueError("qwen35 9b full_attention_interval is not 4")
+    if tuple(c.get("layer_types") or ()) != _QWEN35_9B_LAYER_TYPES:
+        raise ValueError("qwen35 9b layer_types is not 3 linear then 1 full")
+    if c.get("rope_parameters") != _QWEN35_9B_ROPE:
+        raise ValueError("qwen35 9b rope_parameters is not mrope")
+    if c.get("mtp_num_hidden_layers") != 1:
+        raise ValueError("qwen35 9b mtp is not one")
+    if c.get("mtp_use_dedicated_embeddings") is not False:
+        raise ValueError("qwen35 9b mtp embeddings are dedicated")
+    if c.get("vocab_size") != 248320:
+        raise ValueError("qwen35 9b vocab_size is not 248320")
+    if c.get("eos_token_id") != 248044:
+        raise ValueError("qwen35 9b eos_token_id is not 248044")
+    if "bos_token_id" in c or "pad_token_id" in c:
+        raise ValueError("qwen35 9b token ids are set")
+    if c.get("max_position_embeddings") != 262144:
+        raise ValueError("qwen35 9b max_position_embeddings is not 262144")
+    if c.get("use_cache") is not True:
+        raise ValueError("qwen35 9b use_cache is not true")
+    vision = c.get("vision_config")
+    if not isinstance(vision, dict) or vision.get("hidden_act") != "gelu_pytorch_tanh":
+        raise ValueError("qwen35 9b vision hidden_act is not gelu")
+    if vision.get("depth") != _QWEN35_9B_VISION_DEPTH:
+        raise ValueError("qwen35 9b vision depth is not 27")
+    if vision.get("deepstack_visual_indexes") != []:
+        raise ValueError("qwen35 9b vision deepstack is set")
+    if vision.get("out_hidden_size") != 4096:
+        raise ValueError("qwen35 9b vision out hidden is not 4096")
+    h, inter, depth, heads, hkv, hd = _QWEN35_9B_GEOM
+    nk, dk, nv, dv, kern = _QWEN35_9B_LINEAR
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads"), c.get("head_dim")) != (
+            h, inter, depth, heads, hkv, hd):
+        raise ValueError("qwen35 9b geometry is not the published row")
+    if (c.get("linear_num_key_heads"), c.get("linear_key_head_dim"),
+            c.get("linear_num_value_heads"), c.get("linear_value_head_dim"),
+            c.get("linear_conv_kernel_dim")) != (nk, dk, nv, dv, kern):
+        raise ValueError("qwen35 9b linear geometry is not the published row")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("qwen35 9b quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.fmt("lin_ba").fmt != "bf16"
+            or spec.kv_fmt != "bf16"):
+        raise ValueError("qwen35 9b dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("qwen35 9b depth is not num_hidden_layers")
+    if len(spec.mtp_layers) != 1:
+        raise ValueError("qwen35 9b mtp is not one")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("qwen35 9b final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers) or spec.mtp_layers[0].vec_kind:
+        raise ValueError("qwen35 9b vec_kind is already set")
+    if spec.hidden != h:
+        raise ValueError("qwen35 9b geometry is not the published row")
+    qkv_n = 2 * nk * dk + nv * dv
+    for i, L in enumerate(spec.layers):
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != inter or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("qwen35 9b mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("qwen35 9b mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * inter or down.k != inter or down.n != h:
+            raise ValueError("qwen35 9b mlp is not gate_up then down")
+        if (i + 1) % 4 == 0:
+            if (L.core is None or L.core.kind != "gqa" or L.core.n_q != heads
+                    or L.core.n_kv != hkv or L.core.qk_dim != hd or L.core.v_dim != hd
+                    or L.core.window is not None):
+                raise ValueError("qwen35 9b attention is not gqa head_dim")
+            if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+                raise ValueError("qwen35 9b attention is not q k v o")
+            q, k, v, o = L.attn_linears
+            if (q.k != h or q.n != heads * hd * 2 or k.n != hkv * hd or v.n != hkv * hd
+                    or o.k != heads * hd or o.n != h or q.n == h):
+                raise ValueError("qwen35 9b q width is not heads times head_dim times 2")
+            if L.misc_params != 2 * h + 2 * hd:
+                raise ValueError("qwen35 9b qk norm width is not head_dim")
+        else:
+            if (L.core is None or L.core.kind != "linear" or L.core.lin != "gdn"
+                    or L.core.n_state_heads != nv or L.core.state_dk != dk
+                    or L.core.state_dv != dv or L.core.conv_kernel != kern
+                    or L.core.lin_chunk != 64 or L.core.conv_channels != qkv_n):
+                raise ValueError("qwen35 9b linear attention is not gated deltanet")
+            if [ln.name for ln in L.attn_linears] != ["lin_qkv", "lin_z", "lin_ba", "lin_out"]:
+                raise ValueError("qwen35 9b linear attention is not qkv z ba out")
+            qkv, z, ba, out = L.attn_linears
+            if (qkv.k != h or qkv.n != qkv_n or z.n != nv * dv or ba.n != 2 * nv
+                    or out.k != nv * dv or out.n != h):
+                raise ValueError("qwen35 9b linear attention is not qkv z ba out")
+            if L.misc_params != qkv_n * kern + 2 * nv + dv + 2 * h:
+                raise ValueError("qwen35 9b linear misc is not the published row")
+    mtp = spec.mtp_layers[0]
+    if mtp.product_rule or mtp.vec_kind:
+        raise ValueError("qwen35 9b mtp is already tagged")
+    if (mtp.ffn.kind != "dense" or not mtp.ffn.gated or mtp.ffn.d_ff != inter
+            or [ln.name for ln in mtp.ffn_linears] != ["gate_up", "down"]):
+        raise ValueError("qwen35 9b mtp is not the dense mlp")
+    note = (
+        "0.493: Qwen3.5-9B MLP is down(silu(gate) * up). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "Block RMSNorm stays on the historical dtype. "
+        "q/k RMSNorm stays off this bill. mRoPE stays on the existing rope op. "
+        "The attention output gate stays the existing q GEMM. "
+        "The vision tower stays gelu_pytorch_tanh. "
+        "The MTP layer stays unbound. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -9612,6 +9811,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("jais3 7b product rule is not dense_silu_product")
         return _bill_jais3_7b_product(spec, c)
+    if spec.id == _QWEN35_9B:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("qwen35 9b product rule is not dense_silu_product")
+        return _bill_qwen35_9b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 

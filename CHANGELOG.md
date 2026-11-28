@@ -6,6 +6,26 @@
 
 
 
+## [0.493.0] — 2026-11-28
+
+### Qwen3.5-9B 按发布的稠密 SwiGLU 相乘入账
+
+- **选择。** 0.492 入账的是 Jais-3-7B 和 Jais-3-7B-FP8 的稠密 `silu(gate)*up`，每个 token `36 * 12288 = 442,368`，规则是已经存在的 `dense_silu_product`。那一笔记下的下一条更小的诚实单规则是 `qwen3.5-9b`，主栈 `32 * 12288 = 393,216`。这一笔只入账这一行。没有官方 FP8 孪生，不另开目录行。核对的是仓库里的 `Qwen/Qwen3.5-9B`（`transformers_version` 4.57.0.dev0，没有 `auto_map`）。外层架构是 `Qwen3_5ForConditionalGeneration`，文本 `model_type` 是 `qwen3_5_text`。`Qwen3_5MLP.forward` 是 `down_proj(act_fn(gate_proj(x)) * up_proj(x))`。`hidden_act` 是 `silu`，`ACT2FN["silu"]` 是 `x * sigmoid(x)`。类本身不升精度。`mlp_only_layers` 是空，没有专家键，所以 32 层主栈（24 层线性注意力加 8 层全注意力）都是这一份稠密 MLP。宽度按主栈计，不把那一层 MTP 算进去。`qwen3.5-9b` 是第 185 行（下标 184），在前 60 条之外，这一笔不挪。同一宽度的克隆（`startlux-decision-v1-9b`、`startlux-decision-v1.1-9b-instant`、`startlux-decision-v1.1-9b-autothink`、`microsoft-decision-1`、`mai-gym-9b`、`ornith-1.5-9b`、`ornith-1.0-9b`、`flux-3-image-klein-pup`）不是这个 id，不入账。`jais3_swiglu` 仍只含 32B 两行。比 393,216 大、但不能记成这一次相乘的，仍放过：`glm-4.5` / `glm-4.6` 一次要三条规则；`gemma-4-e4b` 的激活是 `gelu_pytorch_tanh`；`gpt-oss-120b` 有 `swiglu_limit` 7。下一条更小的诚实单规则是 `jais-3-3.7b` 和 `jais-3-3.7b-fp8`，稠密 GQA，没有 MTP，`36 * 10240 = 368,640`。
+- **入账。** 没有新的 `vec_kind`，没有新的 `_tag_*_swiglu_vectors`，也没有新的 `ir.py` elif。层上的 `vec_kind` 保持为空。`product_rule` 指向已经存在的 `dense_silu_product`。这个 id 加进 `vector_rules.UNBOUND_PRODUCT_RULES`。SiLU 仍叫 `act`，`a_fmt` 跟随 `act_fmt`，挪到 `mlp.down` 之前。相乘是 `mlp_mul`，宽度是 `intermediate_size`。`sfu` 是 0，FLOPs 是 0。块 RMSNorm 仍走历史 dtype。q/k RMSNorm、mRoPE 不在这一笔里。`attn_output_gate` 是 true，`output_gate_type` 没有写，q 宽已经是 `16 * 256 * 2`。这个门仍是现有的 q GEMM，不是第二条 `product_rule`。视觉塔的 `hidden_act` 仍是 `gelu_pytorch_tanh`。那一层 MTP 是同一份 MLP，`product_rule` 保持为空。`params()` 是 8,953,803,264，`rel_err` 是 0。打标不改参数，也不改 `stored_w`。身份或这份几何对不上时拒绝。
+- **默认窗口。** 提示长度 4096。32 层主栈，隐藏 4096，inner 12288。顺序是 `mlp.gate_up`、`act`、`mlp_mul`、`mlp.down`。`mlp_mul` 的 `vec` 是 `4096 * 12288`，`a_fmt` 是 bf16。32 层都有这一次相乘，MTP 没有。32 层 FFN GEMM 之和是 39.582418599936 TFLOP，和清掉 `product_rule` 之后相同。100T 向量通道是 `4 * 56 * 16 = 3584`，频率 1 GHz。预填充 4096 的 batch 1 增量是 `4096 * 393,216 / (3584 * 1e9) = 0.000449389714` s，batch 2 是 0.000898779429 s。一个 token 是 0.000000109714 s。LPDDR os 预填充从 0.630669939207 / 1.238023272173 s 变成 0.631119328922 / 1.238922051601 s。`round(tick, 1)` 仍是 0.6 / 1.2 s，仍是 MAC，放得下（64 GiB）。HBM3E os、LPDDR reconf、HBM3E reconf 的增量相同，0.1 s 档不变。LPDDR 解码的 tick 逐位相同，仍是 DRAM，仍是 0.1 s。HBM3E os 解码 batch 1 的增量是一个 token 的相乘，`round(tick, 1)` 仍是 0.0 s。HBM3E reconf 解码逐位相同，仍是 DRAM。HBM3E os、TP 1 / 2 / 4 / 8 的预填充增量按卡均分，`round(tick, 1)` 仍是 0.6 / 0.3 / 0.2 / 0.1 s。H100-like（向量通道 16384，频率 1.83 GHz）、默认 HBM3、reconf、预填充 8192 从 0.127186536541 s 变成 0.127293972607 s，增量 0.000107436066 s，等于 `8192 * 393,216 / (16384 * 1.83e9)`，仍是 0.1 s，仍是 MAC，放得下（80 GiB）。请求 fp8 只改 `act` 和 `mlp_mul` 的 `a_fmt`，元素时间不变，权重仍是 bf16。测过的窗口里没有 0.1 s 改档。
+- **指纹。** 这一行在前 60 条之外。含 V4 的 stage 仍是 `f54f33dfa13cdd41`。默认 pipe 仍是 `e690d8b4df648f44`。去掉 DeepSeek-V4 之后 stage 仍是 `5c058c9ed0f8f61e`，pipe 仍是 `8b2b2628ae241327`。没有重基线。
+- **不改。** 不新写激活种类，不新写 `vec_kind`，不新写 `product_rule`。不改 GEMM 的名字、形状和 FLOPs。不把任何行挪进前 60 条。不放宽 0.482–0.492 的门，也不把这一行加进 `jais3_swiglu`。`glm-4.5`、`glm-4.6` 仍不入账，也不复用 `glm5_swiglu`。`jais-3-32b` 和 `jais-3-32b-fp8` 仍是 `jais3_swiglu`。`jais-3-7b`、`jais-3-7b-fp8`、`qwen3.8-27b`、`llama-3.1-8b` 和 `mistral-7b` 仍是 `dense_silu_product`。同一宽度的克隆、`qwen3-30b-a3b`、`qwen3-vl-30b-a3b`、`minimax-m3`、`mimo-v2.6-pro`、`jais-3-3.7b` 和 `jais-3-3.7b-fp8` 的 `product_rule` 仍是空。前 60 条的末尾仍是 `wan2.1-14b` 和 `wan2.1-1.3b`。不改 `docs/MODEL.md`。0.136 的 kernel floor 探针原来按每层 5 个向量核计。`dense_silu_product` 的 `mlp_mul` 是第 6 个，这个差从 0.491 入账 Llama-3.1-8B 起就在。这一笔只把探针改成 6，不改那一行的规则。
+- **未纳入：**
+  - **MTP。** 一层，MLP 与主栈相同。`product_rule` 仍是空。宽度不含这一层。
+  - **视觉塔。** `hidden_act` 是 `gelu_pytorch_tanh`。不是这一次的 `silu(gate)*up`。
+  - **注意力输出门。** 仍是现有的两倍 q GEMM。不是第二条规则。
+  - **q/k RMSNorm 和 mRoPE。** 仍走历史算子。
+  - **`glm-4.5` / `glm-4.6`。** 一次要三条规则。仍不入账。
+  - **`jais-3-3.7b` / `jais-3-3.7b-fp8`。** 下一条更小的诚实单规则。稠密 GQA，没有 MTP，宽度 368,640。`product_rule` 仍是空。`jais3_swiglu` 仍不包含它们。
+  - **同一宽度的克隆。** 不入账。
+  - **`gemma-4-e4b`、`gpt-oss-120b`。** 不是这一次的 `silu(gate)*up`。
+  - **0.482–0.492 已经入账的行。** 不重做。
+
 ## [0.492.0] — 2026-11-06
 
 ### Jais-3-7B 与 Jais-3-7B-FP8 按发布的稠密 SwiGLU 相乘入账

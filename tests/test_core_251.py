@@ -4,6 +4,7 @@ NVFP4, two Qwen3.5 fine-tunes merged into the same-architecture entries, Muse NV
 import json
 import math
 import sys
+from dataclasses import replace
 sys.path.insert(0, ".")
 from accel_dse.core import catalog as C
 from accel_dse.core.evaluate import evaluate
@@ -79,8 +80,12 @@ def test_merged_same_architecture_and_nvfp4():
     assert m["flux-3-image-klein-pup"]["merged_into"] == "qwen3.5-9b" and not m["userrepgen-4b"]["decision"]
     for a, b in (("userrepgen-4b", "startlux-decision-v1-4b"), ("flux-3-image-klein-pup", "qwen3.5-9b")):
         x, y = C.get_model(a), C.get_model(b)
-        assert x.layers == y.layers and x.hidden == y.hidden and x.vocab == y.vocab
+        # 0.493 bills qwen3.5-9b only. The merged fine-tune stays unbound.
+        bare = lambda spec: tuple(replace(L, product_rule="") for L in spec.layers)
+        assert bare(x) == bare(y) and x.hidden == y.hidden and x.vocab == y.vocab
         assert not x.mtp_layers and y.mtp_layers                       # fine-tunes ship no MTP head
+    pup, base = C.get_model("flux-3-image-klein-pup"), C.get_model("qwen3.5-9b")
+    assert pup.layers[0].product_rule == "" and base.layers[0].product_rule == "dense_silu_product"
     assert m["hy-memory-30b-a3b"]["provider"] == "tencent" and m["flux-3-image-klein"]["provider"] == "bfl"
     s, s8 = C.get_model("step-5-preview-nvfp4"), C.get_model("step-5-preview")
     assert s.layers == s8.layers and dict(s.formats)["expert"].fmt == "nvfp4" and dict(s8.formats)["expert"].fmt == "fp8"

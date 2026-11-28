@@ -24,8 +24,9 @@ def test_tile_io_not_on_attention():
 def test_kernel_vec_counts_vector_kernels():
     C = X.candidate_variant()
     s = _dec(X.kfloor_variant(C)).stages[0].time.t_sync
-    # 32 layers × (6 GEMMs + 1 attention + 5 vector kernels) × 2 µs + head / embed kernels
-    assert 32 * 12 * 2e-6 <= s < 32 * 12 * 2e-6 + 20e-6
+    # 32 layers × (6 GEMMs + 1 attention + 6 vector kernels) × 2 µs + head / embed kernels.
+    # dense_silu_product adds mlp_mul, so the vector count is 6.
+    assert 32 * 13 * 2e-6 <= s < 32 * 13 * 2e-6 + 20e-6
     assert Chip().kernel_vec is False
 
 
