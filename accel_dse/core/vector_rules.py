@@ -403,6 +403,12 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # This does not extend jais3_swiglu. That allowlist is the 32B rows.
     "jais-3-7b": RULE_DENSE,
     "jais-3-7b-fp8": RULE_DENSE,
+    # 0.493: Qwen3.5-9B dense MLP. vec_kind stays empty.
+    # Qwen3_5MLP is down(act_fn(gate) * up). 32 * 12288 = 393,216.
+    # The one MTP layer is the same MLP and stays unbound.
+    # The row stays outside the front 60 (index 184).
+    # There is no FP8 twin. Same-width clones stay off this table.
+    "qwen3.5-9b": RULE_DENSE,
 }
 
 
