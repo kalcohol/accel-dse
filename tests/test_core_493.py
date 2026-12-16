@@ -6,6 +6,8 @@ main-stack MLP width. The one MTP layer stays unbound. Block RMSNorm,
 q/k RMSNorm, mRoPE, the attention output gate, and the vision tower
 stay on the historical path. No new vec_kind. Same-width clones stay
 unbound. glm-4.5 / glm-4.6 stay unbound. jais3_swiglu stays the 32B rows.
+0.494 bills jais-3-3.7b and jais-3-3.7b-fp8, so this test no longer
+treats those rows as unbound.
 """
 from __future__ import annotations
 
@@ -189,8 +191,7 @@ def test_qwen35_9b_bills_dense_product_by_existing_rule():
                 "startlux-decision-v1-9b", "startlux-decision-v1.1-9b-instant",
                 "startlux-decision-v1.1-9b-autothink", "microsoft-decision-1",
                 "mai-gym-9b", "ornith-1.5-9b", "ornith-1.0-9b", "flux-3-image-klein-pup",
-                "minimax-m3", "mimo-v2.6-pro", "jais-3-3.7b", "jais-3-3.7b-fp8",
-                "llama-3.2-3b"):
+                "minimax-m3", "mimo-v2.6-pro", "llama-3.2-3b"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
         assert other.layers[0].product_rule == ""
@@ -204,7 +205,7 @@ def test_qwen35_9b_bills_dense_product_by_existing_rule():
     assert get_model("jais-3-32b").vec_kind == "jais3_swiglu"
     assert get_model("jais-3-32b").layers[0].product_rule == ""
     assert get_model("jais-3-32b-fp8").vec_kind == "jais3_swiglu"
-    smaller = get_model("jais-3-3.7b")
+    smaller = get_model("olmo-3-7b-think")
     skipped = _apply_unbound_product_rule(smaller, _tc(load_release(smaller.hf_id)["config"]))
     assert skipped is smaller
     clone = get_model("startlux-decision-v1-9b")
