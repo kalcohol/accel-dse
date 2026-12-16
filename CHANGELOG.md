@@ -6,6 +6,57 @@
 
 
 
+## [0.505.0] — 2026-12-16
+
+### Granite-Speech-5.0-2B 按发布的稠密 SwiGLU 相乘入账
+
+`ibm-granite/granite-speech-5.0-2b`（目录第 148 行，`entries()` 下标 147，前 60 行之外）。外层 `model_type` 是 `granite_speech`，`architectures` 是 `GraniteSpeechForConditionalGeneration`，`transformers_version` 是 `4.57.0`。`GraniteSpeechForConditionalGeneration` 用 `AutoModelForCausalLM.from_config(text_config)` 建语言模型，文本 `model_type` 是 `granite`，`architectures` 是 `GraniteForCausalLM`。`_tc` 把 `text_config` 盖到外层之后，入账看到的是 `model_type=granite`。核对的是 transformers v4.57.0 `modeling_granite.py` 的 `GraniteMLP.forward`：`down_proj(act_fn(gate_proj(x)) * up_proj(x))`，`hidden_act` 是 `silu`。`ACT2FN["silu"]` 是 `x * sigmoid(x)`。类里不把乘积升精度。40 层，`d_ff` 是 4096，宽度 `40 * 4096 = 163,840`。`hidden_size` 是 2048，注意力头 16 / 4，`head_dim` 由 `2048 / 16 = 128` 推出，发布 JSON 不写 `head_dim`。q 宽等于 hidden。`mlp_bias` 是 false，`attention_bias` 是 false，`attention_dropout` 是 0。`dtype` 是 `bfloat16`，配置里没有 `torch_dtype`。`rms_norm_eps` 是 1e-5。`rope_scaling` 正好是 `{factor: 4.0, original_max_position_embeddings: 4096, rope_type: "yarn"}`，`rope_theta` 是 10000。没有 `rope_parameters`，没有 `layer_types`，没有 `swiglu` / `clamp`，没有专家键。词表 100353，bos / eos 都是 100257，pad 是 100256，`max_position_embeddings` 是 16384，`use_cache` 是 true。`tie_word_embeddings` 在外层，是 false。文本 `_name_or_path` 是 `ibm-granite/granite-4.0-1b-base`，`initializer_range` 是 0.1。`audio_token_index` 是 100352，`downsample_rate` 是 5，`window_size` 是 15，`has_lora_adapter` 是 false。
+
+`residual_multiplier` 是 0.22。`GraniteDecoderLayer.forward` 在注意力之后和 `GraniteMLP` 返回之后各做一次 `residual + hidden_states * residual_multiplier`。这个标量不在 `GraniteMLP.forward` 里面。`attention_multiplier` 是 0.0078125，是 `GraniteAttention` 的 softmax scale。`embedding_multiplier` 是 12，乘在 `GraniteModel` 的 `inputs_embeds` 上。`logits_scaling` 是 8，用来除 `lm_head` 的 logits。这三项都不是这次相乘。
+
+编码器 `model_type` 是 `granite_speech_encoder`（16 层，hidden 1024，`output_dim` 348）。投影器是 `blip_2_qformer`，`hidden_act` 是 `gelu`，`encoder_hidden_size` 是 1024。语音塔不走这一次相乘。没有 MTP，没有量化，没有 FP8 孪生。`params()` 是 1,837,275,136，相对误差 0。发布 `bytes_llm` 是 3,674,550,272 字节（3.422192 GiB）。`bytes_total` 是 4,626,414,392（4.308684 GiB）。视觉参数 475,866,460。`evaluate` 的 `stored_w` 是 3,674,546,176 字节，比 `bytes_llm` 少 4,096 字节，正好是最后一份 RMSNorm（hidden 2048，bf16）。块范数已经在 `misc_params` 里。打标前后 `stored_w` 相同。
+
+`vec_kind` 保持空。不打已有的 `granite` 标签。那个标签会把 RMSNorm 记成 fp32，这一笔不这样做。`UNBOUND_PRODUCT_RULES["granite-speech-5.0-2b"]` 是已有的 `dense_silu_product`。表从 30 条到 31 条。不新增 `vec_kind`，也不新增 `product_rule`。同宽克隆 `granite-speech-4.1-2b-plus`（下标 148，同样 `40 * 4096 = 163,840`）不进这张表，也不打标。目录里没有另一行稠密门控 MLP 是这个宽度。`glm-4.5` / `glm-4.6` 的 Phase C 与 `glm5_swiglu` 不动。
+
+#### 入账
+
+主栈 40 层各加一个 `mlp_mul`。SiLU 仍叫 `act`，挪到 `mlp.down` 前面。`mlp_mul` 的 `vec` 是 `tokens * 4096`，`sfu` 是 0，FLOPs 是 0，`a_fmt` 跟 `act` 的 `a_fmt`。`mlp.gate_up`、`mlp.down` 的名字、形状、FLOPs 不变。顺序是 `mlp.gate_up`、`act`、`mlp_mul`、`mlp.down`。未打标时是 `mlp.gate_up`、`mlp.down`、`act`。向量差等于 `mlp_mul.vec`，SFU 差是 0。prompt 4096、batch 1 时每层向量差是 `4096 * 4096`，40 层合计等于宽度 163,840。已有的 `residual` 仍是 `tokens * hidden * 2`，`a_fmt` 仍是 bf16，不把 0.22 折进 `mlp_mul`。TP 2 / 4 / 8 时 `mlp_mul.vec` 与 `mlp.down` 的 K 按卡均分（4096 能被 8 整除）。请求级 `act_fmt=fp8` 把 `act` 和 `mlp_mul` 的 `a_fmt` 改成 fp8，权重仍是 bf16，norm 和 `residual` 仍是 bf16。`product_rule` 只写在主栈层上。语音算子名字和形状不变，里面没有 `mlp_mul`。
+
+门：id 必须是 `granite-speech-5.0-2b`，规则必须是 `dense_silu_product`。几何、RoPE、词表、四个标量、编码器、投影器、格式（act / mlp / attn / embed / lm_head / kv 都是 bf16）、`vec_kind` 为空、没有 MTP、`readout_rows` 是 0、每层都是稠密门控且 `gate_up` 后接 `down`、注意力是因果 GQA、q 宽等于 hidden、`misc_params` 是 `2 * 2048`。语音塔必须在。任一不符就拒绝，发布行保持未打标。
+
+#### 默认窗口
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。映射 `os` 与 `reconf`。默认内存是 LPDDR（`lpddr5x_4x64_8533_16g`，64 GiB）。HBM3E 用 `hbm3e_4s_8h24g_9200`（96 GiB）。H100-like 用默认 HBM3（`hbm3_5s_8h16g_5234`，80 GiB），映射 `reconf`，预填充 8192。元素时间按全部暴露在关键路径上：预填充 batch 1、prompt 4096 是 `4096 * 163840 / (3584 * 1e9) = 0.000187245714` 秒；batch 2 是两倍 `0.000374491429` 秒；单 token 是 `0.000000045714` 秒；H100-like 8192 是 `8192 * 163840 / (16384 * 1.83e9) = 0.000044765027` 秒。这一行是稠密 GEMM，预填充增量与元素时间逐位相同。
+
+实测（打标减未打标，`tick`）：
+
+- LPDDR `os` 预填充 batch 1：0.160261927858 → 0.160449173572，差 0.000187245714，MAC / MAC，都放得下。`round(tick, 1)` 都是 0.2。
+- LPDDR `os` 预填充 batch 2：0.312984227859 → 0.313358719287，差 0.000374491429。`round` 都是 0.3。
+- LPDDR `os` 解码 batch 1 与 batch 2：逐位相同（DRAM 绑定），差 0。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 1：0.158454397342 → 0.158641643057，差 0.000187245714。`round` 都是 0.2。
+- HBM3E `os` 预填充 batch 2：0.311094010685 → 0.311468502113，差 0.000374491429。`round` 都是 0.3。
+- HBM3E `os` 解码 batch 1：0.002057551836 → 0.002057597551，差 0.000000045714。六位小数都是 0.002058。`round` 都是 0.0。
+- HBM3E `os` 解码 batch 2：0.002275671365 → 0.002275762794，差 0.000000091429。六位小数都是 0.002276。
+- LPDDR `reconf` 预填充 batch 1：0.150288096278 → 0.150475341992，差 0.000187245714。`round` 都是 0.2。
+- LPDDR `reconf` 预填充 batch 2：0.298506076514 → 0.298880567943，差 0.000374491429。`round` 都是 0.3。
+- LPDDR `reconf` 解码 batch 1 与 batch 2：逐位相同。
+- HBM3E `reconf` 预填充 batch 1：0.148363653624 → 0.148550899338，差 0.000187245714。`round` 都是 0.1。
+- HBM3E `reconf` 预填充 batch 2：0.296498947202 → 0.296873438630，差 0.000374491429。`round` 都是 0.3。
+- HBM3E `reconf` 解码 batch 1 与 batch 2：逐位相同（DRAM）。
+- HBM3E `os` 预填充 batch 1、TP 1 / 2 / 4 / 8 的增量按卡均分：0.000187245714、0.000093622857、0.000046811429、0.000023405714。`round` 分别是 0.2 / 0.1 / 0.0 / 0.0，打标前后不变。
+- H100-like、默认 HBM3、`reconf`、预填充 8192：0.036427920314 → 0.036472685341，差 0.000044765027。`round` 都是 0.0。
+- 请求级 fp8、LPDDR `os` 预填充 batch 1：差仍是 0.000187245714。权重 `stored_w` 不变。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。目录仍是 388 行，前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。不重排、不重基线。
+
+#### 不改
+
+不改 GEMM 名字和 FLOPs。不改 `vec_kind`。不把同宽克隆写进 `UNBOUND_PRODUCT_RULES`。不改 `glm-4.5` / `glm-4.6`。不改 `README.md` / `README.en.md`。
+
+#### 未纳入
+
+`granite-speech-4.1-2b-plus` 仍未打标。它的文本 `dtype` 是 float32，外层是 `granite_speech_plus`，`transformers_version` 是 5.19.0，`tie_word_embeddings` 是 true，`max_position_embeddings` 是 4096，编码器是 `granite_speech_plus_encoder`。`granite-speech-5.0-470m-turboctc` 只有编码器，没有 granite 语言模型。`granite-4.1` / `granite-4.2` 仍走原来的 `granite` 标签。编码器里的 SiLU、GLU、0.5 残差，以及 Q-Former 的 GELU，仍走原来的语音算子。`residual_multiplier`、`attention_multiplier`、`embedding_multiplier`、`logits_scaling` 不另计。`glm-4.5` / `glm-4.6` 仍是三条既有规则，不是 `glm5_swiglu`。
+
 ## [0.504.0] — 2026-12-16
 
 ### Intern-Decision-4B 按发布的稠密 SwiGLU 相乘入账
