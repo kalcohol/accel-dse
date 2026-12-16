@@ -6,6 +6,53 @@
 
 
 
+## [0.508.0] — 2026-12-16
+
+### Intern-Decision-0.8B 按发布的稠密 SwiGLU 相乘入账
+
+`internlm/Intern-Decision-0.8B`（目录第 147 行，`entries()` 下标 146，前 60 行之外）。外层 `model_type` 是 `qwen3_5`，`architectures` 是 `Qwen3_5ForConditionalGeneration`，`transformers_version` 是 `4.57.0.dev0`。`_tc` 把 `text_config` 盖到外层之后，入账看到的是 `model_type=qwen3_5_text`。核对的是 transformers `modeling_qwen3_5.py` 的 `Qwen3_5MLP.forward`：`down_proj(act_fn(gate_proj(x)) * up_proj(x))`，`hidden_act` 是 `silu`。`ACT2FN["silu"]` 是 `x * sigmoid(x)`。类里不把乘积升精度。发布配置记的就是这份类。24 层，`d_ff` 是 3584，宽度 `24 * 3584 = 86,016`。`hidden_size` 是 1024，注意力头 8 / 2，`head_dim` 是 256。线性层是 `(num_key_heads=16, key_head_dim=128, num_value_heads=16, value_head_dim=128, conv_kernel=4)`。`layer_types` 是每 4 层里 3 层 `linear_attention`、1 层 `full_attention`（`full_attention_interval` 是 4）：18 层线性、6 层全注意力。`attn_output_gate` 是 true，全注意力的 q 宽是 `8 * 256 * 2 = 4096`，不是 hidden 1024。`tie_word_embeddings` 是 true。`dtype` 是 `bfloat16`，扁平配置里没有 `torch_dtype`。`rms_norm_eps` 是 1e-6，`mamba_ssm_dtype` 是 `float32`。`attention_bias` 是 false，`attention_dropout` 是 0。`mlp_only_layers` 是空列表。没有 `output_gate_type`，没有顶层 `partial_rotary_factor`（它在 `rope_parameters` 里），没有 `swiglu` / `clamp`，没有专家键。`rope_parameters` 正好是 `{mrope_interleaved: true, mrope_section: [11, 11, 10], partial_rotary_factor: 0.25, rope_theta: 10000000, rope_type: "default"}`。词表 248320，eos 248044，没有 bos / pad，`max_position_embeddings` 是 262144，`use_cache` 是 true。视觉塔：depth 12，hidden 768，`out_hidden_size` 1024，`hidden_act` 是 `gelu_pytorch_tanh`，`model_type` 是 `qwen3_5`，`deepstack_visual_indexes` 是空。配置写了 `mtp_num_hidden_layers = 1` 且 `mtp_use_dedicated_embeddings` 是 false，但 `params_mtp` 是 0，`from_release` 丢掉 MTP，建成的行 `mtp_layers` 是空。没有量化，没有 FP8 孪生。`params()` 是 752,393,024，相对误差 0。发布 `bytes_llm` 是 1,504,791,232 字节（1.401446 GiB），`bytes_total` 是 1,705,977,024（1.588815 GiB）。视觉参数 100,592,896，bf16，正好是两者之差。`n_tensors` 是 473。`evaluate` 的 `stored_w` 是 1,504,784,574.908821 字节（1.401440 GiB），比 `bytes_llm` 少 6,657.091179 字节，来自 attn / norm 里已有的 fp32 桶按平均位宽折算。打标前后 `stored_w` 相同。
+
+`vec_kind` 保持空。`UNBOUND_PRODUCT_RULES["intern-decision-0.8b"]` 是已有的 `dense_silu_product`。表从 33 条到 34 条。不新增 `vec_kind`，也不新增 `product_rule`。同宽 `24 * 3584 = 86,016` 的克隆不进这张表，也不打标：`startlux-decision-v1-0.8b`（下标 189）、`startlux-decision-v1.1-0.8b-instant`（下标 198）、`ovisocr3`（下标 317）、`sage-decision-1.5-0.8b`（下标 368）。另一组数字相同的 `28 * 3072 = 86,016` 也不进这张表：`qwen3-asr-0.6b`（下标 228）、`fun-asr-nano-2512`（下标 252）、`qwen3-tts-0.6b-base`（下标 270）、`qwen3-tts-0.6b-custom-voice`（下标 272）。`qwen3-0.6b`（下标 47，前 60 行里）保持已有的 `vec_kind=qwen3`。`carbon-500m`（下标 89）保持已有的 `vec_kind=carbon_llama`。`glm-4.5` / `glm-4.6` 的 Phase C 与 `glm5_swiglu` 不动。
+
+#### 入账
+
+主栈 24 层（线性层和全注意力层）各加一个 `mlp_mul`。SiLU 仍叫 `act`，挪到 `mlp.down` 前面。`mlp_mul` 的 `vec` 是 `tokens * 3584`，`sfu` 是 0，FLOPs 是 0，`a_fmt` 跟 `act` 的 `a_fmt`。`mlp.gate_up`、`mlp.down` 的名字、形状、FLOPs 不变。顺序是 `mlp.gate_up`、`act`、`mlp_mul`、`mlp.down`。未打标时是 `mlp.gate_up`、`mlp.down`、`act`。向量差等于 `mlp_mul.vec`，SFU 差是 0。prompt 4096、batch 1 时每层向量差是 `4096 * 3584`，24 层合计等于宽度 86,016。TP 2 / 4 / 8 时 `mlp_mul.vec` 与 `mlp.down` 的 K 按卡均分（3584 能被 8 整除）。请求级 `act_fmt=fp8` 把 `act` 和 `mlp_mul` 的 `a_fmt` 改成 fp8，权重仍是 bf16，norm 仍是 bf16。`product_rule` 只写在主栈层上。
+
+门：id 必须是 `intern-decision-0.8b`，规则必须是 `dense_silu_product`。几何、线性规格、`layer_types`、RoPE、词表、视觉塔、格式（act / mlp / attn / embed / lm_head / lin_ba / kv 都是 bf16）、`vec_kind` 为空、没有 MTP 层、`readout_rows` 是 0、没有 sage 标记、没有 `jev_prompt_attention`、每层都是稠密门控且 `gate_up` 后接 `down`、全注意力层 q 宽是 4096、线性层是 GDN、全注意力和线性层都因果。任一不符就拒绝，发布行保持未打标。
+
+#### 默认窗口
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。映射 `os` 与 `reconf`。默认内存是 LPDDR（`lpddr5x_4x64_8533_16g`，64 GiB）。HBM3E 用 `hbm3e_4s_8h24g_9200`（96 GiB，4 组 24 GiB）。H100-like 用默认 HBM3（`hbm3_5s_8h16g_5234`，80 GiB），映射 `reconf`，预填充 8192。元素时间按全部暴露在关键路径上：预填充 batch 1、prompt 4096 是 `4096 * 86016 / (3584 * 1e9) = 0.000098304000` 秒；batch 2 是两倍 `0.000196608000` 秒；单 token 是 `0.000000024000` 秒；H100-like 8192 是 `8192 * 86016 / (16384 * 1.83e9) = 0.000023501639` 秒。这一行是稠密 GEMM，预填充增量与元素时间逐位相同，TP 也按卡均分，没有被重叠吃掉。
+
+实测（打标减未打标，`tick`）：
+
+- LPDDR `os` 预填充 batch 1：0.056881777184 → 0.056980081184，差 0.000098304000，MAC / MAC，都放得下。`round(tick, 1)` 都是 0.1。
+- LPDDR `os` 预填充 batch 2：0.109982910695 → 0.110179518695，差 0.000196608000。`round` 都是 0.1。
+- LPDDR `os` 解码 batch 1 与 batch 2：逐位相同（DRAM 绑定），差 0。分别是 0.007897486283 与 0.008266777965。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 1：0.054660178242 → 0.054758482242，差 0.000098304000。`round` 都是 0.1。
+- HBM3E `os` 预填充 batch 2：0.107698596484 → 0.107895204484，差 0.000196608000。`round` 都是 0.1。
+- HBM3E `os` 解码 batch 1：0.000888086918 → 0.000888110918，差 0.000000024000，MAC / MAC。六位小数都是 0.000888。`round` 都是 0.0。
+- HBM3E `os` 解码 batch 2：0.000928825083 → 0.000928873083，差 0.000000048000，MAC / MAC。六位小数都是 0.000929。
+- LPDDR `reconf` 预填充 batch 1：0.054743741872 → 0.054842045872，差 0.000098304000。`round` 都是 0.1。
+- LPDDR `reconf` 预填充 batch 2：0.106531787689 → 0.106728395689，差 0.000196608000。`round` 都是 0.1。
+- LPDDR `reconf` 解码 batch 1 与 batch 2：逐位相同。分别是 0.007896972627 与 0.008266264462。
+- HBM3E `reconf` 预填充 batch 1：0.052381426124 → 0.052479730124，差 0.000098304000。`round` 都是 0.1。
+- HBM3E `reconf` 预填充 batch 2：0.104108035011 → 0.104304643011，差 0.000196608000。`round` 都是 0.1。
+- HBM3E `reconf` 解码 batch 1 与 batch 2：逐位相同（DRAM）。分别是 0.000458674604 与 0.000489754738。
+- HBM3E `os` 预填充 batch 1、TP 1 / 2 / 4 / 8 的增量按卡均分：0.000098304000、0.000049152000、0.000024576000、0.000012288000。`round` 分别是 0.1 / 0.0 / 0.0 / 0.0，打标前后不变。
+- H100-like、默认 HBM3、`reconf`、预填充 8192：0.011618236112 → 0.011641737752，差 0.000023501639。`round` 都是 0.0。
+- 请求级 fp8、LPDDR `os` 预填充 batch 1：差仍是 0.000098304000。权重 `stored_w` 不变。
+
+这一笔没有 0.1 秒改档。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。目录仍是 388 行，前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。不重排、不重基线。
+
+#### 不改
+
+不改 GEMM 名字和 FLOPs。不改 `vec_kind`。不把同宽克隆写进 `UNBOUND_PRODUCT_RULES`。不改 `glm-4.5` / `glm-4.6`。不改 `README.md` / `README.en.md`。
+
+#### 未纳入
+
+同宽四行仍未打标。`startlux-decision-v1-0.8b` 的文本配置与这一行相同，但发布了 MTP 权重（`params_mtp` 是 20,452,864），建成的行有一层 MTP。`startlux-decision-v1.1-0.8b-instant` 还有 `jev_prompt_attention=bidirectional`，全注意力层不因果，并且也带 MTP。`ovisocr3` 的文本 `mtp_num_hidden_layers` 是 0，不声明那一层 MTP，attn / norm 的 fp32 桶也收成 bf16（`bytes_llm` 是 1,504,786,048）。`sage-decision-1.5-0.8b` 带 `sage_decision_attention.mode=noncausal_full_attention`，全注意力层不因果，没有 MTP 权重。`28 * 3072` 的四行是 Qwen3 ASR / TTS 栈，不是这份 `qwen3_5_text` 视觉塔，宽度数字相同也不入账。`qwen3-0.6b` 与 `carbon-500m` 的主栈宽度也是 86,016，它们继续走原来的 `vec_kind`，不进这张表。配置里的那一层 MTP 没有权重，不建 MTP 层，宽度不含它。视觉塔的 `gelu_pytorch_tanh`、注意力输出门（已有的 q 宽翻倍）、q/k RMSNorm 和 mRoPE 仍走原有算子。`glm-4.5` / `glm-4.6` 仍是三条既有规则，不是 `glm5_swiglu`。
+
 ## [0.507.0] — 2026-12-16
 
 ### Jais-3-0.9B 按发布的稠密 SwiGLU 相乘入账

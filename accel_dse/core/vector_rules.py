@@ -481,6 +481,19 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # Other k2_horizon rows stay as they are: 7B and 3.7B are already
     # dense_silu_product, 32B is jais3_swiglu, 375B and MoVA stay unbound.
     "jais-3-0.9b": RULE_DENSE,
+    # 0.508: Intern-Decision-0.8B dense MLP. vec_kind stays empty.
+    # Qwen3_5MLP is down(act_fn(gate) * up). 24 * 3584 = 86,016.
+    # The config declares one MTP layer. The release ships no MTP weights,
+    # so the built row has no MTP layer and the width does not include it.
+    # The row stays outside the front 60 (index 146).
+    # There is no FP8 twin. Same-width 24 * 3584 clones stay off this table:
+    # startlux-decision-v1-0.8b, startlux-decision-v1.1-0.8b-instant,
+    # ovisocr3, and sage-decision-1.5-0.8b.
+    # The same numeric width as 28 * 3072 stays off too:
+    # qwen3-asr-0.6b, fun-asr-nano-2512, qwen3-tts-0.6b-base, and
+    # qwen3-tts-0.6b-custom-voice. qwen3-0.6b and carbon-500m keep their
+    # existing vec_kind and are not this row.
+    "intern-decision-0.8b": RULE_DENSE,
 }
 
 

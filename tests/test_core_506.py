@@ -84,7 +84,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.507.0"
+    assert __version__ == "0.508.0"
     assert WIDTH == 147_456
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -106,7 +106,7 @@ def test_version_catalog_and_rule():
         "shared_one_silu_product",
     }
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_DENSE
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 33
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 34
     assert "glm-4.5" not in vr.GLM5_IDS and "glm-4.6" not in vr.GLM5_IDS
     for mid in _CLONES:
         assert mid not in vr.UNBOUND_PRODUCT_RULES
@@ -317,8 +317,9 @@ def test_same_width_clones_and_glm_stay_unbound():
     assert {L.core.causal for L in sage.layers if L.core.kind == "gqa"} == {False}
     assert {L.core.causal for L in sage.layers if L.core.kind == "linear"} == {True}
     small = get_model("intern-decision-0.8b")
-    assert "intern-decision-0.8b" not in vr.UNBOUND_PRODUCT_RULES
-    assert small.layers[0].product_rule == ""
+    assert vr.UNBOUND_PRODUCT_RULES["intern-decision-0.8b"] == vr.RULE_DENSE
+    assert small.vec_kind == ""
+    assert small.layers[0].product_rule == vr.RULE_DENSE
     assert small.n_layers * small.layers[0].ffn.d_ff == 24 * 3584
     assert small.n_layers * small.layers[0].ffn.d_ff != WIDTH
     for mid in ("glm-4.5", "glm-4.6"):
