@@ -23,6 +23,10 @@ CASES = (
     ("ornith-1.5-35b-a3b", 1152, 27, 16, 4304, 2048, "qwen3_5_moe_vision", 5532.152758272),
     ("qwen3.8-27b", 1152, 27, 16, 4304, 5120, "qwen3_5", 5561.143787520),
     ("qwen3.8-27b-fp8", 1152, 27, 16, 4304, 5120, "qwen3_5", 5561.143787520),
+    ("qwen3.6-35b-a3b", 1152, 27, 16, 4304, 2048, "qwen3_5_moe", 5532.152758272),
+    ("qwen3.6-35b-a3b-fp8", 1152, 27, 16, 4304, 2048, "qwen3_5_moe", 5532.152758272),
+    ("qwen3.6-27b", 1152, 27, 16, 4304, 5120, "qwen3_5", 5561.143787520),
+    ("qwen3.6-27b-fp8", 1152, 27, 16, 4304, 5120, "qwen3_5", 5561.143787520),
     ("qwen3.8-flash-next", 1152, 27, 16, 4304, 2560, "qwen4_exp", 5536.984596480),
     ("qwen4-35b-a3b", 1152, 27, 16, 4304, 2048, "qwen4_moe_vision", 5532.152758272),
     ("qwen4-35b-a3b-fp8", 1152, 27, 16, 4304, 2048, "qwen4_moe_vision", 5532.152758272),
@@ -229,7 +233,8 @@ def test_other_towers_do_not_gain_qwen35():
     assert skipped == ["qwen3.8-flash-next-fp4-local"]
     for mid in ("qwen3.5-9b", "qwen3.8-27b", "qwen3.8-flash-next", "intern-decision-0.8b",
                 "ornith-1.5-9b", "ornith-1.5-35b-a3b", "qwen3.5-397b-a17b",
-                "qwen4-35b-a3b", "qwen4-35b-a3b-fp8"):
+                "qwen4-35b-a3b", "qwen4-35b-a3b-fp8",
+                "qwen3.6-35b-a3b", "qwen3.6-35b-a3b-fp8", "qwen3.6-27b", "qwen3.6-27b-fp8"):
         assert mid in billed, mid
     assert "qwen3-vl-2b" not in billed and "mimo-v2.6-flash" not in billed
     vl = get_model("qwen3-vl-2b")
