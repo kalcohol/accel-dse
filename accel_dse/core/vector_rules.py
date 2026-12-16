@@ -461,6 +461,15 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # granite-speech-4.1-2b-plus (index 148) stays off this table.
     # The speech encoder and the Q-Former projector are not this product.
     "granite-speech-5.0-2b": RULE_DENSE,
+    # 0.506: Intern-Decision-2B dense MLP. vec_kind stays empty.
+    # Qwen3_5MLP is down(act_fn(gate) * up). 24 * 6144 = 147,456.
+    # The config declares one MTP layer. The release ships no MTP weights,
+    # so the built row has no MTP layer and the width does not include it.
+    # The row stays outside the front 60 (index 145).
+    # There is no FP8 twin. Same-width clones stay off this table:
+    # startlux-decision-v1-2b, startlux-decision-v1.1-2b-instant,
+    # index-echo-s2st-2b, and sage-decision-1.5-2b.
+    "intern-decision-2b": RULE_DENSE,
 }
 
 
