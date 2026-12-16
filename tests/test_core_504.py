@@ -86,7 +86,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.507.0"
+    assert __version__ == "0.508.0"
     assert WIDTH == 294_912
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -98,7 +98,7 @@ def test_version_catalog_and_rule():
     assert "glm5_swiglu" in vr.FROZEN_PRODUCT_KINDS
     assert vr.RULE_DENSE == "dense_silu_product"
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_DENSE
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 33
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 34
     assert "glm-4.5" not in vr.GLM5_IDS and "glm-4.6" not in vr.GLM5_IDS
     for mid in _CLONES:
         assert mid not in vr.UNBOUND_PRODUCT_RULES
@@ -260,10 +260,12 @@ def test_same_width_clones_and_glm_stay_unbound():
         skipped = _apply_unbound_product_rule(other, _tc(load_release(other.hf_id)["config"]))
         assert skipped is other
         assert "mlp_mul" not in _ffn_names(build_rank_ops(other, 0, ph, Shard()))
-    # 0.506 bills intern-decision-2b. The smaller sibling stays unbound.
+    # 0.508 bills intern-decision-0.8b. vec_kind stays empty.
     other = get_model("intern-decision-0.8b")
-    assert "intern-decision-0.8b" not in vr.UNBOUND_PRODUCT_RULES
-    assert other.layers[0].product_rule == ""
+    assert vr.UNBOUND_PRODUCT_RULES["intern-decision-0.8b"] == vr.RULE_DENSE
+    assert other.vec_kind == ""
+    assert other.layers[0].product_rule == vr.RULE_DENSE
+    assert other.n_layers * other.layers[0].ffn.d_ff == 24 * 3584
     assert other.n_layers * other.layers[0].ffn.d_ff != WIDTH
     for mid in ("glm-4.5", "glm-4.6"):
         other = get_model(mid)
