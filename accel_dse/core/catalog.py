@@ -574,6 +574,15 @@ EXTRA_TAIL = [
     # stay out of UNBOUND_PRODUCT_RULES. qwen4_exp on Flash-Next is not this row.
     ("qwen4-35b-a3b", "Qwen/Qwen4-35B-A3B"),
     ("qwen4-35b-a3b-fp8", "Qwen/Qwen4-35B-A3B-FP8"),
+    # 0.500: official Qwen3.6. Same builders as the cataloged Qwen3.5 MoE and
+    # Qwen3.5 dense rows. 35B-A3B (bf16) matches startlux-decision-v1-35b-a3b
+    # header for header. 27B (bf16 and official FP8) matches Qwen3.8-27B.
+    # Not a new vec_kind. Same-width clones stay out of UNBOUND_PRODUCT_RULES
+    # and off the qwen35_moe allowlist. product_rule stays empty.
+    ("qwen3.6-35b-a3b", "Qwen/Qwen3.6-35B-A3B"),
+    ("qwen3.6-35b-a3b-fp8", "Qwen/Qwen3.6-35B-A3B-FP8"),
+    ("qwen3.6-27b", "Qwen/Qwen3.6-27B"),
+    ("qwen3.6-27b-fp8", "Qwen/Qwen3.6-27B-FP8"),
 ]
 # 0.191 architecture proxies: closed weights, architecture stated by the vendor → evaluated on the named public config
 # (id, config release, provider key, label, note)
@@ -799,7 +808,9 @@ FAMILIES = [    # provider, family, id prefixes — newest family first; within 
     ("alibaba", "Fun-CosyVoice3", ("fun-cosyvoice3",)), ("alibaba", "CosyVoice2", ("cosyvoice2",)),
     ("alibaba", "Qwen2-Audio", ("qwen2-audio",)),
     ("alibaba", "Qwen4", ("qwen4-",)),   # 0.499: before Qwen3.8 (qwen3.8 does not match qwen4-)
-    ("alibaba", "Qwen3.8", ("qwen3.8",)), ("alibaba", "Qwen3.5", ("qwen3.5",)),
+    ("alibaba", "Qwen3.8", ("qwen3.8",)),
+    ("alibaba", "Qwen3.6", ("qwen3.6",)),   # 0.500: before Qwen3.5 (qwen3.5 does not match qwen3.6)
+    ("alibaba", "Qwen3.5", ("qwen3.5",)),
     ("alibaba", "Qwen3-Next", ("qwen3-next", "qwen3-coder-next")),   # 0.363: Coder-Next is the Next stack
     ("alibaba", "Qwen3-Omni", ("qwen3-omni",)),   # 0.360: before the qwen3- dense prefix
     ("alibaba", "Qwen3-Coder", ("qwen3-coder",)),   # 0.363: before the qwen3- dense prefix

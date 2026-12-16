@@ -368,6 +368,12 @@ _PREPROC = {
     "nvidia/Qwen3.8-Flash-Next-FP4-Local": {"min_px": 65536, "max_px": 16777216},   # 0.280: same preprocessor_config
     "Qwen/Qwen3.8-27B": {"min_px": 65536, "max_px": 16777216},
     "Qwen/Qwen3.8-27B-FP8": {"min_px": 65536, "max_px": 16777216},   # 0.363: preprocessor_config.json identical
+    # 0.500 Qwen3.6: Qwen2VLImageProcessorFast, shortest 65536, longest 16777216,
+    # patch 16, merge 2. The four files match Qwen3.8-27B.
+    "Qwen/Qwen3.6-35B-A3B": {"min_px": 65536, "max_px": 16777216},
+    "Qwen/Qwen3.6-35B-A3B-FP8": {"min_px": 65536, "max_px": 16777216},
+    "Qwen/Qwen3.6-27B": {"min_px": 65536, "max_px": 16777216},
+    "Qwen/Qwen3.6-27B-FP8": {"min_px": 65536, "max_px": 16777216},
     "Qwen/Qwen3.5-397B-A17B": {"min_px": 65536, "max_px": 16777216},
     "ornith-ai/Ornith-1.5-122B": {"min_px": 65536, "max_px": 16777216},   # 0.287: preprocessor_config.json (Qwen2VLImageProcessorFast)
     # 0.288: the other Ornith repos — each preprocessor_config.json checked (same size / patch 16 / merge 2)
@@ -438,6 +444,10 @@ _PREPROC = {
 # 4096 / longest_edge 25165824 (a pixel budget over t_bar·h·w of the whole clip), patch 16, temporal_patch 2, merge 2.
 _VIDEO = {k: {"min_px": 4096, "max_px": 25165824} for k in (
     "Qwen/Qwen3.5-397B-A17B", "Qwen/Qwen3.8-27B", "Qwen/Qwen3.8-27B-FP8", "Qwen/Qwen3.8-Flash-Next",
+    # 0.500 Qwen3.6: Qwen3VLVideoProcessor, shortest 4096, longest 25165824,
+    # patch 16, temporal 2, merge 2. The four files match Qwen3.8-27B.
+    "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3.6-35B-A3B-FP8",
+    "Qwen/Qwen3.6-27B", "Qwen/Qwen3.6-27B-FP8",
     # 0.499 Qwen4: Qwen3VLVideoProcessor, shortest 4096, longest 25165824, patch 16,
     # temporal 2, merge 2. The FP8 file matches the bf16 file.
     "Qwen/Qwen4-35B-A3B", "Qwen/Qwen4-35B-A3B-FP8",

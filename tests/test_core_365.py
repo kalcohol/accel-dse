@@ -25,7 +25,9 @@ def _avg_bits(role):
 
 def test_fp8_gdn_in_proj_ba_is_bf16():
     for mid, sib_id in (("qwen3-coder-next-fp8", "qwen3-next-80b-a3b"),
-                        ("qwen3.8-27b-fp8", "qwen3.8-27b")):
+                        ("qwen3.8-27b-fp8", "qwen3.8-27b"),
+                        ("qwen3.6-35b-a3b-fp8", "qwen3.6-35b-a3b"),
+                        ("qwen3.6-27b-fp8", "qwen3.6-27b")):
         m = get_model(mid)
         rel = load_release(m.hf_id)
         role = rel["roles"]["attn"]
@@ -63,9 +65,9 @@ def test_mixed_attn_without_the_split_keeps_the_average():
         assert abs(m.fmt("attn").bits - _avg_bits(role)) < 1e-9
 
 
-def test_catalog_split_is_only_those_two():
+def test_catalog_split_is_only_those_fp8_rows():
     got = sorted(e["id"] for e in entries() if "lin_ba" in dict(get_model(e["id"]).formats))
-    assert got == ["qwen3-coder-next-fp8", "qwen3.8-27b-fp8"]
+    assert got == ["qwen3-coder-next-fp8", "qwen3.6-27b-fp8", "qwen3.6-35b-a3b-fp8", "qwen3.8-27b-fp8"]
 
 
 def test_qwen3_5_deepstack_stays_refused():

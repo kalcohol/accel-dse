@@ -37,15 +37,15 @@ def _core(L):
 
 
 def test_version():
-    assert __version__ == "0.499.0"
+    assert __version__ == "0.500.0"
 
 
 def test_kimi_k31_reuses_k3_and_the_indexer():
     ids = [e["id"] for e in entries()]
-    assert len(ids) == 380
+    assert len(ids) == 384
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert ids.index(_MID) == 376
-    assert ids.index("microsoft-decision-1") == 379
+    assert ids.index("microsoft-decision-1") == 383
     assert ids[ids.index("ling-3.2-flash") + 1] == _MID
 
     m, k3 = get_model(_MID), get_model("kimi-k3")
