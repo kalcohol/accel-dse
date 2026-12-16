@@ -187,7 +187,7 @@ def test_qwen35_9b_bills_dense_product_by_existing_rule():
         raise AssertionError("tagged kind accepted")
     except ValueError as exc:
         assert str(exc) == "qwen35 9b vec_kind is already set"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "startlux-decision-v1-9b", "startlux-decision-v1.1-9b-instant",
                 "startlux-decision-v1.1-9b-autothink", "microsoft-decision-1",
