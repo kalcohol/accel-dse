@@ -11297,6 +11297,214 @@ def _bill_intern_decision_2b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.507: Jais-3-0.9B. K2HorizonMLP is down(act_fn(gate) * up) with
+# hidden_act silu. num_experts is 0 and mlp_only_layers lists every
+# layer, so the MLP is dense. q width is heads * head_dim and is not
+# hidden. layernorm_num_groups is 1. The 0.475 jais3_swiglu allowlist
+# stays the 32B rows. This row stays outside it. There is no FP8 twin
+# and no same-width clone. The row is outside the front 60.
+_JAIS3_09B = "jais-3-0.9b"
+_JAIS3_09B_GEOM = (1536, 5120, 28, 32, 8, 64)
+_JAIS3_09B_GROUPS = 1
+_JAIS3_09B_ROPE = {
+    "attention_factor": 1.2772588722239782,
+    "beta_fast": 128.0,
+    "beta_slow": 4.0,
+    "factor": 16.0,
+    "original_max_position_embeddings": 8192,
+    "rope_type": "yarn",
+    "truncate": True,
+}
+
+
+def _bill_jais3_09b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.507: bill published Jais-3-0.9B dense silu(gate)*up.
+
+    K2HorizonMLP.forward (modeling_k2_horizon.py on
+    inception42/Jais-3-0.9B, transformers_version 4.57.1, auto_map)
+    is down_proj(act_fn(gate_proj(x)) * up_proj(x)). The three linears
+    hardcode bias=False. hidden_act is silu. ACT2FN["silu"] is
+    SiLUActivation, whose forward is nn.functional.silu (x * sigmoid(x)).
+    The class does not upcast, clamp, or scale the product. SiLU stays
+    act and moves before mlp.down. The product is mlp_mul. Width is
+    intermediate_size, not the fused gate_up rows. num_experts,
+    num_experts_per_tok, moe_intermediate_size, and num_shared_experts
+    are 0. mlp_only_layers lists all 28 layers, so every layer is this
+    dense MLP and K2HorizonSparseMoeBlock does not run. The width is
+    28 * 5120 = 143,360 elements per token. There is no MTP layer and
+    no vision tower. vec_kind stays empty. product_rule is the existing
+    dense_silu_product id. This does not extend jais3_swiglu and does
+    not add a vec_kind. K2HorizonRMSNorm reshapes to
+    layernorm_num_groups (1), reduces in fp32, and applies one rsqrt
+    per group. One group is the full hidden width. The historical
+    attn_norm, ffn_norm, and final_norm already have the same element
+    width and one rsqrt per token, so this bill does not move them.
+    query_key_norm is false, so there is no q/k RMSNorm.
+    rope_head_dim equals head_dim, so YaRN stays on the existing rope
+    op. attention_gate_func is omitted, so there is no attention output
+    gate. router_scaling_factor is null and is not inside this product.
+    q width is num_attention_heads * head_dim (32 * 64 = 2048) and is
+    not hidden (1536). The published attention is four linears. The IR
+    already stores q / k / v / o. The row stays outside the first 60
+    catalog rows and is not moved. There is no FP8 twin.
+    """
+    if spec.id != _JAIS3_09B:
+        raise ValueError("jais3 0.9b id is not the published row")
+    if c.get("model_type") != "k2_horizon":
+        raise ValueError("jais3 0.9b model_type is not k2_horizon")
+    if c.get("architectures") != ["K2HorizonForCausalLM"]:
+        raise ValueError("jais3 0.9b architecture is not k2_horizon")
+    if c.get("transformers_version") != "4.57.1":
+        raise ValueError("jais3 0.9b transformers_version is not 4.57.1")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("jais3 0.9b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("jais3 0.9b swiglu_limit is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("jais3 0.9b partial_rotary_factor is set")
+    if "output_gate_type" in c:
+        raise ValueError("jais3 0.9b output_gate_type is set")
+    if "layer_types" in c:
+        raise ValueError("jais3 0.9b layer_types is set")
+    if "sage_decision_attention" in c:
+        raise ValueError("jais3 0.9b sage marker is set")
+    if "jev_prompt_attention" in c:
+        raise ValueError("jais3 0.9b jev prompt attention is set")
+    for key in ("vision_config", "text_config", "mtp_num_hidden_layers",
+                "num_nextn_predict_layers"):
+        if c.get(key):
+            raise ValueError("jais3 0.9b extra key is set")
+    if c.get("attention_bias") is not False:
+        raise ValueError("jais3 0.9b attention_bias is not false")
+    if "attention_out_bias" in c or "mlp_bias" in c or "residual_dropout" in c:
+        raise ValueError("jais3 0.9b bias key is set")
+    if "attention_gate_func" in c:
+        raise ValueError("jais3 0.9b attention_gate_func is set")
+    if c.get("query_key_norm") is not False:
+        raise ValueError("jais3 0.9b query_key_norm is not false")
+    if c.get("attention_dropout") not in (0, 0.0):
+        raise ValueError("jais3 0.9b attention_dropout is not 0")
+    if c.get("layernorm_num_groups") != _JAIS3_09B_GROUPS:
+        raise ValueError("jais3 0.9b layernorm_num_groups is not 1")
+    if c.get("rope_parameters") != _JAIS3_09B_ROPE:
+        raise ValueError("jais3 0.9b rope_parameters is not yarn")
+    if c.get("rope_theta") != 1_000_000.0:
+        raise ValueError("jais3 0.9b rope_theta is not 1000000")
+    if c.get("rope_head_dim") != 64 or c.get("head_dim") != 64:
+        raise ValueError("jais3 0.9b rope_head_dim is not head_dim")
+    if "sliding_window" not in c or c.get("sliding_window") is not None:
+        raise ValueError("jais3 0.9b sliding_window is set")
+    if c.get("use_sliding_window") is not False:
+        raise ValueError("jais3 0.9b use_sliding_window is not false")
+    if c.get("dtype") != "bfloat16" or c.get("torch_dtype") not in (None, "bfloat16"):
+        raise ValueError("jais3 0.9b dtype is not bfloat16")
+    if c.get("tie_word_embeddings") is not False:
+        raise ValueError("jais3 0.9b tie_word_embeddings is not false")
+    if c.get("rms_norm_eps") != 1e-6:
+        raise ValueError("jais3 0.9b rms_norm_eps is not 1e-6")
+    if c.get("decoder_sparse_step") != 1:
+        raise ValueError("jais3 0.9b decoder_sparse_step is not 1")
+    if c.get("moe_gate_bias") is not False:
+        raise ValueError("jais3 0.9b moe_gate_bias is not false")
+    for key, expect in (
+            ("num_experts", 0), ("num_experts_per_tok", 0),
+            ("moe_intermediate_size", 0), ("num_shared_experts", 0)):
+        if c.get(key) != expect:
+            raise ValueError("jais3 0.9b moe key is set")
+    if "mova_num_experts" in c or "mova_num_experts_per_tok" in c:
+        raise ValueError("jais3 0.9b mova key is set")
+    if "router_scaling_factor" not in c or c.get("router_scaling_factor") is not None:
+        raise ValueError("jais3 0.9b router_scaling_factor is set")
+    if c.get("router_score_func") != "sigmoid":
+        raise ValueError("jais3 0.9b router_score_func is not sigmoid")
+    if c.get("norm_topk_prob") is not True:
+        raise ValueError("jais3 0.9b norm_topk_prob is not true")
+    if c.get("output_router_logits") is not False:
+        raise ValueError("jais3 0.9b output_router_logits is not false")
+    if c.get("router_aux_loss_coef") != 0.001:
+        raise ValueError("jais3 0.9b router_aux_loss_coef is not 0.001")
+    if c.get("vocab_size") != 64256:
+        raise ValueError("jais3 0.9b vocab_size is not 64256")
+    if (c.get("bos_token_id"), c.get("eos_token_id")) != (0, 1):
+        raise ValueError("jais3 0.9b token ids are not the published row")
+    if c.get("pad_token_id") != 64255:
+        raise ValueError("jais3 0.9b pad_token_id is not 64255")
+    if c.get("max_position_embeddings") != 131072:
+        raise ValueError("jais3 0.9b max_position_embeddings is not 131072")
+    if c.get("original_max_position_embeddings") != 8192:
+        raise ValueError("jais3 0.9b original_max_position_embeddings is not 8192")
+    if c.get("use_cache") is not True:
+        raise ValueError("jais3 0.9b use_cache is not true")
+    h, inter, depth, heads, hkv, hd = _JAIS3_09B_GEOM
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads"),
+            c.get("head_dim")) != (h, inter, depth, heads, hkv, hd):
+        raise ValueError("jais3 0.9b geometry is not the published row")
+    if c.get("mlp_only_layers") != list(range(depth)):
+        raise ValueError("jais3 0.9b mlp_only_layers is not every layer")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("jais3 0.9b quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.kv_fmt != "bf16"):
+        raise ValueError("jais3 0.9b dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("jais3 0.9b depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("jais3 0.9b mtp is set")
+    if spec.readout_rows:
+        raise ValueError("jais3 0.9b readout is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("jais3 0.9b final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("jais3 0.9b vec_kind is already set")
+    if spec.hidden != h:
+        raise ValueError("jais3 0.9b geometry is not the published row")
+    q_n = heads * hd
+    kv_n = hkv * hd
+    for L in spec.layers:
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != inter or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("jais3 0.9b mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("jais3 0.9b mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * inter or down.k != inter or down.n != h:
+            raise ValueError("jais3 0.9b mlp is not gate_up then down")
+        if (L.core is None or L.core.kind != "gqa" or L.core.n_q != heads
+                or L.core.n_kv != hkv or L.core.qk_dim != hd or L.core.v_dim != hd
+                or L.core.window is not None or L.core.rope_dim != 0 or L.core.no_rope
+                or L.core.out_gate_fn or L.core.causal is not True):
+            raise ValueError("jais3 0.9b attention is not gqa head_dim")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("jais3 0.9b attention is not q k v o")
+        q, k, v, o = L.attn_linears
+        if (q.k != h or q.n != q_n or k.n != kv_n or v.n != kv_n
+                or o.k != q_n or o.n != h or q.n == h):
+            raise ValueError("jais3 0.9b q width is not heads times head_dim")
+        if L.misc_params != 2 * h:
+            raise ValueError("jais3 0.9b has no qk norm")
+    note = (
+        "0.507: Jais-3-0.9B MLP is down(silu(gate) * up). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "This does not extend jais3_swiglu. "
+        "Group RMSNorm stays on the historical dtype. layernorm_num_groups is 1. "
+        "query_key_norm is false. rope_head_dim equals head_dim. "
+        "YaRN stays on the existing rope op. "
+        "There is no attention output gate. "
+        "router_scaling_factor is null and stays outside the product. "
+        "The four attention linears stay the existing q / k / v / o GEMMs. "
+        "q width is heads times head_dim and is not hidden. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -11387,6 +11595,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("intern decision 2b product rule is not dense_silu_product")
         return _bill_intern_decision_2b_product(spec, c)
+    if spec.id == _JAIS3_09B:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("jais3 0.9b product rule is not dense_silu_product")
+        return _bill_jais3_09b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 

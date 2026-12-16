@@ -3,7 +3,7 @@
 The published experts are plain down(silu(gate) * up) with no shared expert,
 no swiglu clamp, and no upcast of the product. vec_kind stays empty. The
 row stays outside the front 60. glm-4.5 / glm-4.6 stay off this table and
-off glm5_swiglu. jais-3-0.9b and llama-3.2-3b stay unbound.
+off glm5_swiglu. llama-3.2-3b stays unbound. 0.507 bills jais-3-0.9b.
 """
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def _vec(ops):
 
 
 def test_version_and_catalog_stay():
-    assert __version__ == "0.506.0"
+    assert __version__ == "0.507.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -78,7 +78,7 @@ def test_version_and_catalog_stay():
     assert "glm-4.5" not in vr.GLM5_IDS and "glm-4.6" not in vr.GLM5_IDS
     assert vr.RULE_ROUTED_PLAIN == "routed_plain_silu_product"
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_ROUTED_PLAIN
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 32
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 33
 
 
 def test_mellum_uses_the_existing_routed_rule():
@@ -201,12 +201,13 @@ def test_gate_rejects_perturbed_configs():
 def test_other_rows_stay_unbound():
     """glm-4.5 / glm-4.6 stay off Phase C and off glm5_swiglu.
 
-    jais-3-0.9b is the smaller dense row. llama-3.2-3b is inside the front 60.
+    llama-3.2-3b is inside the front 60.
     gpt-oss-20b has swiglu_limit and is inside the front 60.
+    0.507 bills jais-3-0.9b through dense_silu_product.
     """
     ph = Phase("prefill", 1, 16, 0)
     ids = [e["id"] for e in entries()]
-    for mid in ("glm-4.5", "glm-4.6", "jais-3-0.9b", "llama-3.2-3b", "gpt-oss-20b",
+    for mid in ("glm-4.5", "glm-4.6", "llama-3.2-3b", "gpt-oss-20b",
                 "qwen3-30b-a3b", "qwen3-30b-a3b-fp8"):
         other = get_model(mid)
         assert mid not in vr.UNBOUND_PRODUCT_RULES
@@ -221,6 +222,9 @@ def test_other_rows_stay_unbound():
     assert get_model("qwen3-vl-30b-a3b").layers[0].product_rule == vr.RULE_ROUTED_PLAIN
     assert get_model("qwen3-vl-30b-a3b").vec_kind == ""
     jais = get_model("jais-3-0.9b")
+    assert "jais-3-0.9b" in vr.UNBOUND_PRODUCT_RULES
+    assert jais.vec_kind == ""
+    assert jais.layers[0].product_rule == vr.RULE_DENSE
     assert jais.n_layers * jais.layers[0].ffn.d_ff == 28 * 5120
     llama = get_model("llama-3.2-3b")
     assert llama.n_layers * llama.layers[0].ffn.d_ff == 28 * 8192
