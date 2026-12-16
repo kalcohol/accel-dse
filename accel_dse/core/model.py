@@ -5552,7 +5552,7 @@ def _pred_olmo3_swiglu(spec: ModelSpec, c: dict) -> ModelSpec:
     attention_factor. Sliding layers use rope_type default. Neither is this
     multiply. The sliding window is already on the attention core. vec_kind
     is olmo3_swiglu. No earlier allowlist is extended. The 7B rows stay
-    untagged.
+    off this allowlist. 0.495 bills them through dense_silu_product.
     """
     if spec.id not in _OLMO3_SWIGLU:
         return spec
@@ -9935,6 +9935,204 @@ def _bill_jais3_37b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.495: the three official OLMo-3 7B rows. Olmo3MLP is
+# down(act_fn(gate) * up) with hidden_act silu. Attention is MHA.
+# The 0.474 olmo3_swiglu allowlist stays the 32B rows. These three stay
+# outside it. All three catalog rows are outside the front 60.
+# There is no FP8 twin.
+_OLMO3_7B_IDS = frozenset({
+    "olmo-3-7b-think",
+    "olmo-3-7b-instruct",
+    "olmo-3-1025-7b",
+})
+_OLMO3_7B_GEOM = (4096, 11008, 32, 32, 32)
+_OLMO3_7B_HD = 128
+_OLMO3_7B_ROPE_KEYS = (
+    "attention_factor", "beta_fast", "beta_slow", "factor",
+    "original_max_position_embeddings", "rope_type",
+)
+_OLMO3_7B_CACHE = {
+    "olmo-3-7b-think": False,
+    "olmo-3-7b-instruct": False,
+    "olmo-3-1025-7b": True,
+}
+_OLMO3_7B_DTYPE_KEY = {
+    "olmo-3-7b-think": "torch_dtype",
+    "olmo-3-7b-instruct": "dtype",
+    "olmo-3-1025-7b": "dtype",
+}
+
+
+def _olmo3_7b_rope_ok(rope: object) -> bool:
+    if not isinstance(rope, dict) or tuple(rope) != _OLMO3_7B_ROPE_KEYS:
+        return False
+    if rope.get("rope_type") != "yarn":
+        return False
+    if rope.get("attention_factor") != _OLMO3_YARN_FACTOR:
+        return False
+    if rope.get("factor") != 8.0:
+        return False
+    if rope.get("original_max_position_embeddings") != 8192:
+        return False
+    fast, slow = rope.get("beta_fast"), rope.get("beta_slow")
+    if isinstance(fast, bool) or not isinstance(fast, (int, float)) or fast != 32:
+        return False
+    if isinstance(slow, bool) or not isinstance(slow, (int, float)) or slow != 1:
+        return False
+    return True
+
+
+def _bill_olmo3_7b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.495: bill published OLMo-3 7B dense silu(gate)*up.
+
+    Olmo3MLP.forward (Olmo3ForCausalLM, transformers 4.57.0 / 4.57.1,
+    no auto_map) is down_proj(act_fn(gate_proj(x)) * up_proj(x)). The
+    three linears hardcode bias=False. hidden_act is silu. ACT2FN["silu"]
+    is x * sigmoid(x). The class does not upcast the product. SiLU stays
+    act and moves before mlp.down. The product is mlp_mul. Width is
+    intermediate_size, not the fused gate_up rows. There is no expert
+    key, so every layer is this dense MLP. The width is
+    32 * 11008 = 352,256 elements per token. There is no MTP layer and
+    no vision tower. vec_kind stays empty. product_rule is the existing
+    dense_silu_product id. This does not extend olmo3_swiglu and does
+    not add a vec_kind. Olmo3DecoderLayer applies the post-attention and
+    post-feedforward RMSNorms after the sublayer. Those norms are the
+    T5 recipe. The historical attn_norm, ffn_norm, and final_norm
+    already have the same element width and one rsqrt per token, so
+    this bill does not move them. q_norm and k_norm run on the full
+    projection before the head view. misc_params already holds
+    2 * hidden + hidden + hidden. This bill does not emit q_rms or
+    k_rms. rope_scaling is YaRN. The sliding window is already on the
+    attention core. Neither is this multiply. Attention is MHA:
+    num_key_value_heads equals num_attention_heads, so q, k, and v
+    widths equal hidden. The published attention is four linears. The
+    IR already stores q / k / v / o and keeps core.kind gqa. The three
+    rows stay outside the first 60 catalog rows and are not moved.
+    There is no FP8 twin.
+    """
+    if spec.id not in _OLMO3_7B_IDS:
+        raise ValueError("olmo3 7b id is not the published row")
+    if c.get("model_type") != "olmo3":
+        raise ValueError("olmo3 7b model_type is not olmo3")
+    if c.get("architectures") != ["Olmo3ForCausalLM"]:
+        raise ValueError("olmo3 7b architecture is not olmo3")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("olmo3 7b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("olmo3 7b swiglu_limit is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("olmo3 7b partial_rotary_factor is set")
+    for key in ("vision_config", "text_config", "mtp_num_hidden_layers",
+                "num_nextn_predict_layers"):
+        if c.get(key):
+            raise ValueError("olmo3 7b extra key is set")
+    if c.get("attention_bias") is not False:
+        raise ValueError("olmo3 7b attention_bias is not false")
+    if "attention_out_bias" in c or "mlp_bias" in c or "residual_dropout" in c:
+        raise ValueError("olmo3 7b bias key is set")
+    if c.get("attention_dropout") not in (0, 0.0):
+        raise ValueError("olmo3 7b attention_dropout is not 0")
+    if not _olmo3_7b_rope_ok(c.get("rope_scaling")):
+        raise ValueError("olmo3 7b rope_scaling is not yarn")
+    if c.get("sliding_window") != 4096:
+        raise ValueError("olmo3 7b sliding_window is not 4096")
+    dtype_key = _OLMO3_7B_DTYPE_KEY[spec.id]
+    other_key = "dtype" if dtype_key == "torch_dtype" else "torch_dtype"
+    if other_key in c or c.get(dtype_key) != "bfloat16":
+        raise ValueError("olmo3 7b dtype is not bfloat16")
+    if c.get("tie_word_embeddings") is not False:
+        raise ValueError("olmo3 7b tie_word_embeddings is not false")
+    if c.get("rms_norm_eps") != 1e-6:
+        raise ValueError("olmo3 7b rms_norm_eps is not 1e-6")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "shared_expert_intermediate_size"):
+        if key in c:
+            raise ValueError("olmo3 7b moe key is set")
+    if c.get("vocab_size") != 100278:
+        raise ValueError("olmo3 7b vocab_size is not 100278")
+    if "bos_token_id" in c:
+        raise ValueError("olmo3 7b bos_token_id is set")
+    if (c.get("eos_token_id"), c.get("pad_token_id")) != (100257, 100277):
+        raise ValueError("olmo3 7b token ids are not the published row")
+    if c.get("max_position_embeddings") != 65536:
+        raise ValueError("olmo3 7b max_position_embeddings is not 65536")
+    if c.get("rope_theta") != 500000:
+        raise ValueError("olmo3 7b rope_theta is not 500000")
+    if c.get("use_cache") is not _OLMO3_7B_CACHE[spec.id]:
+        raise ValueError("olmo3 7b use_cache is not the published row")
+    h, inter, depth, heads, hkv = _OLMO3_7B_GEOM
+    hd = _OLMO3_7B_HD
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads")) != (
+            h, inter, depth, heads, hkv):
+        raise ValueError("olmo3 7b geometry is not the published row")
+    if c.get("head_dim") not in (None, hd):
+        raise ValueError("olmo3 7b head_dim is not hidden over heads")
+    pattern = (["sliding_attention"] * 3 + ["full_attention"]) * (depth // 4)
+    if c.get("layer_types") != pattern:
+        raise ValueError("olmo3 7b layer_types is not 3 sliding then full")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.quantized_release):
+        raise ValueError("olmo3 7b dtype is not bfloat16")
+    if c.get("quantization_config") is not None:
+        raise ValueError("olmo3 7b quantization_config is set")
+    if spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16":
+        raise ValueError("olmo3 7b embed is not bf16")
+    if spec.kv_fmt != "bf16":
+        raise ValueError("olmo3 7b kv is not bf16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("olmo3 7b depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("olmo3 7b mtp is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("olmo3 7b final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("olmo3 7b vec_kind is already set")
+    if spec.hidden != h:
+        raise ValueError("olmo3 7b geometry is not the published row")
+    expect_misc = 2 * h + heads * hd + hkv * hd
+    for i, L in enumerate(spec.layers):
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != inter or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("olmo3 7b mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("olmo3 7b mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * inter or down.k != inter or down.n != h:
+            raise ValueError("olmo3 7b mlp is not gate_up then down")
+        window = 4096 if pattern[i] == "sliding_attention" else None
+        if (L.core is None or L.core.kind != "gqa" or L.core.n_q != heads
+                or L.core.n_kv != hkv or L.core.qk_dim != hd or L.core.v_dim != hd
+                or L.core.window != window or L.core.rope_dim != 0 or L.core.no_rope
+                or L.core.out_gate_fn):
+            raise ValueError("olmo3 7b attention is not mha")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("olmo3 7b attention is not q k v o")
+        q, k, v, o = L.attn_linears
+        if (q.k != h or q.n != h or k.n != h or v.n != h or o.k != h or o.n != h
+                or q.n != heads * hd):
+            raise ValueError("olmo3 7b q width is not hidden")
+        if L.misc_params != expect_misc:
+            raise ValueError("olmo3 7b qk norm is not the full projection")
+    note = (
+        "0.495: OLMo-3 7B MLP is down(silu(gate) * up). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "This does not extend olmo3_swiglu. "
+        "Post-attention and post-feedforward RMSNorms stay on the historical dtype. "
+        "q/k RMSNorm is the full projection and is not this product. "
+        "YaRN attention_scaling and the sliding window stay on the existing ops. "
+        "The four attention linears stay the existing q / k / v / o GEMMs. "
+        "Attention is MHA: kv heads equal query heads, and q width equals hidden. "
+        "There is no FP8 twin. The three rows stay outside the front 60."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -10001,6 +10199,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("jais3 3.7b product rule is not dense_silu_product")
         return _bill_jais3_37b_product(spec, c)
+    if spec.id in _OLMO3_7B_IDS:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("olmo3 7b product rule is not dense_silu_product")
+        return _bill_olmo3_7b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 

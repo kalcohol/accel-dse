@@ -6,7 +6,8 @@ not upcast. Post-attention and post-feedforward RMSNorms stay on the
 historical ops. Full-projection q/k RMSNorm, YaRN attention_scaling, and
 the sliding window are not this product. vec_kind is olmo3_swiglu. No
 earlier allowlist is extended. The three rows sit outside the first 60.
-The 7B rows stay untagged. Vector flops stay 0.
+The 7B rows stay off olmo3_swiglu. 0.495 bills their product_rule.
+Vector flops stay 0.
 """
 from __future__ import annotations
 
@@ -97,7 +98,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_474():
-    assert __version__ == "0.494.0"
+    assert __version__ == "0.495.0"
 
 
 def test_three_rows_bill_the_dense_product():

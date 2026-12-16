@@ -7,7 +7,8 @@ q/k RMSNorm, mRoPE, the attention output gate, and the vision tower
 stay on the historical path. No new vec_kind. Same-width clones stay
 unbound. glm-4.5 / glm-4.6 stay unbound. jais3_swiglu stays the 32B rows.
 0.494 bills jais-3-3.7b and jais-3-3.7b-fp8, so this test no longer
-treats those rows as unbound.
+treats those rows as unbound. 0.495 bills the three OLMo-3 7B rows,
+so this test no longer treats them as unbound.
 """
 from __future__ import annotations
 
@@ -205,7 +206,7 @@ def test_qwen35_9b_bills_dense_product_by_existing_rule():
     assert get_model("jais-3-32b").vec_kind == "jais3_swiglu"
     assert get_model("jais-3-32b").layers[0].product_rule == ""
     assert get_model("jais-3-32b-fp8").vec_kind == "jais3_swiglu"
-    smaller = get_model("olmo-3-7b-think")
+    smaller = get_model("qwen3-30b-a3b")
     skipped = _apply_unbound_product_rule(smaller, _tc(load_release(smaller.hf_id)["config"]))
     assert skipped is smaller
     clone = get_model("startlux-decision-v1-9b")
