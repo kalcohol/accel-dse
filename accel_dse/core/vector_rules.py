@@ -437,6 +437,13 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # Same width does not add them here.
     "qwen3-vl-30b-a3b": RULE_ROUTED_PLAIN,
     "qwen3-vl-30b-a3b-fp8": RULE_ROUTED_PLAIN,
+    # 0.503: Mellum2.1-12B-A2.5B-Thinking routed experts. vec_kind stays empty.
+    # MellumExperts is down(silu(gate) * up), then the routing-weight scale.
+    # 28 * 8 * 896 = 200,704. No shared expert. The one row stays outside
+    # the front 60 (index 313). There is no FP8 twin and no same-width clone.
+    # gpt-oss-20b is larger, sits inside the front 60, and has swiglu_limit.
+    # jais-3-0.9b is the smaller dense row and stays off this table.
+    "mellum2.1-12b-a2.5b-thinking": RULE_ROUTED_PLAIN,
 }
 
 

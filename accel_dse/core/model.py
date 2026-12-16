@@ -8593,6 +8593,185 @@ def _bill_qwen3_vl_30b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.503: Mellum2.1-12B-A2.5B-Thinking. The one row stays outside the front 60.
+# MellumExperts.forward is act_fn(gate) * up, then down, then the routing scale.
+# There is no shared expert and no swiglu clamp. The product is not upcast.
+_MELLUM_IDS = frozenset({
+    "mellum2.1-12b-a2.5b-thinking",
+})
+_MELLUM_GEOM = (2304, 7168, 896, 64, 8, 28, 32, 4, 128)
+_MELLUM_WINDOW = 1024
+_MELLUM_LAYER_TYPES = tuple(
+    "full_attention" if (i + 1) % 4 == 0 else "sliding_attention"
+    for i in range(_MELLUM_GEOM[5]))
+_MELLUM_MLP_TYPES = ("sparse",) * _MELLUM_GEOM[5]
+_MELLUM_ROPE = {
+    "full_attention": {
+        "attention_factor": 1.2772588722239782,
+        "beta_fast": 32.0,
+        "beta_slow": 1.0,
+        "factor": 16.0,
+        "original_max_position_embeddings": 8192,
+        "rope_theta": 500000.0,
+        "rope_type": "yarn",
+    },
+    "sliding_attention": {
+        "rope_theta": 500000.0,
+        "rope_type": "default",
+    },
+}
+
+
+def _bill_mellum_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.503: bill published Mellum2.1 routed-expert silu(gate)*up.
+
+    MellumExperts.forward chunks the fused gate_up projection, then
+    down(act_fn(gate) * up), then multiplies by the routing weight.
+    hidden_act is silu. ACT2FN["silu"] is x * sigmoid(x). The expert
+    class does not upcast that product and does not clamp it. The
+    trailing .to(hidden dtype) matches the input dtype after down.
+    SiLU stays expert_act and moves before expert.down. The product is
+    mlp_mul on the useful token-expert pairs. Width is
+    moe_intermediate_size, not the fused gate_up rows. mlp_layer_types
+    is sparse on all 28 layers, so every layer is MellumSparseMoeBlock
+    and not the dense MellumMLP. top-8, width 896, makes
+    28 * 8 * 896 = 200,704 elements per token. The block has experts
+    and a gate only. vec_kind stays empty. product_rule is the existing
+    routed_plain_silu_product id. Block RMSNorm stays on the historical
+    dtype. q/k RMSNorm stays off this bill. YaRN on the full layers and
+    the sliding window stay on the existing ops. The row stays outside
+    the first 60 catalog rows. There is no FP8 twin.
+    """
+    if spec.id not in _MELLUM_IDS:
+        raise ValueError("mellum id is not the published row")
+    if c.get("model_type") != "mellum":
+        raise ValueError("mellum model_type is not mellum")
+    if c.get("architectures") != ["MellumForCausalLM"]:
+        raise ValueError("mellum architecture is not MellumForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("mellum hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("mellum swiglu_limit is set")
+    if tuple(c.get("mlp_layer_types") or ()) != _MELLUM_MLP_TYPES:
+        raise ValueError("mellum mlp_layer_types is not all sparse")
+    if tuple(c.get("layer_types") or ()) != _MELLUM_LAYER_TYPES:
+        raise ValueError("mellum layer_types is not the published pattern")
+    if c.get("sliding_window") != _MELLUM_WINDOW:
+        raise ValueError("mellum sliding_window is not 1024")
+    if c.get("use_sliding_window") is not True:
+        raise ValueError("mellum use_sliding_window is not true")
+    if c.get("max_window_layers") != 0:
+        raise ValueError("mellum max_window_layers is not 0")
+    if c.get("decoder_sparse_step") is not None:
+        raise ValueError("mellum decoder_sparse_step is set")
+    if c.get("mlp_only_layers") not in ([], None):
+        raise ValueError("mellum mlp_only_layers is not empty")
+    if c.get("first_k_dense_replace") not in (None, 0):
+        raise ValueError("mellum first_k_dense_replace is set")
+    if c.get("shared_expert_intermediate_size") not in (None, 0):
+        raise ValueError("mellum shared expert is set")
+    for key in ("num_shared_experts", "n_shared_experts", "n_routed_experts"):
+        if c.get(key):
+            raise ValueError("mellum shared expert is set")
+    for key in ("num_mtp_layers", "mtp_mlp_layer_types"):
+        if c.get(key):
+            raise ValueError("mellum mtp is set")
+    if c.get("norm_topk_prob") is not True:
+        raise ValueError("mellum norm_topk_prob is not true")
+    if c.get("output_router_logits") not in (None, False):
+        raise ValueError("mellum output_router_logits is not false")
+    if c.get("attention_dropout") not in (0, 0.0):
+        raise ValueError("mellum attention_dropout is not 0")
+    if c.get("router_aux_loss_coef") != 0.001:
+        raise ValueError("mellum router_aux_loss_coef is not the published value")
+    if c.get("rope_parameters") != _MELLUM_ROPE:
+        raise ValueError("mellum rope_parameters is not the published yarn split")
+    if c.get("tie_word_embeddings") is not False:
+        raise ValueError("mellum tie_word_embeddings is not false")
+    if c.get("rms_norm_eps") != 1e-6:
+        raise ValueError("mellum rms_norm_eps is not 1e-6")
+    if c.get("dtype") != "bfloat16" or c.get("torch_dtype") not in (None, "bfloat16"):
+        raise ValueError("mellum dtype is not bfloat16")
+    if c.get("transformers_version") != "5.8.1":
+        raise ValueError("mellum transformers_version is not 5.8.1")
+    if c.get("use_cache") is not True:
+        raise ValueError("mellum use_cache is not true")
+    if c.get("attention_bias") is not False:
+        raise ValueError("mellum attention_bias is not false")
+    if c.get("num_nextn_predict_layers") not in (None, 0):
+        raise ValueError("mellum mtp is set")
+    if c.get("vocab_size") != 98304 or c.get("max_position_embeddings") != 131072:
+        raise ValueError("mellum geometry is not the published row")
+    if c.get("bos_token_id") != 0 or c.get("eos_token_id") != 28:
+        raise ValueError("mellum geometry is not the published row")
+    h, dense_w, de, n_exp, topk, depth, heads, hkv, hd = _MELLUM_GEOM
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("moe_intermediate_size"),
+            c.get("num_experts"), c.get("num_experts_per_tok"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads"), c.get("head_dim")) != (
+            h, dense_w, de, n_exp, topk, depth, heads, hkv, hd):
+        raise ValueError("mellum geometry is not the published row")
+    if c.get("num_local_experts") not in (None, n_exp):
+        raise ValueError("mellum geometry is not the published row")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("mellum quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("expert").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("router").fmt != "bf16"
+            or spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16"
+            or spec.kv_fmt != "bf16"):
+        raise ValueError("mellum dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("mellum depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("mellum mtp is set")
+    if spec.vision is not None or spec.vision_params:
+        raise ValueError("mellum vision tower is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("mellum final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("mellum vec_kind is already set")
+    if spec.hidden != h:
+        raise ValueError("mellum geometry is not the published row")
+    for i, L in enumerate(spec.layers):
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.d_expert != de or f.top_k != topk
+                or f.n_experts != n_exp or f.latent or f.n_shared or f.d_shared or f.d_ff
+                or f.zero_experts or f.n_experts_b or f.d_expert_b or f.groups
+                or f.expert_role):
+            raise ValueError("mellum expert is not swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["router"]:
+            raise ValueError("mellum linears are not router")
+        router = L.ffn_linears[0]
+        if router.k != h or router.n != n_exp or router.split != "rep":
+            raise ValueError("mellum linears are not router")
+        expect_w = None if _MELLUM_LAYER_TYPES[i] == "full_attention" else _MELLUM_WINDOW
+        if (L.core is None or L.core.kind != "gqa" or L.core.n_q != heads
+                or L.core.n_kv != hkv or L.core.qk_dim != hd or L.core.v_dim != hd
+                or L.core.window != expect_w or not L.core.qk_norm or not L.core.causal):
+            raise ValueError("mellum attention is not gqa head_dim")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("mellum attention is not q k v o")
+        q, k, v, o = L.attn_linears
+        if (q.k != h or q.n != heads * hd or k.n != hkv * hd or v.n != hkv * hd
+                or o.k != heads * hd or o.n != h or q.n == h):
+            raise ValueError("mellum qk width is not heads times head_dim")
+        if L.misc_params != 2 * h + 2 * hd:
+            raise ValueError("mellum qk norm width is not head_dim")
+    note = (
+        "0.503: Mellum2.1-12B-A2.5B-Thinking experts are down(silu(gate) * up). "
+        "SiLU stays expert_act. The product is mlp_mul on the useful "
+        "token-expert pairs. a_fmt follows act_fmt. The class does not upcast "
+        "the product and does not clamp it. vec_kind stays empty. "
+        "product_rule is routed_plain_silu_product. There is no shared expert. "
+        "Block RMSNorm stays on the historical dtype. "
+        "q/k RMSNorm stays off this bill. YaRN and the sliding window stay "
+        "on the existing ops. The dense MellumMLP is not used. "
+        "The row stays outside the front 60."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_ROUTED_PLAIN) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 # 0.486: Qwen3.8-27B dense MLP. The bf16 row stays inside the front 60.
 # Qwen3_5MLP.forward is down(act_fn(gate) * up). hidden_act is silu.
 _QWEN38_27B_IDS = frozenset({
@@ -10508,6 +10687,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_ROUTED_PLAIN:
             raise RuntimeError("qwen3 vl 30b product rule is not routed_plain_silu_product")
         return _bill_qwen3_vl_30b_product(spec, c)
+    if spec.id in _MELLUM_IDS:
+        if rule != _RULE_ROUTED_PLAIN:
+            raise RuntimeError("mellum product rule is not routed_plain_silu_product")
+        return _bill_mellum_product(spec, c)
     if spec.id in _QWEN38_27B_IDS:
         if rule != _RULE_DENSE:
             raise RuntimeError("qwen38 27b product rule is not dense_silu_product")

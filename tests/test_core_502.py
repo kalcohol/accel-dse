@@ -72,7 +72,7 @@ def _fpx(top):
 
 
 def test_version_and_catalog_stay():
-    assert __version__ == "0.502.0"
+    assert __version__ == "0.503.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -83,7 +83,7 @@ def test_version_and_catalog_stay():
     assert all(mid not in ids[:60] for mid in VL)
     assert all(mid in ids[:60] for mid in TEXT)
     assert all(ids.index(mid) > 59 for mid in OMNI)
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 28
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 29
 
 
 def test_vl_rows_use_the_existing_routed_rule():
