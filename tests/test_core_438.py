@@ -60,7 +60,7 @@ def _bad(edit):
 
 
 def test_version_is_438():
-    assert __version__ == "0.503.0"
+    assert __version__ == "0.504.0"
 
 
 def test_carbon_a_bills_rmsnorm_and_silu():

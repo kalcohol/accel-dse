@@ -444,6 +444,15 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # gpt-oss-20b is larger, sits inside the front 60, and has swiglu_limit.
     # jais-3-0.9b is the smaller dense row and stays off this table.
     "mellum2.1-12b-a2.5b-thinking": RULE_ROUTED_PLAIN,
+    # 0.504: Intern-Decision-4B dense MLP. vec_kind stays empty.
+    # Qwen3_5MLP is down(act_fn(gate) * up). 32 * 9216 = 294,912.
+    # The config declares one MTP layer. The release ships no MTP weights,
+    # so the built row has no MTP layer and the width does not include it.
+    # The row stays outside the front 60 (index 144).
+    # There is no FP8 twin. Same-width clones stay off this table:
+    # startlux-decision-v1-4b, the two v1.1 4B rows, userrepgen-4b,
+    # pplx-decider-flash-v1.2, and sage-decision-1.5-4b.
+    "intern-decision-4b": RULE_DENSE,
 }
 
 
