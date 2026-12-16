@@ -411,6 +411,11 @@ _PREPROC = {
         # 0.390 Intern-Decision: preprocessor_config.json matches StartLux-Decision-v1-4B
         # (Qwen2VLImageProcessorFast, shortest 65536, longest 16777216, patch 16, merge 2).
         "internlm/Intern-Decision-4B", "internlm/Intern-Decision-2B", "internlm/Intern-Decision-0.8B",
+        # 0.496 Sage-Decision-1.5: Qwen2VLImageProcessorFast, same size / patch 16 / merge 2.
+        # ETA0-27B is Qwen2VLImageProcessor (not Fast). The size fields match.
+        "internlm/Sage-Decision-1.5-0.8B", "internlm/Sage-Decision-1.5-2B",
+        "internlm/Sage-Decision-1.5-4B", "internlm/Sage-Decision-1.5-9B",
+        "internlm/Sage-Decision-1.5-27B", "OpenMOSS-Team/ETA0-27B",
     )},
     # 0.366 Qwen3-VL: same image processor bounds as Qwen3.5 (checked per repo, see QWEN3_VL_REPOS)
     **{k: {"min_px": 65536, "max_px": 16777216} for k in QWEN3_VL_REPOS},
@@ -425,6 +430,11 @@ _VIDEO = {k: {"min_px": 4096, "max_px": 25165824} for k in (
     # 0.390 Intern-Decision: video_preprocessor_config.json is Qwen3VLVideoProcessor
     # (shortest 4096, longest 25165824, patch 16, temporal 2, merge 2). Each size checked.
     "internlm/Intern-Decision-4B", "internlm/Intern-Decision-2B", "internlm/Intern-Decision-0.8B",
+    # 0.496 Sage-Decision-1.5 and ETA0-27B: video_preprocessor_config.json is
+    # Qwen3VLVideoProcessor (shortest 4096, longest 25165824, patch 16, temporal 2, merge 2).
+    "internlm/Sage-Decision-1.5-0.8B", "internlm/Sage-Decision-1.5-2B",
+    "internlm/Sage-Decision-1.5-4B", "internlm/Sage-Decision-1.5-9B",
+    "internlm/Sage-Decision-1.5-27B", "OpenMOSS-Team/ETA0-27B",
     "nvidia/Qwen3.8-Flash-Next-FP4-Local",
     "ornith-ai/Ornith-1.5-122B") + tuple(f"ornith-ai/Ornith-{v}" for v in ORNITH_REPOS)
     + QWEN3_VL_REPOS   # 0.287 Ornith; 0.366 Qwen3-VL: video_preprocessor_config.json (Qwen3VLVideoProcessor, same size / patch / merge)
