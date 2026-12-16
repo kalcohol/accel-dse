@@ -6,6 +6,24 @@
 
 
 
+## [0.498.0] — 2026-12-16
+
+### Kimi-K3.1-Pro 按发布配置登记，全注意力层挂上现有 indexer
+
+- **选择。** 核对的是 `moonshotai/Kimi-K3.1-Pro`（2026-11-02，`sha` `80aff651e9b2d2f5b9f70f92a0a7a77054418e16`）。架构是 `KimiK31ForConditionalGeneration`，外层 `model_type` 是 `kimi_k31`，文本 `model_type` 是 `kimi_linear`。官方顶层 `dtype` 是 bfloat16。顶层 `config.json` 没有 `quantization_config`。文本里有，和已登记的 `moonshotai/Kimi-K3` 是同一份 compressed-tensors mxfp4（group 32，`quant_method` `compressed-tensors`）。`KimiK3Config` 在初始化时把文本上的量化抄到外层。权重头确认专家仍是 `weight_packed` + `weight_scale`。`ignore` 比 K3 多 `block_sparse_moe.gate` 和 `routed_expert_(up|down)_proj`；这两类在 K3 的头里已经是 bf16。`auto_map` 只有 `AutoConfig` → `configuration_kimi_k3.KimiK3Config`。`modeling_kimi_k3.py`、`modeling_kimi_linear.py`、`modeling_kimi_k31.py` 都是 404。仓库里的 `configuration_kimi_k3.py` 只保存 `dsa_config`，没有前向。没有新的 `vec_kind`，没有新的 `product_rule`。这一行挂在 `EXTRA_TAIL` 末尾、`microsoft-decision-1` 之前：`kimi-k3.1-pro` 是第 377 行（下标 376）。在前 60 条之外。前 60 条的末尾仍是 `wan2.1-14b` 和 `wan2.1-1.3b`。
+- **和 Kimi-K3 的对照。** 官方 `config.json` 除了架构名、`model_type`、文本 `auto_map`、`transformers_version`（4.57.6，K3 是 4.56.2）、量化 `ignore` 和新增的 `text_config.dsa_config` 之外，几何相同。隐藏 7168，93 层（69 层 KDA + 24 层门控 MLA），96 头，`q_lora_rank` 1536，`kv_lora_rank` 512，`qk_nope_head_dim` 128，`qk_rope_head_dim` 64，`v_head_dim` 128。896 专家，top-16，专家中间宽 3072，共享专家 2，`routed_expert_hidden_size` 3584，`latent_moe_use_norm` true，`hidden_act` `situ`，beta 4 和 25，`first_k_dense_replace` 1，`num_nextn_predict_layers` 0。`linear_attn_config` 的 `full_attn_layers` 和 `kda_layers` 与 K3 逐项相同。视觉塔是同一份 MoonViT v2：`patchmergerv2`、`norm_type` `rmsnorm`、`qkv_hidden_size` 1536、27 层、隐藏 1024。图像预处理 `in_patch_limit` 65536、`patch_limit_on_one_side` 512，与 K3 相同。没有 `video_attn_type`，视频仍不建模。`dsa_config`：`dsa_layers` 等于那 24 个 1-based 全注意力层，`index_num_heads` 32，`index_head_dim` 128，`index_topk` 2048，`index_rope_dim` 0，`index_k_norm_type` `layernorm`，`index_topk_freq` 1，`index_skip_topk_offset` 1。safetensors 索引 497340 个张量，比 K3 的 497220 多 120，就是 24 层 × 5 个 indexer 张量：`wq_b` `[4096, 1536]`、`wk` `[128, 7168]`、`weights_proj` `[32, 7168]`、`k_norm.weight` `[128]`、`k_norm.bias` `[128]`，全部 bf16。`bytes_total` 1,561,217,377,280 比 K3 多 357,052,416 字节，等于这 178,526,208 个参数的 bf16。其中 GEMM 178,520,064 落在 attn，LayerNorm 的 weight 和 bias 6,144 落在 norm。其余角色的参数和字节与 K3 相同。视觉参数仍是 447,358,976。没有 MTP。
+- **结构。** 文本仍走现有 `kimi_linear` 混合构建。24 层全注意力在现有 MLA 和 `o_gate` 上附加现有 lightning indexer：`idx_q` 的 K 是 `q_lora_rank`，`idx_k` / `idx_w` 的 K 是 hidden，`idx_rope` 用 `index_rope_dim`（0），不是 `qk_rope_head_dim`（64）。k LayerNorm 的 weight 和 bias 记在 `misc`，每层 `2 * 128`。稀疏注意力的 cap 是 top-2048。KDA 层、稠密第一层、latent MoE、共享专家和视觉塔与 K3 的几何相同。`params()` 比 K3 多 178,526,208。和发布 `params_llm` 2,779,663,004,416 的差仍是 3,012,768，与 K3 已经少计的那一截相同。`rel_err` 约 `-1.084e-6`。`index_skip_topk_offset` 没有张量，发布的配置类也没有前向，不另记算子。层名单、头宽、topk、RoPE 维、LayerNorm 或 freq 对不上时拒绝。
+- **不入账相乘。** 每一层的 `vec_kind` 和 `product_rule` 都是空，规格上的 `vec_kind` 也是空，不在 `UNBOUND_PRODUCT_RULES` 里，也不加进 `kimi_situ`。Situ 宽度 `1 * 33792 + 92 * (16 * 3072 + 2 * 3072) = 5,121,024` 与已经入账的 `kimi-k3` 相同。`kimi-k3` 仍是 `kimi_situ`。
+- **指纹。** 这一行在前 60 条之外。含 V4 的 stage 仍是 `f54f33dfa13cdd41`。默认 pipe 仍是 `e690d8b4df648f44`。去掉 DeepSeek-V4 之后 stage 仍是 `5c058c9ed0f8f61e`，pipe 仍是 `8b2b2628ae241327`。没有重基线。
+- **不改。** 不新写 `vec_kind`，不新写 `product_rule`。不把任何行挪进前 60 条。不改 README 和 README.en.md。`glm-4.5`、`glm-4.6` 的 Phase C 多规则仍不入账，也不复用 `glm5_swiglu`。`product_rule` 仍是空。
+- **未纳入：**
+  - **发布的建模前向。** `auto_map` 没有建模类，对应的 `modeling_*.py` 是 404。indexer 的 GEMM、LayerNorm 和 top-2048 用现有 lightning indexer 的形状。打分里的逐头 ReLU 是这条现有 indexer 的元素式，不是一份新的 Kimi 前向。
+  - **`index_skip_topk_offset`。** 发布值是 1。没有权重。不另记。
+  - **K3 已经少计的 3,012,768 个参数。** 残差缩放和 KDA 杂项的这一截两边相同。这一笔不补。
+  - **视频像素预算。** 没有 `video_attn_type`。与 K3 一样不建模。
+  - **Situ 相乘。** 与已经入账的 `kimi-k3` 同宽。只登记，不加进 `kimi_situ`，也不加进 `UNBOUND_PRODUCT_RULES`。
+  - **`glm-4.5` / `glm-4.6`。** 一次要三条规则。仍不入账，也不复用 `glm5_swiglu`。
+
 ## [0.497.0] — 2026-12-16
 
 ### Ling-3.2-air 与 Ling-3.2-flash 按发布配置登记

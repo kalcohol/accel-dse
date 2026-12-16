@@ -1018,6 +1018,51 @@ def _indexer(c: dict, h: int, ql: int | None) -> tuple[tuple[Linear, ...], int, 
     return lin, ih, idim, topk
 
 
+def _pos_int(v, *, zero: bool = False) -> bool:
+    return type(v) is int and (v > 0 or (zero and v == 0))
+
+
+def _kimi_dsa(c: dict):
+    """Kimi-K3.1 ``dsa_config`` on the published full-attention layers.
+
+    The checkpoint does not ship a modeling file. ``configuration_kimi_k3.py``
+    only stores the nested dict. The safetensors names and shapes are the
+    existing lightning indexer: ``indexer.wq_b`` is
+    ``[index_num_heads * index_head_dim, q_lora_rank]``, ``indexer.wk`` is
+    ``[index_head_dim, hidden]``, ``indexer.weights_proj`` is
+    ``[index_num_heads, hidden]``, and ``indexer.k_norm`` is LayerNorm with
+    bias. ``index_rope_dim`` is the indexer RoPE width (0 on the release).
+    ``index_skip_topk_offset`` has no tensor. A value other than the released
+    1 is refused instead of being folded into top-k.
+    Returns ``(layers_1based, linears, heads, dim, topk, rope)`` or None.
+    """
+    dsa = c.get("dsa_config")
+    if dsa is None:
+        return None
+    if c.get("model_type") != "kimi_linear" or not isinstance(dsa, dict):
+        raise ValueError("kimi dsa model_type is not kimi_linear")
+    lc = c.get("linear_attn_config") if isinstance(c.get("linear_attn_config"), dict) else {}
+    layers = dsa.get("dsa_layers")
+    if not isinstance(layers, list) or not layers or layers != lc.get("full_attn_layers"):
+        raise ValueError("kimi dsa layers are not the full attention layers")
+    if any(not _pos_int(x) for x in layers):
+        raise ValueError("kimi dsa layers are not the full attention layers")
+    ih, idim = dsa.get("index_num_heads"), dsa.get("index_head_dim")
+    topk, rope, ql = dsa.get("index_topk"), dsa.get("index_rope_dim"), c.get("q_lora_rank")
+    if not (_pos_int(ih) and _pos_int(idim) and _pos_int(topk) and _pos_int(rope, zero=True) and _pos_int(ql)):
+        raise ValueError("kimi dsa indexer shape is not positive")
+    if dsa.get("index_k_norm_type") != "layernorm":
+        raise ValueError("kimi dsa k norm is not layernorm")
+    if dsa.get("index_topk_freq") != 1:
+        raise ValueError("kimi dsa topk freq is not 1")
+    if dsa.get("index_skip_topk_offset") != 1:
+        raise ValueError("kimi dsa skip offset is not 1")
+    h = c["hidden_size"]
+    lin = (Linear("idx_q", ql, ih * idim, "rep"), Linear("idx_k", h, idim, "rep"),
+           Linear("idx_w", h, ih, "rep"))
+    return frozenset(layers), lin, ih, idim, topk, rope
+
+
 def _list(v):
     if isinstance(v, str):
         try:
@@ -1282,6 +1327,7 @@ def _build_hybrid(c: dict) -> tuple[list[Layer], list[Layer], list[str], str]:
     first_dense = c.get("first_k_dense_replace") or 0
     kda = mt in ("kimi_linear", "raon1_mini") + _LING or mt.startswith("glm5_next")
     is_minimax = mt.startswith("minimax")
+    dsa = _kimi_dsa(c)
 
     def ffn_for(i: int):
         dense = (mlp_types and mlp_types[i] == "dense") or (i < first_dense) or not E
@@ -1299,8 +1345,17 @@ def _build_hybrid(c: dict) -> tuple[list[Layer], list[Layer], list[str], str]:
     def full_attn(i: int):
         if c.get("kv_lora_rank"):
             alin, core, misc = _mla(c, h)
-            ilin, ih, idim, topk = _indexer(c, h, c.get("q_lora_rank"))
-            if ih and (not types or types[i] != "full_attention" or mt.startswith("glm5")):
+            # 0.498 Kimi-K3.1: dsa_layers are the 1-based full-attention layers.
+            # Attach the existing indexer there. idx_rope is index_rope_dim,
+            # not qk_rope_head_dim. k_norm weight and bias are 2 * index_head_dim.
+            if dsa and (i + 1) in dsa[0]:
+                _, ilin, ih, idim, topk, rope = dsa
+                alin = alin + ilin
+                core = replace(core, idx_heads=ih, idx_dim=idim, topk=topk, idx_rope=rope)
+                misc += 2 * idim
+            else:
+                ilin, ih, idim, topk = _indexer(c, h, c.get("q_lora_rank"))
+            if not (dsa and (i + 1) in dsa[0]) and ih and (not types or types[i] != "full_attention" or mt.startswith("glm5")):
                 alin = alin + ilin
                 core = replace(core, idx_heads=ih, idx_dim=idim, topk=topk, idx_rope=c.get("qk_rope_head_dim") or 0)
                 kp = c.get("index_kpool") or 0
@@ -1375,6 +1430,13 @@ def _build_hybrid(c: dict) -> tuple[list[Layer], list[Layer], list[str], str]:
     n_lin = sum(1 for l in layers if l.core.kind == "linear")
     notes.append(f"混合注意力：{n_lin}/{L} 层线性注意力（chunk 形式按参考实现上阵列，递归状态 fp32 按参考），"
                  f"{L - n_lin} 层全注意力")
+    if dsa:
+        _, _, ih, idim, topk, rope = dsa
+        n_dsa = sum(1 for lyr in layers if lyr.core.idx_heads)
+        notes.append(
+            f"Kimi-K3.1 DSA：{n_dsa} 层全注意力使用现有 lightning indexer"
+            f"（{ih}×{idim}，q 来自 q_lora，k LayerNorm 含 bias，RoPE 维 {rope}，top-{topk}）。"
+            "index_skip_topk_offset 没有单独的权重，不另记算子。")
     if mt == "minimax_m2":
         notes.append("MiniMax-M2：use_qk_norm 为 true 时 q / k RMSNorm 按整段投影宽度计（头数乘 head_dim），"
                      "不是每个 head 一条。e_score_correction_bias 每层都有，类不读 use_routing_bias。"
@@ -3315,6 +3377,10 @@ def _builder(c: dict):
         return _build_hybrid, "混合注意力（RDA delta 规则 + NoPE 门控 MLA）mHC MoE"
     if mt == "minimax_m3_vl":
         return _build_minimax_m3, "MiniMax M3.1-Flash（GQA + 块级 MSA）MoE"
+    # 0.498: Kimi-K3.1 keeps kimi_linear and adds dsa_config on the full layers.
+    # Kimi-K3 has no dsa_config, so this branch does not change that row.
+    if mt == "kimi_linear" and isinstance(c.get("dsa_config"), dict):
+        return _build_hybrid, "混合注意力（KDA + 门控 MLA / DSA）"
     if mt in ("kimi_linear", "bailing_hybrid", "bailing_moe_v3_vl", "ming_v3_asr", "bailing_moe_v3", "qwen3_next", "qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text",
               "qwen4_exp", "qwen4_exp_text", "minimax_text_01", "minimax_m1", "minimax_m2", "minimax") or mt.startswith("glm5_next"):
         return _build_hybrid, "混合注意力（linear + full）"
