@@ -574,7 +574,7 @@ def test_qwen3_235b_bills_routed_product_by_existing_rule():
     assert got["mlp_mul"].a_fmt == "fp8" and got["expert_act"].a_fmt == "bf16"
     assert got["expert.gate_up"].a_fmt == "fp8" and got["expert.gate_up"].w_fmt == "bf16"
     assert got["attn_norm"].a_fmt == "bf16" and got["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3-coder-next-fp8"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
@@ -605,7 +605,8 @@ def test_qwen3_vl_235b_bills_routed_product_by_existing_rule():
     vec_kind stays empty. Both rows stay outside the front 60 and are not
     moved. The product is the text-expert width. Block norms, q/k RMSNorm,
     mRoPE, and the vision tower stay on the historical path. No new vec_kind.
-    glm-4.5 / glm-4.6 stay unbound. The smaller VL-30B rows stay unbound.
+    glm-4.5 / glm-4.6 stay unbound. 0.502 bills the VL-30B rows. The text
+    30B rows stay unbound because they sit in the front 60.
     """
     from accel_dse.core.catalog import entries
     from accel_dse.core.model import _apply_unbound_product_rule, _qwen3_vl_235b_ignore, _tc, from_release, load_release
@@ -678,8 +679,8 @@ def test_qwen3_vl_235b_bills_routed_product_by_existing_rule():
     assert got["mlp_mul"].a_fmt == "fp8" and got["expert_act"].a_fmt == "bf16"
     assert got["expert.gate_up"].a_fmt == "fp8" and got["expert.gate_up"].w_fmt == "bf16"
     assert got["attn_norm"].a_fmt == "bf16" and got["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
-                "qwen3-vl-30b-a3b-fp8", "qwen3-coder-next-fp8"):
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
+                "qwen3-coder-next-fp8"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
         assert other.layers[0].product_rule == ""
@@ -713,7 +714,9 @@ def test_qwen3_vl_235b_bills_routed_product_by_existing_rule():
         raise AssertionError("shared expert accepted")
     except ValueError as exc:
         assert str(exc) == "routed silu product is not swiglu"
-    smaller = get_model("qwen3-vl-30b-a3b")
+    # 0.502 bills qwen3-vl-30b-a3b. The text row is the same width and stays
+    # unbound: it is inside the front 60 fingerprint set.
+    smaller = get_model("qwen3-30b-a3b")
     skipped = _apply_unbound_product_rule(smaller, _tc(load_release(smaller.hf_id)["config"]))
     assert skipped is smaller
     fp8_m = get_model("qwen3-vl-235b-a22b-fp8")
@@ -813,7 +816,7 @@ def test_qwen38_27b_bills_dense_product_by_existing_rule():
     published = get_model("qwen3.8-27b-fp8")
     pw = next(o for o in build_rank_ops(published, 0, ph, Shard()) if o.name == "mlp.gate_up")
     assert pw.w_fmt == "fp8" and round(pw.w_bits, 6) == 8.000977
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "qwen3-coder-next-fp8"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
@@ -943,7 +946,7 @@ def test_internlm2_20b_bills_dense_product_by_existing_rule():
     assert got_fp8["act"].a_fmt == "fp8" and got_fp8["mlp_mul"].a_fmt == "fp8"
     assert got_fp8["mlp.gate_up"].a_fmt == "fp8" and got_fp8["mlp.gate_up"].w_fmt == "bf16"
     assert got_fp8["attn_norm"].a_fmt == "bf16" and got_fp8["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
@@ -1097,7 +1100,7 @@ def test_minimax_m2_bills_routed_product_by_existing_rule():
     assert got_bf16["mlp_mul"].a_fmt == "bf16" and got_bf16["expert_act"].a_fmt == "bf16"
     assert got_bf16["expert.gate_up"].a_fmt == "bf16" and got_bf16["expert.gate_up"].w_fmt == "fp8"
     assert got_bf16["attn_norm"].a_fmt == "bf16" and got_bf16["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "minimax-m3", "mimo-v2.6-pro"):
         other = get_model(mid)
@@ -1248,7 +1251,7 @@ def test_phi4_bills_dense_product_by_existing_rule():
     assert got_fp8["act"].a_fmt == "fp8" and got_fp8["mlp_mul"].a_fmt == "fp8"
     assert got_fp8["mlp.gate_up"].a_fmt == "fp8" and got_fp8["mlp.gate_up"].w_fmt == "bf16"
     assert got_fp8["attn_norm"].a_fmt == "bf16" and got_fp8["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "minimax-m3", "mimo-v2.6-pro",
                 "llama-3.2-3b"):
@@ -1402,7 +1405,7 @@ def test_internlm3_8b_bills_dense_product_by_existing_rule():
     assert got_fp8["act"].a_fmt == "fp8" and got_fp8["mlp_mul"].a_fmt == "fp8"
     assert got_fp8["mlp.gate_up"].a_fmt == "fp8" and got_fp8["mlp.gate_up"].w_fmt == "bf16"
     assert got_fp8["attn_norm"].a_fmt == "bf16" and got_fp8["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "minimax-m3", "mimo-v2.6-pro",
                 "llama-3.2-3b"):
@@ -1574,7 +1577,7 @@ def test_llama31_8b_and_mistral7b_bill_dense_product_by_existing_rule():
         assert got_fp8["mlp.gate_up"].a_fmt == "fp8" and got_fp8["mlp.gate_up"].w_fmt == "bf16"
         assert got_fp8["attn_norm"].a_fmt == "bf16" and got_fp8["ffn_norm"].a_fmt == "bf16"
     assert any("4096" in n and not n.startswith("0.491:") for n in get_model("mistral-7b").notes)
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "minimax-m3", "mimo-v2.6-pro",
                 "llama-3.2-3b"):
@@ -1806,7 +1809,7 @@ def test_jais3_7b_bills_dense_product_by_existing_rule():
     published = get_model("jais-3-7b-fp8")
     pw = next(o for o in build_rank_ops(published, 0, ph, Shard()) if o.name == "mlp.gate_up")
     assert pw.w_fmt == "fp8" and round(pw.w_bits, 6) == 8.000977
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-vl-30b-a3b",
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "minimax-m3", "mimo-v2.6-pro", "llama-3.2-3b"):
         other = get_model(mid)

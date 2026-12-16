@@ -227,7 +227,6 @@ def test_jais3_37b_bills_dense_product_by_existing_rule():
     except ValueError as exc:
         assert str(exc) == "jais3 3.7b quant ignore is not lm_head"
     for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-30b-a3b-fp8",
-                "qwen3-vl-30b-a3b", "qwen3-vl-30b-a3b-fp8",
                 "qwen3.8-27b-ready", "startlux-decision-v1-27b", "pplx-decider-v1-27b",
                 "minimax-m3", "mimo-v2.6-pro", "llama-3.2-3b", "jais-3-0.9b",
                 "gemma-4-e4b", "gpt-oss-120b"):

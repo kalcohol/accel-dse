@@ -425,6 +425,18 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     "olmo-3-7b-think": RULE_DENSE,
     "olmo-3-7b-instruct": RULE_DENSE,
     "olmo-3-1025-7b": RULE_DENSE,
+    # 0.502: Qwen3-VL-30B-A3B routed experts. vec_kind stays empty.
+    # Qwen3VLMoeTextExperts is down(silu(gate) * up). 48 * 8 * 768 = 294,912.
+    # No shared expert. Both rows stay outside the front 60 (indexes 335 and 336).
+    # qwen3-30b-a3b and qwen3-30b-a3b-fp8 are the same routed width, but they
+    # sit inside the front 60 (indexes 22 and 41). Billing them moves the pipe
+    # fingerprints and the test_full_models_unchanged KPI hashes. They stay off.
+    # qwen3-omni-30b-a3b, -thinking, and -captioner are separate Omni rows.
+    # The thinker text has this routed width, but model_type is
+    # qwen3_omni_moe_text and the stack is not Qwen3VLMoeForConditionalGeneration.
+    # Same width does not add them here.
+    "qwen3-vl-30b-a3b": RULE_ROUTED_PLAIN,
+    "qwen3-vl-30b-a3b-fp8": RULE_ROUTED_PLAIN,
 }
 
 
