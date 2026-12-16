@@ -453,6 +453,14 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # startlux-decision-v1-4b, the two v1.1 4B rows, userrepgen-4b,
     # pplx-decider-flash-v1.2, and sage-decision-1.5-4b.
     "intern-decision-4b": RULE_DENSE,
+    # 0.505: Granite-Speech-5.0-2B dense MLP. vec_kind stays empty.
+    # GraniteMLP is down(act_fn(gate) * up). 40 * 4096 = 163,840.
+    # residual_multiplier 0.22 multiplies the residual after GraniteMLP
+    # returns. It is not inside the product. The row stays outside the
+    # front 60 (index 147). There is no FP8 twin. The same-width clone
+    # granite-speech-4.1-2b-plus (index 148) stays off this table.
+    # The speech encoder and the Q-Former projector are not this product.
+    "granite-speech-5.0-2b": RULE_DENSE,
 }
 
 

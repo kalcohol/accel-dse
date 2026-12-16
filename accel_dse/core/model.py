@@ -10865,6 +10865,230 @@ def _bill_intern_decision_4b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.505: Granite-Speech-5.0-2B. GraniteMLP is down(act_fn(gate) * up) with
+# hidden_act silu. residual_multiplier is applied on the residual after the
+# MLP returns, not inside the product. The speech encoder and projector stay
+# off this bill. The same-width plus clone stays off this id. The row is
+# outside the front 60. There is no FP8 twin.
+_GRANITE_SPEECH_5_0_2B = "granite-speech-5.0-2b"
+_GRANITE_SPEECH_5_0_2B_GEOM = (2048, 4096, 40, 16, 4)
+_GRANITE_SPEECH_5_0_2B_ROPE = {
+    "factor": 4.0,
+    "original_max_position_embeddings": 4096,
+    "rope_type": "yarn",
+}
+_GRANITE_SPEECH_5_0_2B_ENCODER = {
+    "context_size": 200,
+    "conv_expansion_factor": 2,
+    "conv_kernel_size": 15,
+    "dim_head": 128,
+    "dropout": 0.1,
+    "dtype": "bfloat16",
+    "feedforward_mult": 4,
+    "hidden_dim": 1024,
+    "input_dim": 160,
+    "max_pos_emb": 512,
+    "model_type": "granite_speech_encoder",
+    "num_heads": 8,
+    "num_layers": 16,
+    "output_dim": 348,
+}
+_GRANITE_SPEECH_5_0_2B_PROJECTOR = {
+    "_attn_implementation_autoset": True,
+    "attention_probs_dropout_prob": 0.1,
+    "cross_attention_frequency": 1,
+    "dtype": "bfloat16",
+    "encoder_hidden_size": 1024,
+    "hidden_act": "gelu",
+    "hidden_dropout_prob": 0.1,
+    "hidden_size": 1024,
+    "initializer_range": 0.02,
+    "intermediate_size": 4096,
+    "layer_norm_eps": 1e-12,
+    "max_position_embeddings": 2048,
+    "model_type": "blip_2_qformer",
+    "num_attention_heads": 16,
+    "num_hidden_layers": 2,
+    "position_embedding_type": "absolute",
+    "use_qformer_text_input": False,
+    "vocab_size": 30522,
+}
+
+
+def _bill_granite_speech_5_0_2b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.505: bill published Granite-Speech-5.0-2B dense silu(gate)*up.
+
+    GraniteMLP.forward (transformers 4.57.0 modeling_granite.py) is
+    down_proj(act_fn(gate_proj(x)) * up_proj(x)). hidden_act is silu.
+    ACT2FN["silu"] is x * sigmoid(x). The class does not upcast the
+    product. SiLU stays act and moves before mlp.down. The product is
+    mlp_mul. Width is intermediate_size, not the fused gate_up rows.
+    The width is 40 * 4096 = 163,840 elements per token. _tc overlays
+    text_config, so this dict's model_type is the text type granite and
+    its architecture is GraniteForCausalLM. The outer wrapper is
+    granite_speech / GraniteSpeechForConditionalGeneration. It survives
+    here as encoder_config.model_type granite_speech_encoder and the
+    BLIP-2 Q-Former projector. GraniteDecoderLayer applies
+    residual_multiplier after attention and again after GraniteMLP
+    returns (residual + hidden * residual_multiplier). The published
+    value is 0.22. That scale is not inside GraniteMLP.forward.
+    attention_multiplier is the attention softmax scale.
+    embedding_multiplier scales the token embedding in GraniteModel.
+    logits_scaling divides the lm_head logits in GraniteForCausalLM.
+    None of those three is this product. Block RMSNorm stays on the
+    historical dtype. There is no q/k RMSNorm. The speech encoder's
+    SiLU / GLU and the projector's GELU stay on the existing audio ops.
+    vec_kind stays empty. product_rule is the existing
+    dense_silu_product id. This does not add a vec_kind and does not
+    extend the granite vec_kind tag. The row stays outside the first 60
+    catalog rows and is not moved. There is no FP8 twin. The same-width
+    granite-speech-4.1-2b-plus clone is another id and is not this row.
+    """
+    if spec.id != _GRANITE_SPEECH_5_0_2B:
+        raise ValueError("granite speech 5.0 2b id is not the published row")
+    if c.get("model_type") != "granite":
+        raise ValueError("granite speech 5.0 2b model_type is not granite")
+    if c.get("architectures") != ["GraniteForCausalLM"]:
+        raise ValueError("granite speech 5.0 2b architecture is not granite")
+    if c.get("transformers_version") != "4.57.0":
+        raise ValueError("granite speech 5.0 2b transformers_version is not 4.57.0")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("granite speech 5.0 2b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("granite speech 5.0 2b swiglu_limit is set")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "n_shared_experts",
+                "shared_expert_intermediate_size"):
+        if key in c:
+            raise ValueError("granite speech 5.0 2b moe key is set")
+    if "output_gate_type" in c:
+        raise ValueError("granite speech 5.0 2b output_gate_type is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("granite speech 5.0 2b partial_rotary_factor is set")
+    if "head_dim" in c:
+        raise ValueError("granite speech 5.0 2b head_dim is set")
+    if "layer_types" in c:
+        raise ValueError("granite speech 5.0 2b layer_types is set")
+    if "rope_parameters" in c:
+        raise ValueError("granite speech 5.0 2b rope_parameters is set")
+    if "torch_dtype" in c:
+        raise ValueError("granite speech 5.0 2b torch_dtype is set")
+    if c.get("attention_bias") is not False:
+        raise ValueError("granite speech 5.0 2b attention_bias is not false")
+    if c.get("mlp_bias") is not False:
+        raise ValueError("granite speech 5.0 2b mlp_bias is not false")
+    if c.get("attention_dropout") not in (0, 0.0):
+        raise ValueError("granite speech 5.0 2b attention_dropout is not 0")
+    if c.get("residual_multiplier") != 0.22:
+        raise ValueError("granite speech 5.0 2b residual_multiplier is not 0.22")
+    if c.get("attention_multiplier") != 0.0078125:
+        raise ValueError("granite speech 5.0 2b attention_multiplier is not 0.0078125")
+    if c.get("embedding_multiplier") != 12:
+        raise ValueError("granite speech 5.0 2b embedding_multiplier is not 12")
+    if c.get("logits_scaling") != 8:
+        raise ValueError("granite speech 5.0 2b logits_scaling is not 8")
+    if c.get("tie_word_embeddings") is not False:
+        raise ValueError("granite speech 5.0 2b tie_word_embeddings is not false")
+    if c.get("rms_norm_eps") != 1e-5:
+        raise ValueError("granite speech 5.0 2b rms_norm_eps is not 1e-5")
+    if c.get("dtype") != "bfloat16":
+        raise ValueError("granite speech 5.0 2b dtype is not bfloat16")
+    if c.get("rope_scaling") != _GRANITE_SPEECH_5_0_2B_ROPE:
+        raise ValueError("granite speech 5.0 2b rope_scaling is not yarn")
+    if c.get("rope_theta") != 10000:
+        raise ValueError("granite speech 5.0 2b rope_theta is not 10000")
+    if c.get("vocab_size") != 100353:
+        raise ValueError("granite speech 5.0 2b vocab_size is not 100353")
+    if (c.get("bos_token_id"), c.get("eos_token_id"), c.get("pad_token_id")) != (
+            100257, 100257, 100256):
+        raise ValueError("granite speech 5.0 2b token ids are not the published row")
+    if c.get("max_position_embeddings") != 16384:
+        raise ValueError("granite speech 5.0 2b max_position_embeddings is not 16384")
+    if c.get("use_cache") is not True:
+        raise ValueError("granite speech 5.0 2b use_cache is not true")
+    if c.get("initializer_range") != 0.1:
+        raise ValueError("granite speech 5.0 2b initializer_range is not 0.1")
+    if c.get("_name_or_path") != "ibm-granite/granite-4.0-1b-base":
+        raise ValueError("granite speech 5.0 2b text checkpoint is not granite-4.0-1b-base")
+    if c.get("audio_token_index") != 100352:
+        raise ValueError("granite speech 5.0 2b audio_token_index is not 100352")
+    if c.get("downsample_rate") != 5:
+        raise ValueError("granite speech 5.0 2b downsample_rate is not 5")
+    if c.get("window_size") != 15:
+        raise ValueError("granite speech 5.0 2b window_size is not 15")
+    if c.get("has_lora_adapter") is not False:
+        raise ValueError("granite speech 5.0 2b lora adapter is set")
+    if c.get("encoder_config") != _GRANITE_SPEECH_5_0_2B_ENCODER:
+        raise ValueError("granite speech 5.0 2b encoder is not the published conformer")
+    if c.get("projector_config") != _GRANITE_SPEECH_5_0_2B_PROJECTOR:
+        raise ValueError("granite speech 5.0 2b projector is not the published qformer")
+    h, inter, depth, heads, hkv = _GRANITE_SPEECH_5_0_2B_GEOM
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads")) != (
+            h, inter, depth, heads, hkv):
+        raise ValueError("granite speech 5.0 2b geometry is not the published row")
+    if not isinstance(heads, int) or isinstance(heads, bool) or heads <= 0 or h % heads != 0:
+        raise ValueError("granite speech 5.0 2b hidden is not heads times head_dim")
+    hd = h // heads
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("granite speech 5.0 2b quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.kv_fmt != "bf16"):
+        raise ValueError("granite speech 5.0 2b dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("granite speech 5.0 2b depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("granite speech 5.0 2b mtp is set")
+    if spec.readout_rows:
+        raise ValueError("granite speech 5.0 2b readout is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("granite speech 5.0 2b final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("granite speech 5.0 2b vec_kind is already set")
+    if spec.hidden != h:
+        raise ValueError("granite speech 5.0 2b geometry is not the published row")
+    if spec.vision is None or spec.vision.family != "audio":
+        raise ValueError("granite speech 5.0 2b speech tower is missing")
+    for L in spec.layers:
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != inter or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("granite speech 5.0 2b mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("granite speech 5.0 2b mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * inter or down.k != inter or down.n != h:
+            raise ValueError("granite speech 5.0 2b mlp is not gate_up then down")
+        if (L.core is None or L.core.kind != "gqa" or L.core.causal is not True
+                or L.core.n_q != heads or L.core.n_kv != hkv or L.core.qk_dim != hd
+                or L.core.v_dim != hd or L.core.window is not None or L.core.out_gate_fn):
+            raise ValueError("granite speech 5.0 2b attention is not causal gqa")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("granite speech 5.0 2b attention is not q k v o")
+        q, k, v, o = L.attn_linears
+        if (q.k != h or q.n != heads * hd or k.n != hkv * hd or v.n != hkv * hd
+                or o.k != heads * hd or o.n != h or q.n != h):
+            raise ValueError("granite speech 5.0 2b q width is not hidden")
+        if L.misc_params != 2 * h:
+            raise ValueError("granite speech 5.0 2b qk norm is set")
+    note = (
+        "0.505: Granite-Speech-5.0-2B MLP is down(silu(gate) * up). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "residual_multiplier 0.22 stays on the residual outside GraniteMLP. "
+        "attention_multiplier, embedding_multiplier, and logits_scaling stay off this bill. "
+        "Block RMSNorm stays on the historical dtype. There is no q/k RMSNorm. "
+        "The speech encoder and the Q-Former projector stay on their existing ops. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -10947,6 +11171,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("intern decision 4b product rule is not dense_silu_product")
         return _bill_intern_decision_4b_product(spec, c)
+    if spec.id == _GRANITE_SPEECH_5_0_2B:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("granite speech 5.0 2b product rule is not dense_silu_product")
+        return _bill_granite_speech_5_0_2b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 
