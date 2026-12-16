@@ -53,7 +53,7 @@ def _strip(cfg: dict) -> dict:
 def test_sage_and_eta0_reuse_qwen35():
     ids = [e["id"] for e in entries()]
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
-    assert ids[ids.index("exaone-4.0-1.2b") + 1:ids.index("microsoft-decision-1")] == [r[0] for r in _ROWS]
+    assert ids[ids.index("exaone-4.0-1.2b") + 1:ids.index("eta0-27b") + 1] == [r[0] for r in _ROWS]
     assert all(ids.index(r[0]) >= 60 for r in _ROWS)
     for (mid, hf, twin, h, inter, layers, nq, nkv, hd, nk, nv, dk, dv, n_lin, n_full,
          language, vis, nt, total, tie, full_causal) in _ROWS:

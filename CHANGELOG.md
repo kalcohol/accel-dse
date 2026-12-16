@@ -6,6 +6,21 @@
 
 
 
+## [0.497.0] — 2026-12-16
+
+### Ling-3.2-air 与 Ling-3.2-flash 按发布配置登记
+
+- **选择。** 核对的是两份官方权重：`inclusionAI/Ling-3.2-air`（2026-11-23，`sha` `d2c0f18ceafe47b3f7e5a894cc26ddc975f6668b`）和 `inclusionAI/Ling-3.2-flash`（2026-12-07，`sha` `e3042e5f03c61d012b1574a0956bb03b16f464fc`）。架构都是 `BailingMoeV3VLForConditionalGeneration`，外层 `model_type` 是 `bailing_moe_v3_vl`，文本嵌套 `model_type` 是 `bailing_hybrid`。官方量化是 `quant_method` `fp8`，`fmt` `e4m3`，激活 `dynamic`，块 `128×128`。视觉塔和 `linear_proj` 在 `modules_to_not_convert` 里，保持 bf16。没有新的 `vec_kind`，没有新的 `product_rule`。文本摊平会用嵌套的 `bailing_hybrid` 盖掉外层类型；`num_shared_experts` 缺省只在 `bailing_moe_v3_vl` 上默认为 1。`_tc` 在外层是 `bailing_moe_v3_vl` 且嵌套类型缺省或为 `bailing_hybrid` 时保留外层类型。嵌套成别的类型就拒绝。`Ling-3.0-flash-VL` 的文本没有 `model_type`，这一步是空操作。两行挂在 `EXTRA_TAIL` 末尾、`microsoft-decision-1` 之前：`ling-3.2-air` 是第 375 行（下标 374），`ling-3.2-flash` 是第 376 行（下标 375）。都在前 60 条之外。前 60 条的末尾仍是 `wan2.1-14b` 和 `wan2.1-1.3b`。
+- **几何与 dtype。** 和已登记的 `Ling-3.0-flash-VL`、`Ling-3.0-flash`、`Ling-3.1-flash` 对过官方 `config.json` 和 safetensors 头。Air：隐藏 2560，中间 6144，42 层（组大小 6，35 层 KDA + 7 层 MLA），32 / 32 头，`head_dim` 128，512 专家 top-8，专家中间宽 768，`moe_shared_expert_intermediate_size` 768，没有 `num_shared_experts`，也没有 `shared_expert_intermediate_size`。前 2 层稠密。`q_lora_rank` 为空，`kv_lora_rank` 512。`num_nextn_predict_layers` 是 1。`max_position_embeddings` 是 262144。顶层 YaRN：`factor` 4.0，`original_max_position_embeddings` 262144，`partial_rotary_factor` 0.5。语言 `params()` 是 124,414,211,552，与 `Ling-3.0-flash-VL` 和 `Ling-3.0-flash` 相同，`rel_err` 是 0。MTP 是 3,072,194,048，GEMM、`misc` 和 `mtp_extra` 都与 `Ling-3.0-flash` 相同。视觉是 434,248,944，与 `Ling-3.0-flash-VL` 的塔相同，`linear_proj` 是 `[2560, 4608]` 和 `[2560, 2560]`。127,464 个张量。`bytes_total` 是 129,263,339,472，`bytes_llm` 是 125,307,468,144，`bytes_mtp` 是 3,087,373,440。权重、激活按角色是 fp8（attn / expert / mlp / shared_expert / mtp 的平均位宽略高于 8，因为 `b_proj`、门和 `A_log` / `dt_bias` 仍是 bf16 或 fp32），embed、lm_head、router 是 bf16。kv 是 bf16。`active_params()` 是 5,505,693,152。语言加 MTP 加视觉一共 127,920,654,544。Flash：隐藏 4096，中间 10240，72 层（组大小 8，63 层 KDA + 9 层 MLA），64 头，`q_lora_rank` 1536，专家中间宽 1280，共享中间宽 1280，前 4 层稠密。配置里没有 `num_nextn_predict_layers`，也没有 `rope_scaling`。权重在第 72 层有 MTP（`eh_proj` 是 bf16 `[4096, 8192]`）。语言 `params()` 是 563,946,483,520，MTP 是 8,174,197,248，`bytes_llm` 是 565,541,421,184，`bytes_mtp` 是 8,211,859,968，按角色的字节和 dtype 与 `Ling-3.1-flash` 逐项相同，`rel_err` 是 0。主栈 GEMM 与 `Ling-3.1-flash` 相同。MTP 的 GEMM 也相同。因为配置没有声明 MTP，现有推断路径克隆最后一层再加 `2 * hidden`，`misc` 比已声明的 `Ling-3.1-flash` 多 512（专家 bias），`mtp_extra` 少 512，合计不变。`eh_proj` 仍是 `2h → h`。视觉塔与 Air 相同，`linear_proj` 跟文本宽 4096：`[4096, 4608]` 和 `[4096, 4096]`，视觉参数 451,553,520，纯 bf16。214,358 个张量。`bytes_total` 是 574,656,388,192。`active_params()` 是 24,894,533,440。语言加 MTP 加视觉一共 572,572,234,288。模型卡上的约 560B 总参 / 25B 激活是约数，目录记的是权重头里的数。两行 `out_hidden_size` 都是 4608，那是 merge 后的宽度，不是投影的输出。`deepstack_visual_indexes` 是空。`mlp_depth` 省略，检查点是 `linear_proj.0` 和 `linear_proj.2`，对上现有默认 2。图像预处理都是 `min_pixels` 4096、`max_pixels` 4194304，与 `Ling-3.0-flash-VL` 相同。没有 `video_preprocessor_config.json`。发布文件没有 `domain` 字段，计数仍算 llm；目录展示域是 vlm。`decision` 是 false。
+- **不入账相乘。** 两行每一层的 `vec_kind` 和 `product_rule` 都是空，规格上的 `vec_kind` 也是空，不在 `UNBOUND_PRODUCT_RULES` 里。Air 的语言宽度与未入账的 `Ling-3.0-flash-VL` / `Ling-3.0-flash` 相同。Flash 的语言字节与未入账的 `Ling-3.1-flash` 相同。两行都是稠密前缀加 top-8 路由加 1 个共享专家，不是一条 `dense_silu_product` 或 `routed_plain_silu_product`。`expert_swiglu_limit_list` 和 `share_expert_swiglu_limit_list` 与已登记的 Ling 一样不单独入账。Air 的 YaRN 不改变 GEMM 形状。
+- **指纹。** 两行都在前 60 条之外。含 V4 的 stage 仍是 `f54f33dfa13cdd41`。默认 pipe 仍是 `e690d8b4df648f44`。去掉 DeepSeek-V4 之后 stage 仍是 `5c058c9ed0f8f61e`，pipe 仍是 `8b2b2628ae241327`。没有重基线。
+- **不改。** 不新写 `vec_kind`，不新写 `product_rule`。不把任何行挪进前 60 条。不改 README 和 README.en.md。`glm-4.5`、`glm-4.6` 的 Phase C 多规则仍不入账，也不复用 `glm5_swiglu`。`product_rule` 仍是空。
+- **未纳入：**
+  - **SwiGLU limit 钳位、YaRN、空的 deepstack、把 `out_hidden_size` 4608 当成投影输出、视频像素预算。** 现有 Ling / VL 路径都不记这些。权重头对得上的 GEMM 和参数已经登记。
+  - **Flash 配置里没有的 `num_nextn_predict_layers`。** 不改官方配置。权重里的那一层 MTP 走现有的推断路径，参数合计与 `Ling-3.1-flash` 相同。
+  - **模型卡上的约 560B / 25B。** 不另写一个激活参数字段。Flash 的 `active_params()` 是 24,894,533,440。
+  - **`glm-4.5` / `glm-4.6`。** 一次要三条规则。仍不入账，也不复用 `glm5_swiglu`。
+
 ## [0.496.0] — 2026-12-16
 
 ### Sage-Decision-1.5 五行与 ETA0-27B 按发布配置登记
