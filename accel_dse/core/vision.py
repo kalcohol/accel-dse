@@ -380,6 +380,9 @@ _PREPROC = {
     "moonshotai/Kimi-K2.5": {"in_patch_limit": 16384, "side": 512},
     "moonshotai/Kimi-K2.7-Code": {"in_patch_limit": 16384, "side": 512},   # same vision_config / image processor as K2.5
     "moonshotai/Kimi-K3": {"in_patch_limit": 65536, "side": 512},
+    # 0.498 Kimi-K3.1-Pro: same MoonViT media processor limits (in_patch_limit
+    # 65536, patch_limit_on_one_side 512). No video_attn_type.
+    "moonshotai/Kimi-K3.1-Pro": {"in_patch_limit": 65536, "side": 512},
     "deepseek-ai/DeepSeek-V4.1-Flash": {},
     # 0.144
     "internlm/Intern-S2-397B": {"min_px": 65536, "max_px": 16777216},          # Qwen2VLImageProcessorFast size

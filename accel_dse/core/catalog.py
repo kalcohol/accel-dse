@@ -558,6 +558,14 @@ EXTRA_TAIL = [
     # UNBOUND_PRODUCT_RULES.
     ("ling-3.2-air", "inclusionAI/Ling-3.2-air"),
     ("ling-3.2-flash", "inclusionAI/Ling-3.2-flash"),
+    # 0.498: Kimi-K3.1-Pro (2026-11-02). KimiK31ForConditionalGeneration,
+    # model_type kimi_k31, text model_type kimi_linear. Same KDA / gated MLA /
+    # latent MoE / MoonViT v2 widths as Kimi-K3. The 24 full-attention layers
+    # add the existing lightning indexer from dsa_config (rope dim 0). Text
+    # quantization is the same mxfp4 expert pack; the top-level config has no
+    # quantization_config. Situ width matches the billed kimi-k3 row, so this
+    # id stays out of UNBOUND_PRODUCT_RULES and off the kimi_situ allowlist.
+    ("kimi-k3.1-pro", "moonshotai/Kimi-K3.1-Pro"),
 ]
 # 0.191 architecture proxies: closed weights, architecture stated by the vendor → evaluated on the named public config
 # (id, config release, provider key, label, note)
@@ -790,7 +798,9 @@ FAMILIES = [    # provider, family, id prefixes — newest family first; within 
     ("alibaba", "Qwen3 MoE", ("qwen3-235b", "qwen3-30b")), ("alibaba", "Qwen3 稠密", ("qwen3-",)),
     ("alibaba", "Qwen2.5", ("qwen2.5",)), ("alibaba", "Wan2.2", ("wan2.2",)), ("alibaba", "Wan2.1", ("wan2.1",)),
     ("deepseek", "DeepSeek-V4", ("deepseek-v4",)), ("deepseek", "DeepSeek-V3", ("deepseek-v3", "deepseek-r1")),
-    ("kimi", "Kimi-Audio", ("kimi-audio",)), ("kimi", "Kimi-K3", ("kimi-k3",)), ("kimi", "Kimi-K2", ("kimi-k2",)),
+    ("kimi", "Kimi-Audio", ("kimi-audio",)),
+    ("kimi", "Kimi-K3.1", ("kimi-k3.1",)),   # 0.498: before Kimi-K3 (prefix kimi-k3 would swallow it)
+    ("kimi", "Kimi-K3", ("kimi-k3",)), ("kimi", "Kimi-K2", ("kimi-k2",)),
     ("zhipu", "GLM-5", ("glm-5",)), ("zhipu", "GLM-4.7", ("glm-4.7",)),
     ("zhipu", "GLM-4.5 / 4.6", ("glm-4",)), ("zhipu", "CogVideoX", ("cogvideox",)),
     ("minimax", "MiniMax-M2", ("minimax-m2",)),
