@@ -575,7 +575,15 @@ def summarize(repo: str, key: str | None = None) -> dict:
         if key is None:
             # e.g. "x.weight_scale" -> base "x" ; weight stored as "x.weight"
             cands = [w for w in weights if w.startswith(b)]
-            key = cands[0] if len(cands) == 1 else None
+            # 0.499: one per-tensor scale for a sharded embedding
+            # (Qwen4 PLE ngram_embedding.weight_scale, shape [1]) belongs to
+            # every shard_N.weight. Attach the bytes to the first shard so
+            # they stay on the embed role instead of an orphan scale.
+            shards = [w for w in cands if re.fullmatch(re.escape(b) + r"\.shard_\d+\.weight", w)]
+            if shards and len(shards) == len(cands):
+                key = shards[0]
+            else:
+                key = cands[0] if len(cands) == 1 else None
         if key is None:
             weights.setdefault("_orphan_scales", {"role": "scale", "fmt": "scale", "params": 0, "bytes": 0})["bytes"] += sb
         else:

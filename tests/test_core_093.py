@@ -27,6 +27,8 @@ def test_act_fmt_for_default_and_override():
                  "muse-spark-open-fp8": {"act_attn": "fp8", "act_expert": "fp8"},
                  "muse-spark-open-mxfp4": {"act_expert": "mxfp4"},
                  "drama-3": {"act_expert": "fp8"},
+                 # 0.499: official Qwen4 FP8 is routed-expert dynamic fp8. The rest stays bf16.
+                 "qwen4-35b-a3b-fp8": {"act_expert": "fp8"},
                  # 0.289: Nemotron 3.5 Lightning NVFP4 (MIXED_PRECISION: FP8 attention → fp8 inputs; W4A16 experts)
                  "nemotron-3.5-lightning-30b-a3b-nvfp4": {"act_attn": "fp8"},
                  # 0.391: compressed-tensors W4A4. Linear inputs follow the packed format. lm_head stays bf16.
