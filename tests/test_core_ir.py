@@ -1484,7 +1484,7 @@ def test_llama31_8b_and_mistral7b_bill_dense_product_by_existing_rule():
     path. Llama3 RoPE and the Mistral sliding window stay on the existing
     ops. No new vec_kind. glm-4.5 / glm-4.6 stay unbound. 0.492 bills
     jais-3-7b and jais-3-7b-fp8. 0.493 bills qwen3.5-9b. 0.494 bills
-    jais-3-3.7b and jais-3-3.7b-fp8.
+    jais-3-3.7b and jais-3-3.7b-fp8. 0.495 bills the three OLMo-3 7B rows.
     """
     from accel_dse.core.catalog import entries
     from accel_dse.core.model import (
@@ -1708,7 +1708,8 @@ def test_jais3_7b_bills_dense_product_by_existing_rule():
     32B rows. glm-4.5 / glm-4.6 stay unbound. 0.493 bills qwen3.5-9b, so
     this test no longer treats that row as unbound. 0.494 bills
     jais-3-3.7b and jais-3-3.7b-fp8, so this test no longer treats those
-    rows as unbound.
+    rows as unbound. 0.495 bills the three OLMo-3 7B rows, so this test
+    no longer treats those rows as unbound.
     """
     from accel_dse.core.catalog import entries
     from accel_dse.core.model import (
@@ -1901,7 +1902,7 @@ def test_jais3_7b_bills_dense_product_by_existing_rule():
         raise AssertionError("empty ignore accepted")
     except ValueError as exc:
         assert str(exc) == "jais3 7b quant ignore is not lm_head"
-    smaller = get_model("olmo-3-7b-think")
+    smaller = get_model("qwen3-30b-a3b")
     skipped = _apply_unbound_product_rule(smaller, _tc(load_release(smaller.hf_id)["config"]))
     assert skipped is smaller
     ready = get_model("startlux-decision-v1-9b")

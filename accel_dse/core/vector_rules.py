@@ -416,6 +416,15 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # This does not extend jais3_swiglu. That allowlist is the 32B rows.
     "jais-3-3.7b": RULE_DENSE,
     "jais-3-3.7b-fp8": RULE_DENSE,
+    # 0.495: OLMo-3 7B dense MLP. vec_kind stays empty.
+    # Olmo3MLP is down(act_fn(gate) * up). 32 * 11008 = 352,256.
+    # Attention is MHA: kv heads equal query heads. q width equals hidden.
+    # The three rows stay outside the front 60 (indexes 362, 363, and 364).
+    # This does not extend olmo3_swiglu. That allowlist is the 32B rows.
+    # There is no FP8 twin.
+    "olmo-3-7b-think": RULE_DENSE,
+    "olmo-3-7b-instruct": RULE_DENSE,
+    "olmo-3-1025-7b": RULE_DENSE,
 }
 
 
