@@ -44,16 +44,16 @@ def _mtp(m):
 
 
 def test_version():
-    assert __version__ == "0.500.0"
+    assert __version__ == "0.501.0"
 
 
 def test_ling32_reuses_bailing_vl():
     ids = [e["id"] for e in entries()]
-    assert len(ids) == 384
+    assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert ids.index("ling-3.2-air") == 374
     assert ids.index("ling-3.2-flash") == 375
-    assert ids.index("microsoft-decision-1") == 383
+    assert ids.index("microsoft-decision-1") == 387
     assert ids[ids.index("eta0-27b") + 1:ids.index("ling-3.2-flash") + 1] == [
         "ling-3.2-air", "ling-3.2-flash"]
 

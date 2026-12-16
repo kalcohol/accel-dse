@@ -29,20 +29,21 @@ _SHARED = 40 * 512
 
 
 def test_version():
-    assert __version__ == "0.500.0"
+    assert __version__ == "0.501.0"
 
 
 def test_catalog_tail_and_family():
     ids = [e["id"] for e in entries()]
-    assert len(ids) == 384
+    assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert ids.index("kimi-k3.1-pro") == 376
     assert ids.index(_BF) == 377
     assert ids.index(_FP) == 378
-    assert ids.index("microsoft-decision-1") == 383
+    assert ids.index("microsoft-decision-1") == 387
     assert ids[ids.index("kimi-k3.1-pro") + 1:ids.index(_FP) + 1] == [_BF, _FP]
     assert ids[ids.index(_FP) + 1:ids.index("microsoft-decision-1")] == [
-        "qwen3.6-35b-a3b", "qwen3.6-35b-a3b-fp8", "qwen3.6-27b", "qwen3.6-27b-fp8"]
+        "qwen3.6-35b-a3b", "qwen3.6-35b-a3b-fp8", "qwen3.6-27b", "qwen3.6-27b-fp8",
+        "glm-5.1", "glm-5.1-fp8", "glm-4.7", "glm-4.7-fp8"]
     assert not any(i.startswith("qwen3-6") for i in ids)
     rows = {x["id"]: x for x in list_models()}
     for mid, hf in ((_BF, _HF), (_FP, _HF_FP)):

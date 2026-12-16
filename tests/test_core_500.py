@@ -47,16 +47,16 @@ def _drop_tv(cfg):
 
 
 def test_version():
-    assert __version__ == "0.500.0"
+    assert __version__ == "0.501.0"
 
 
 def test_catalog_tail_and_unbound_invariants():
     ids = [e["id"] for e in entries()]
-    assert len(ids) == 384
+    assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert ids.index("qwen4-35b-a3b-fp8") == 378
     assert ids[379:383] == list(_ROWS)
-    assert ids.index("microsoft-decision-1") == 383
+    assert ids.index("microsoft-decision-1") == 387
     assert all(ids.index(mid) >= 60 for mid in _ROWS)
     rows = {x["id"]: x for x in list_models()}
     for mid in _ROWS:
