@@ -6,6 +6,53 @@
 
 
 
+## [0.507.0] — 2026-12-16
+
+### Jais-3-0.9B 按发布的稠密 SwiGLU 相乘入账
+
+`inception42/Jais-3-0.9B`（目录第 307 行，`entries()` 下标 306，前 60 行之外）。`model_type` 是 `k2_horizon`，`architectures` 是 `K2HorizonForCausalLM`，`transformers_version` 是 `4.57.1`，`auto_map` 指向仓库里的 `modeling_k2_horizon.py`。核对的是这份已发布的 `K2HorizonMLP.forward`：`down_proj(act_fn(gate_proj(x)) * up_proj(x))`。三个线性层写死 `bias=False`。`hidden_act` 是 `silu`，`ACT2FN["silu"]` 是 `x * sigmoid(x)`。乘积本身不上转，没有 clamp，也没有缩放。`num_experts`、`num_experts_per_tok`、`moe_intermediate_size`、`num_shared_experts` 都是 0。`mlp_only_layers` 是 `list(range(28))`，所以 28 层都走 `K2HorizonMLP`，不走 `K2HorizonSparseMoeBlock`。`d_ff` 是 5120，宽度 `28 * 5120 = 143,360`。`hidden_size` 是 1536，注意力头 32 / 8，`head_dim` 是 64。q 宽是 `32 * 64 = 2048`，不是 hidden 1536。`dtype` 是 `bfloat16`，配置里没有 `torch_dtype`。`layernorm_num_groups` 是 1。`query_key_norm` 是 false，配置里没有 `attention_gate_func`。`rope_head_dim` 等于 `head_dim`。`rope_parameters` 是 YaRN：`{attention_factor: 1.2772588722239782, beta_fast: 128, beta_slow: 4, factor: 16, original_max_position_embeddings: 8192, rope_type: "yarn", truncate: true}`，顶层 `rope_theta` 是 1000000。`router_scaling_factor` 是 null，不在这次相乘里面。`attention_bias` 是 false，`attention_dropout` 是 0。`rms_norm_eps` 是 1e-6。`decoder_sparse_step` 是 1，`moe_gate_bias` 是 false。没有 `swiglu` / `clamp`，没有 `partial_rotary_factor`，没有 `layer_types`。`sliding_window` 是 null，`use_sliding_window` 是 false。词表 64256，bos 0，eos 1，pad 64255，`max_position_embeddings` 是 131072，顶层 `original_max_position_embeddings` 是 8192，`use_cache` 是 true，`tie_word_embeddings` 是 false。没有 MTP，没有视觉塔，没有量化，没有 FP8 孪生。`params()` 是 1,078,285,824，相对误差 0。发布 `bytes_llm` 与 `bytes_total` 都是 2,156,571,648 字节（2.008464 GiB）。`n_tensors` 是 255。`evaluate` 的 `stored_w` 是 2,156,568,576 字节（2.008461 GiB），比 `bytes_llm` 少 3,072 字节，正好是最后一份 RMSNorm（hidden 1536，bf16）。块范数已经在 `misc_params` 里。打标前后 `stored_w` 相同。
+
+`vec_kind` 保持空。`UNBOUND_PRODUCT_RULES["jais-3-0.9b"]` 是已有的 `dense_silu_product`。表从 32 条到 33 条。不新增 `vec_kind`，也不新增 `product_rule`。目录里没有另一行的主栈相乘宽度是 143,360。`jais3_swiglu` 仍只含 32B。`glm-4.5` / `glm-4.6` 的 Phase C 与 `glm5_swiglu` 不动。
+
+#### 入账
+
+主栈 28 层各加一个 `mlp_mul`。SiLU 仍叫 `act`，挪到 `mlp.down` 前面。`mlp_mul` 的 `vec` 是 `tokens * 5120`，`sfu` 是 0，FLOPs 是 0，`a_fmt` 跟 `act` 的 `a_fmt`。`mlp.gate_up`、`mlp.down` 的名字、形状、FLOPs 不变。顺序是 `mlp.gate_up`、`act`、`mlp_mul`、`mlp.down`。未打标时是 `mlp.gate_up`、`mlp.down`、`act`。向量差等于 `mlp_mul.vec`，SFU 差是 0。prompt 4096、batch 1 时每层向量差是 `4096 * 5120`，28 层合计等于宽度 143,360。分组 RMSNorm 仍是每个 token 一次 rsqrt，`a_fmt` 仍是 bf16，不因 `layernorm_num_groups = 1` 另计。YaRN 仍走原有的 `rope`。注意力输出门不存在。q / k / v / o 仍是原来的四份 GEMM。TP 2 / 4 / 8 时 `mlp_mul.vec` 与 `mlp.down` 的 K 按卡均分（5120 能被 8 整除）。请求级 `("act", "fp8")` 把 `act` 和 `mlp_mul` 的 `a_fmt` 改成 fp8，权重仍是 bf16，norm 仍是 bf16。`product_rule` 只写在主栈层上。
+
+门：id 必须是 `jais-3-0.9b`，规则必须是 `dense_silu_product`。几何、`mlp_only_layers`、专家键全是 0、YaRN、词表、格式（act / mlp / attn / embed / lm_head / kv 都是 bf16）、`vec_kind` 为空、没有 MTP、`readout_rows` 是 0、没有 sage 标记、没有 `jev_prompt_attention`、没有注意力输出门、`router_scaling_factor` 是 null、每层都是因果 GQA、q 宽是 2048 且不等于 hidden、每层都是稠密门控且 `gate_up` 后接 `down`。任一不符就拒绝，发布行保持未打标。
+
+#### 默认窗口
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。映射 `os` 与 `reconf`。默认内存是 LPDDR（`lpddr5x_4x64_8533_16g`，64 GiB）。HBM3E 用 `hbm3e_4s_8h24g_9200`（96 GiB，4 组 24 GiB）。H100-like 用默认 HBM3（`hbm3_5s_8h16g_5234`，80 GiB），映射 `reconf`，预填充 8192。元素时间按全部暴露在关键路径上：预填充 batch 1、prompt 4096 是 `4096 * 143360 / (3584 * 1e9) = 0.000163840000` 秒；batch 2 是两倍 `0.000327680000` 秒；单 token 是 `0.000000040000` 秒；H100-like 8192 是 `8192 * 143360 / (16384 * 1.83e9) = 0.000039169398907` 秒。这一行是稠密 GEMM，预填充增量与元素时间逐位相同，TP 也按卡均分。HBM3E `os` 的解码也落在 MAC 上，增量同样露出来。LPDDR 解码和 HBM3E `reconf` 解码仍是 DRAM，增量是 0。
+
+实测（打标减未打标，`tick`）：
+
+- LPDDR `os` 预填充 batch 1：0.103110336112 → 0.103274176112，差 0.000163840000，MAC / MAC，都放得下。`round(tick, 1)` 都是 0.1。
+- LPDDR `os` 预填充 batch 2：0.203971393613 → 0.204299073613，差 0.000327680000。`round` 都是 0.2。
+- LPDDR `os` 解码 batch 1 与 batch 2：逐位相同（DRAM 绑定），差 0。分别是 0.011139091389 与 0.012368609272。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 1：0.102314562506 → 0.102478402506，差 0.000163840000。`round` 都是 0.1。
+- HBM3E `os` 预填充 batch 2：0.203113605012 → 0.203441285012，差 0.000327680000。`round` 都是 0.2。
+- HBM3E `os` 解码 batch 1：0.001284665190 → 0.001284705190，差 0.000000040000，MAC / MAC。六位小数都是 0.001285。`round` 都是 0.0。
+- HBM3E `os` 解码 batch 2：0.001467675908 → 0.001467755908，差 0.000000080000，MAC / MAC。六位小数都是 0.001468。
+- LPDDR `reconf` 预填充 batch 1：0.095128863790 → 0.095292703790，差 0.000163840000。`round` 都是 0.1。
+- LPDDR `reconf` 预填充 batch 2：0.189400289548 → 0.189727969548，差 0.000327680000。`round` 都是 0.2。
+- LPDDR `reconf` 解码 batch 1 与 batch 2：逐位相同。分别是 0.011138579228 与 0.012368097240。
+- HBM3E `reconf` 预填充 batch 1：0.094272546579 → 0.094436386579，差 0.000163840000。`round` 都是 0.1。
+- HBM3E `reconf` 预填充 batch 2：0.188481957343 → 0.188809637343，差 0.000327680000。`round` 都是 0.2。
+- HBM3E `reconf` 解码 batch 1 与 batch 2：逐位相同（DRAM）。分别是 0.000645808933 与 0.000717133345。
+- HBM3E `os` 预填充 batch 1、TP 1 / 2 / 4 / 8 的增量按卡均分：0.000163840000、0.000081920000、0.000040960000、0.000020480000。`round` 分别是 0.1 / 0.1 / 0.0 / 0.0，打标前后不变。
+- H100-like、默认 HBM3、`reconf`、预填充 8192：0.023447123607 → 0.023486293006，差 0.000039169399。`round` 都是 0.0。
+- 请求级 fp8、LPDDR `os` 预填充 batch 1：差仍是 0.000163840000。权重 `stored_w` 不变。
+
+这一笔没有 0.1 秒改档。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。目录仍是 388 行，前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。不重排、不重基线。
+
+#### 不改
+
+不改 GEMM 名字和 FLOPs。不改 `vec_kind`。不把别的 `k2_horizon` 行写进这张表。不改 `glm-4.5` / `glm-4.6`。不改 `README.md` / `README.en.md`。
+
+#### 未纳入
+
+没有同宽克隆。其余 `k2_horizon` 行保持原样：`jais-3-7b` 与 `jais-3-7b-fp8`、`jais-3-3.7b` 与 `jais-3-3.7b-fp8` 已经是 `dense_silu_product`；`jais-3-32b` 与 `jais-3-32b-fp8` 仍是 `jais3_swiglu`；`jais-3-375b-a23b` 与其 FP8 行、`jais-3-mova-36b-a4b` 与其 FP8 行仍未打标。分组 RMSNorm、YaRN、以及不存在的注意力输出门都不另计。`glm-4.5` / `glm-4.6` 仍是三条既有规则，不是 `glm5_swiglu`。
+
 ## [0.506.0] — 2026-12-16
 
 ### Intern-Decision-2B 按发布的稠密 SwiGLU 相乘入账

@@ -442,7 +442,7 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # 28 * 8 * 896 = 200,704. No shared expert. The one row stays outside
     # the front 60 (index 313). There is no FP8 twin and no same-width clone.
     # gpt-oss-20b is larger, sits inside the front 60, and has swiglu_limit.
-    # jais-3-0.9b is the smaller dense row and stays off this table.
+    # jais-3-0.9b is the smaller dense row. 0.507 bills it below.
     "mellum2.1-12b-a2.5b-thinking": RULE_ROUTED_PLAIN,
     # 0.504: Intern-Decision-4B dense MLP. vec_kind stays empty.
     # Qwen3_5MLP is down(act_fn(gate) * up). 32 * 9216 = 294,912.
@@ -470,6 +470,17 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # startlux-decision-v1-2b, startlux-decision-v1.1-2b-instant,
     # index-echo-s2st-2b, and sage-decision-1.5-2b.
     "intern-decision-2b": RULE_DENSE,
+    # 0.507: Jais-3-0.9B dense MLP. vec_kind stays empty.
+    # K2HorizonMLP is down(act_fn(gate) * up). 28 * 5120 = 143,360.
+    # mlp_only_layers lists every layer. num_experts, num_shared_experts,
+    # and moe_intermediate_size are 0, so the MLP is dense.
+    # q width is heads * head_dim and is not hidden. layernorm_num_groups is 1.
+    # The row stays outside the front 60 (index 306).
+    # There is no FP8 twin and no same-width clone.
+    # This does not extend jais3_swiglu. That allowlist is the 32B rows.
+    # Other k2_horizon rows stay as they are: 7B and 3.7B are already
+    # dense_silu_product, 32B is jais3_swiglu, 375B and MoVA stay unbound.
+    "jais-3-0.9b": RULE_DENSE,
 }
 
 
