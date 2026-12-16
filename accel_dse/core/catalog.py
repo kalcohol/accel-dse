@@ -583,6 +583,16 @@ EXTRA_TAIL = [
     ("qwen3.6-35b-a3b-fp8", "Qwen/Qwen3.6-35B-A3B-FP8"),
     ("qwen3.6-27b", "Qwen/Qwen3.6-27B"),
     ("qwen3.6-27b-fp8", "Qwen/Qwen3.6-27B-FP8"),
+    # 0.501: official GLM-5.1 (bf16 and block-128 FP8) and GLM-4.7 (bf16 and
+    # compressed-tensors FP8). 5.1 reuses glm_moe_dsa and matches GLM-5 except
+    # transformers_version. 4.7 reuses glm4_moe. Not a new vec_kind. 5.1 is a
+    # same-width clone of the billed glm-5 row, so it stays out of GLM5_IDS and
+    # off UNBOUND_PRODUCT_RULES. 4.7 is catalog-only: empty vec_kind and
+    # product_rule, and it does not reuse glm5_swiglu.
+    ("glm-5.1", "zai-org/GLM-5.1"),
+    ("glm-5.1-fp8", "zai-org/GLM-5.1-FP8"),
+    ("glm-4.7", "zai-org/GLM-4.7"),
+    ("glm-4.7-fp8", "zai-org/GLM-4.7-FP8"),
 ]
 # 0.191 architecture proxies: closed weights, architecture stated by the vendor → evaluated on the named public config
 # (id, config release, provider key, label, note)
