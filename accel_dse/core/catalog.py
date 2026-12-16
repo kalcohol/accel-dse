@@ -534,6 +534,21 @@ EXTRA_TAIL = [
     ("exaone-4.0.1-32b", "LGAI-EXAONE/EXAONE-4.0.1-32B"),
     ("exaone-4.0-32b", "LGAI-EXAONE/EXAONE-4.0-32B"),
     ("exaone-4.0-1.2b", "LGAI-EXAONE/EXAONE-4.0-1.2B"),
+    # 0.496: Sage-Decision-1.5 (2026-12-15). Qwen3_5ForConditionalGeneration,
+    # model_type qwen3_5, bf16 as released. Text and vision match the existing
+    # hybrid builder. 0.8B / 2B / 4B match Intern-Decision widths and ship no
+    # MTP tensors. 9B matches Qwen3.5-9B and ships no MTP tensors. 27B matches
+    # Qwen3.8-27B and ships no MTP tensors. sage_decision_attention marks the
+    # existing non-causal full-attention flag. Not a new vec_kind or product_rule.
+    ("sage-decision-1.5-0.8b", "internlm/Sage-Decision-1.5-0.8B"),
+    ("sage-decision-1.5-2b", "internlm/Sage-Decision-1.5-2B"),
+    ("sage-decision-1.5-4b", "internlm/Sage-Decision-1.5-4B"),
+    ("sage-decision-1.5-9b", "internlm/Sage-Decision-1.5-9B"),
+    ("sage-decision-1.5-27b", "internlm/Sage-Decision-1.5-27B"),
+    # 0.496: ETA0-27B (2026-12-12). Same Qwen3.5 class and the same shapes,
+    # dtypes, and MTP tensors as Qwen3.8-27B. Vision model_type is qwen3_5_vision
+    # (transformers 5). Preview, NVFP4, and DFlash2 variants are not this row.
+    ("eta0-27b", "OpenMOSS-Team/ETA0-27B"),
 ]
 # 0.191 architecture proxies: closed weights, architecture stated by the vendor → evaluated on the named public config
 # (id, config release, provider key, label, note)
@@ -798,6 +813,7 @@ FAMILIES = [    # provider, family, id prefixes — newest family first; within 
     ("stepfun", "Step-Audio-2", ("step-audio-2",)), ("stepfun", "Step-3.5", ("step-3.5",)),
     ("stepfun", "Step-5", ("step-5",)),
     ("xiaomi", "MiMo-V2-Flash", ("mimo-v2-flash",)), ("xiaomi", "MiMo-V2.6", ("mimo-v2.6",)),
+    ("internlm", "Sage-Decision 1.5", ("sage-decision-",)),   # 0.496: before Intern-Decision
     ("internlm", "Intern-Decision", ("intern-decision-",)),   # 0.390: before Atria
     ("internlm", "Atria", ("atria-",)),   # 0.389: before Intern-S2
     ("internlm", "Intern-S2", ("intern-s2",)),
@@ -812,6 +828,7 @@ FAMILIES = [    # provider, family, id prefixes — newest family first; within 
     ("nvidia", "Nemotron-3", ("nemotron-3-",)), ("nvidia", "Nemotron-Nano", ("nemotron-nano",)),
     ("nvidia", "Qwen3.8（NVIDIA 量化）", ("qwen3.8",)), ("alibaba", "MAI-Gym", ("mai-gym",)),
     ("reflection", "Beam-1.0", ("beam-",)),
+    ("openmoss", "ETA0", ("eta0-",)),   # 0.496: before MOSS-Image
     ("openmoss", "MOSS-Image", ("moss-image",)),
     ("kyutai", "Moshi", ("moshi",)),     # 0.274
     ("bilibili", "Index-Echo S2ST", ("index-echo",)),     # 0.279

@@ -10559,6 +10559,29 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                                               for L in spec.layers),
                            notes=spec.notes + ("jev_prompt_attention = bidirectional：全注意力层（1/4）prompt 内双向"
                                                "（发布 config / 模型卡），线性注意力层保持因果",))    # the final hyper_connection_mixer replaces the last norm
+        sage = cfg.get("sage_decision_attention")
+        if sage is not None:
+            # 0.496 Sage-Decision-1.5. The published key marks full-attention
+            # layers non-causal and leaves Gated DeltaNet causal. That is the
+            # existing AttnCore.causal flag (same mode string as pplx
+            # attention_mode). The head stays the published lm_head. A readout
+            # or a different mode is not this checkpoint.
+            if (not isinstance(sage, dict) or sage.get("mode") != "noncausal_full_attention"
+                    or sage.get("gated_delta_net") != "unchanged causal recurrence"
+                    or sage.get("head") != "marker"):
+                raise ValueError("sage_decision_attention is not the published noncausal marker")
+            n_full = sum(1 for L in spec.layers if L.core is not None and L.core.kind in ("gqa", "mla"))
+            n_lin = sum(1 for L in spec.layers if L.core is not None and L.core.kind == "linear")
+            if sage.get("full_attention_layers") != n_full or sage.get("gated_delta_net_layers") != n_lin:
+                raise ValueError("sage_decision_attention layer counts do not match")
+            spec = replace(spec, layers=tuple(
+                replace(L, core=replace(L.core, causal=False))
+                if L.core is not None and L.core.kind in ("gqa", "mla") else L
+                for L in spec.layers),
+                notes=spec.notes + (
+                    "0.496: sage_decision_attention.mode is noncausal_full_attention. "
+                    "Full-attention layers are bidirectional. Gated DeltaNet stays causal. "
+                    "The published lm_head stays. No new attention kind.",))
         dec = (rel or {}).get("decision")
         if dec:
             # 0.291 pplx-decider (model card + decision_config.json / joint_config.json 「来源」): Qwen3_5Model backbone, no

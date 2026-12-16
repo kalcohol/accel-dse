@@ -6,6 +6,21 @@
 
 
 
+## [0.496.0] — 2026-12-16
+
+### Sage-Decision-1.5 五行与 ETA0-27B 按发布配置登记
+
+- **选择。** 0.495 入账的是三行 OLMo-3 7B 的稠密 `silu(gate)*up`。这一笔不新开 `product_rule`，也不新写 `vec_kind`。核对的是 2026-12-15 发布的五份官方权重：`internlm/Sage-Decision-1.5-0.8B`、`internlm/Sage-Decision-1.5-2B`、`internlm/Sage-Decision-1.5-4B`、`internlm/Sage-Decision-1.5-9B`、`internlm/Sage-Decision-1.5-27B`（合集 `https://huggingface.co/collections/internlm/sage-decision-15`），以及 2026-12-12 发布的 `OpenMOSS-Team/ETA0-27B`。六份都是 `Qwen3_5ForConditionalGeneration`，外层 `model_type` 是 `qwen3_5`，文本是 `qwen3_5_text`，`hidden_act` 是 `silu`。官方 dtype 是 bfloat16，没有 `quantization_config`，没有 `auto_map`。文本和视觉都走已经存在的 Qwen3.5 混合构建。`sage_decision_attention.mode` 是 `noncausal_full_attention`，`head` 是 `marker`，`gated_delta_net` 是 `unchanged causal recurrence`。这和已有的 `AttnCore.causal` 是同一件事：全注意力层双向，Gated DeltaNet 仍因果。没有 `readout.safetensors`，不走 pplx 的 readout 路径。配置里写了 `mtp_num_hidden_layers`，但五份 Sage 的权重里没有 `mtp.*`，现有 `from_release` 在 `params_mtp == 0` 时丢掉 MTP。ETA0 没有 `sage_decision_attention`，注意力保持因果，并带上与 `qwen3.8-27b` 相同的一层 MTP。六行都挂在 `EXTRA_TAIL` 末尾、`microsoft-decision-1` 之前：`sage-decision-1.5-0.8b` 是第 369 行（下标 368），`sage-decision-1.5-2b` 第 370 行（下标 369），`sage-decision-1.5-4b` 第 371 行（下标 370），`sage-decision-1.5-9b` 第 372 行（下标 371），`sage-decision-1.5-27b` 第 373 行（下标 372），`eta0-27b` 第 374 行（下标 373）。都在前 60 条之外，这一笔不挪。前 60 条的末尾仍是 `wan2.1-14b` 和 `wan2.1-1.3b`。
+- **几何与 dtype。** 0.8B：隐藏 1024，中间 3584，24 层（18 层线性 + 6 层全注意力），8 / 2 头，`head_dim` 256，线性注意力 16 / 128 / 16 / 128，卷积核 4。视觉塔 768 / 3072，深度 12，12 头，输出 1024。`params()` 是 752,393,024，视觉 100,592,896，473 个张量，`bytes_total` 是 1,705,971,840。2B：隐藏 2048，中间 6144，24 层（18 + 6），8 / 2 头，线性注意力的 value 头是 16 不是 32。`params()` 是 1,881,825,088，视觉 331,416,576，617 个张量，`bytes_total` 是 4,426,483,328。4B：隐藏 2560，中间 9216，32 层（24 + 8），16 / 4 头，线性 16 / 128 / 32 / 128。`params()` 是 4,205,751,296，视觉 333,514,240，723 个张量，`bytes_total` 是 9,078,531,072。9B：隐藏 4096，中间 12288，32 层（24 + 8），16 / 4 头，线性 16 / 128 / 32 / 128，与已经入账的 `qwen3.5-9b` 主栈相同。`params()` 是 8,953,803,264，视觉 456,010,480，760 个张量（少掉那 15 个 MTP），`bytes_llm` 是 17,907,606,528。27B：隐藏 5120，中间 17408，64 层（48 + 16），24 / 4 头，线性 16 / 128 / 48 / 128，与 `qwen3.8-27b` 主栈相同。`params()` 是 26,895,998,464，视觉 460,730,096，1184 个张量，`bytes_llm` 是 53,791,996,928，与 `qwen3.8-27b` 的 `bytes_llm` 相同。ETA0-27B 的隐藏、中间宽、层数、头、线性注意力和 MTP 都与 `qwen3.8-27b` 相同。1199 个张量，`bytes_llm`、`bytes_mtp`、`bytes_total`（55,562,855,904）和按角色分的字节都相同。视觉 `model_type` 是 `qwen3_5_vision`（transformers 5 的名字，现有视觉构建已经接受），并多一个 `dtype: bfloat16`。图像预处理都是最短 65536、最长 16777216。视频都是 `Qwen3VLVideoProcessor`，最短 4096、最长 25165824。ETA0 的图像类是 `Qwen2VLImageProcessor`，像素界与 Fast 那一档相同。0.8B / 2B / 4B / 9B 的主栈元素数与对应孪生相同，所以 `rel_err` 是 0；权重头里 attn 和 norm 是纯 bf16，孪生还留着一小段 fp32，所以字节数不同，不并进 `MERGED`。27B 的主栈字节与 `qwen3.8-27b` 相同，只少 MTP。六行 `quantized_release` 都是 false，权重、激活和 kv 是 bf16。`tie_word_embeddings`：0.8B / 2B / 4B 是 true，9B / 27B / ETA0 是 false。`vocab_size` 是 248320，`max_position_embeddings` 是 262144。发布文件没有 `domain` 字段，计数仍算 llm；目录展示域是 vlm，因为视觉参数大于 0。`decision` 是 false，不进 `DECISION_IDS`。
+- **不入账相乘。** 层上的 `vec_kind` 和 `product_rule` 都是空。9B 的稠密宽度 `32 * 12288 = 393,216` 与已经入账的 `qwen3.5-9b` 相同，只登记，不加进 `UNBOUND_PRODUCT_RULES`。27B 和 ETA0 的稠密宽度 `64 * 17408 = 1,114,112` 与已经入账的 `qwen3.8-27b` 相同，同样不加。0.8B / 2B / 4B 的宽度与未入账的 Intern-Decision 相同。4B 的 `32 * 9216 = 294,912` 只在数值上等于仍未入账的 `qwen3-30b-a3b` 路由宽度，这一笔是稠密 MLP，不是那条路由规则。ETA0 的 MTP 与 `qwen3.8-27b` 一样，`product_rule` 保持为空。`qwen3.5-9b` 和 `qwen3.8-27b` 仍是 `dense_silu_product`。
+- **指纹。** 六行都在前 60 条之外。含 V4 的 stage 仍是 `f54f33dfa13cdd41`。默认 pipe 仍是 `e690d8b4df648f44`。去掉 DeepSeek-V4 之后 stage 仍是 `5c058c9ed0f8f61e`，pipe 仍是 `8b2b2628ae241327`。没有重基线。
+- **不改。** 不新写 `vec_kind`，不新写 `product_rule`，不新写注意力种类。不把任何行挪进前 60 条。不改 README 和 README.en.md。`glm-4.5`、`glm-4.6` 的 Phase C 多规则仍不入账，也不复用 `glm5_swiglu`。`product_rule` 仍是空。
+- **未纳入：**
+  - **ETA0-preview-27B、ETA0 的 NVFP4、ETA0 的 DFlash2。** 这一版只登记最终的 `ETA0-27B`。
+  - **Ling-3.2、Kimi-K3.1-Pro、Qwen4、Qwen3.6、GLM-5.1、GLM-4.7。** 不在这一版的范围内。
+  - **`glm-4.5` / `glm-4.6`。** 一次要三条规则。仍不入账，也不复用 `glm5_swiglu`。
+  - **Sage-Decision-1.5-9B、Sage-Decision-1.5-27B、ETA0-27B 的相乘。** 与已经入账的同宽度行是克隆。只登记，不加进 `UNBOUND_PRODUCT_RULES`。
+
 ## [0.495.0] — 2026-12-16
 
 ### OLMo-3 7B 三行按发布的稠密 SwiGLU 相乘入账
