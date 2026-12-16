@@ -19,7 +19,7 @@ docs/MODEL.md §20):
          (the erf form, after fc1, on merged rows and width 4h). The block MLP stays
          ``ACT2FN[hidden_act]`` = ``gelu_pytorch_tanh`` and is not billed. RoPE and the full
          residual adds stay in the tail.
-         Qwen3.5 / Qwen3.5-MoE / Qwen4-Exp (empty deepstack) use the same block norms and a
+         Qwen3.5 / Qwen3.5-MoE / Qwen4-Exp / Qwen4-MoE (empty deepstack) use the same block norms and a
          single merger: ``LayerNorm(hidden)`` on the patch rows (``use_postshuffle_norm``
          false), then Linear, ``nn.GELU()`` (erf, width 4h), Linear. 0.424 bills those.
          The block MLP stays ``gelu_pytorch_tanh``. A vision role that is not one float
@@ -361,6 +361,10 @@ _PREPROC = {
     **{f"nvidia/NVIDIA-Nemotron-3.5-{r}": {"min_patches": 1024, "max_patches": 13312, "max_len": 16384}
        for r in ("Bolt-74B-A9B-24GB", "Bolt-74B-A9B-BF16", "Super-VL-120B-A12B-BF16")},
     "Qwen/Qwen3.8-Flash-Next": {"min_px": 65536, "max_px": 16777216},
+    # 0.499 Qwen4-35B-A3B and the official FP8 twin: Qwen2VLImageProcessorFast,
+    # shortest 65536, longest 16777216, patch 16, merge 2. The two files match.
+    "Qwen/Qwen4-35B-A3B": {"min_px": 65536, "max_px": 16777216},
+    "Qwen/Qwen4-35B-A3B-FP8": {"min_px": 65536, "max_px": 16777216},
     "nvidia/Qwen3.8-Flash-Next-FP4-Local": {"min_px": 65536, "max_px": 16777216},   # 0.280: same preprocessor_config
     "Qwen/Qwen3.8-27B": {"min_px": 65536, "max_px": 16777216},
     "Qwen/Qwen3.8-27B-FP8": {"min_px": 65536, "max_px": 16777216},   # 0.363: preprocessor_config.json identical
@@ -433,7 +437,11 @@ _PREPROC = {
 # 0.165 — video input.  「来源」 each repo's video_preprocessor_config.json (Qwen3VLVideoProcessor): size shortest_edge
 # 4096 / longest_edge 25165824 (a pixel budget over t_bar·h·w of the whole clip), patch 16, temporal_patch 2, merge 2.
 _VIDEO = {k: {"min_px": 4096, "max_px": 25165824} for k in (
-    "Qwen/Qwen3.5-397B-A17B", "Qwen/Qwen3.8-27B", "Qwen/Qwen3.8-27B-FP8", "Qwen/Qwen3.8-Flash-Next", "internlm/Intern-S2-397B",
+    "Qwen/Qwen3.5-397B-A17B", "Qwen/Qwen3.8-27B", "Qwen/Qwen3.8-27B-FP8", "Qwen/Qwen3.8-Flash-Next",
+    # 0.499 Qwen4: Qwen3VLVideoProcessor, shortest 4096, longest 25165824, patch 16,
+    # temporal 2, merge 2. The FP8 file matches the bf16 file.
+    "Qwen/Qwen4-35B-A3B", "Qwen/Qwen4-35B-A3B-FP8",
+    "internlm/Intern-S2-397B",
     # 0.390 Intern-Decision: video_preprocessor_config.json is Qwen3VLVideoProcessor
     # (shortest 4096, longest 25165824, patch 16, temporal 2, merge 2). Each size checked.
     "internlm/Intern-Decision-4B", "internlm/Intern-Decision-2B", "internlm/Intern-Decision-0.8B",
@@ -557,6 +565,7 @@ class VisionSpec:
     # 0.423: "mimo" bills MiMo-V2.6 RMSNorm, gate SiLU, ln_q and merger nn.GELU().
     # 0.424: "qwen35" bills Qwen3.5 / Qwen3.5-MoE / Qwen4-Exp LayerNorms and the
     # merger nn.GELU(). The block MLP stays gelu_pytorch_tanh. Other qwen towers stay empty.
+    # 0.499: Qwen4-MoE vision (qwen4_moe / qwen4_moe_vision) is that same module.
     # 0.434: "minimax" bills MiniMax-M3 / M3.1-Flash LayerNorms and ACT2FN["gelu"]
     # (erf) on the block MLP and on the two projector linears. Text swigluoai
     # stays out. The family is already minimax.
@@ -3786,8 +3795,8 @@ def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
         return VisionSpec("kimi", "MoonViT" + (" v2" if v2 else ""), p, 1, h, inter, L, nh, q, False, mk,
                           ((hm, hm), (hm, text_h)), params, tuple(sorted(pre.items())), abias,
                           ln_mode=ln_mode)
-    if mt in ("qwen3_5", "qwen3_5_moe", "qwen4_exp", "qwen3_5_vision", "qwen3_5_moe_vision",
-              "qwen3_vl", "qwen3_vl_moe", "qwen3_vl_vision"):
+    if mt in ("qwen3_5", "qwen3_5_moe", "qwen4_exp", "qwen4_moe", "qwen3_5_vision", "qwen3_5_moe_vision",
+              "qwen4_moe_vision", "qwen3_vl", "qwen3_vl_moe", "qwen3_vl_vision"):
         # 0.191: transformers 5 names Qwen3.5 vision *_vision. 0.366: Qwen3-VL deepstack.
         # 0.388: transformers 5.12 Qwen3VLVisionConfig.model_type is qwen3_vl_vision. Older checkpoints
         # still say qwen3_vl; Qwen3VLConfig rewrites that name to qwen3_vl_vision. Same module.
@@ -3820,8 +3829,8 @@ def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
         # checkpoint name qwen3_5 / qwen3_5_moe is rewritten to *_vision by the
         # config class. The block MLP reads hidden_act (gelu_pytorch_tanh) and is
         # not billed. The merger hardcodes nn.GELU() and use_postshuffle_norm false.
-        q35 = (not q3) and mt in ("qwen3_5", "qwen3_5_moe", "qwen4_exp", "qwen3_5_vision",
-                                  "qwen3_5_moe_vision")
+        q35 = (not q3) and mt in ("qwen3_5", "qwen3_5_moe", "qwen4_exp", "qwen4_moe", "qwen3_5_vision",
+                                  "qwen3_5_moe_vision", "qwen4_moe_vision")
         if q35 and vc.get("hidden_act") != "gelu_pytorch_tanh":
             raise ValueError("qwen35 vision hidden_act is not gelu_pytorch_tanh")
         return VisionSpec("qwen", label, p, t, h, inter, L, nh, h, False, mk, post, params,

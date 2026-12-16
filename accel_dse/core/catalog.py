@@ -566,6 +566,14 @@ EXTRA_TAIL = [
     # quantization_config. Situ width matches the billed kimi-k3 row, so this
     # id stays out of UNBOUND_PRODUCT_RULES and off the kimi_situ allowlist.
     ("kimi-k3.1-pro", "moonshotai/Kimi-K3.1-Pro"),
+    # 0.499: Qwen4-35B-A3B (2026-12-03) and the official FP8 twin.
+    # Qwen4MoeForConditionalGeneration subclasses Qwen4Exp. Text model_type is
+    # qwen4_moe_text. Same GDN / QSA / gated residual / PLE / shared-expert MoE
+    # operators as Qwen3.8-Flash-Next, different widths. Not a new vec_kind.
+    # Routed plus shared is two rules, so product_rule stays empty and the ids
+    # stay out of UNBOUND_PRODUCT_RULES. qwen4_exp on Flash-Next is not this row.
+    ("qwen4-35b-a3b", "Qwen/Qwen4-35B-A3B"),
+    ("qwen4-35b-a3b-fp8", "Qwen/Qwen4-35B-A3B-FP8"),
 ]
 # 0.191 architecture proxies: closed weights, architecture stated by the vendor → evaluated on the named public config
 # (id, config release, provider key, label, note)
@@ -790,6 +798,7 @@ FAMILIES = [    # provider, family, id prefixes — newest family first; within 
     ("alibaba", "Fun-ASR-Nano", ("fun-asr-nano",)), ("alibaba", "Qwen3-ASR", ("qwen3-asr",)), ("alibaba", "Qwen2.5-Omni", ("qwen2.5-omni",)),
     ("alibaba", "Fun-CosyVoice3", ("fun-cosyvoice3",)), ("alibaba", "CosyVoice2", ("cosyvoice2",)),
     ("alibaba", "Qwen2-Audio", ("qwen2-audio",)),
+    ("alibaba", "Qwen4", ("qwen4-",)),   # 0.499: before Qwen3.8 (qwen3.8 does not match qwen4-)
     ("alibaba", "Qwen3.8", ("qwen3.8",)), ("alibaba", "Qwen3.5", ("qwen3.5",)),
     ("alibaba", "Qwen3-Next", ("qwen3-next", "qwen3-coder-next")),   # 0.363: Coder-Next is the Next stack
     ("alibaba", "Qwen3-Omni", ("qwen3-omni",)),   # 0.360: before the qwen3- dense prefix

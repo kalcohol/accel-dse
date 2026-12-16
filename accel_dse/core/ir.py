@@ -1430,8 +1430,11 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
         hpn = L.ple_rows // max(ng - 1, 1)
         hv = ng + sum(n + (n - 1) + 2 * hpn for n in range(2, ng + 1))
         st = (L.ple_conv - 1) * L.ple_dil * Nh * 2               # conv state (bf16), read + written each step
-        # 0.280: row bytes at the release's table dtype (embed role: bf16 Qwen; ≈ nvfp4 e2m1 + e4m3 / 16 FP4-Local)
-        ops.append(Op("ple_lookup", "lookup", li, kv_read=t * L.ple_rows * L.ple_row_dim * model.fmt("embed").bits / 8,
+        # Row bytes follow lookup_bits when the table dtype is not the token
+        # embedding (Qwen4 FP8: fp8 table plus one bf16 scale, bf16 embed_tokens).
+        # lookup_bits 0 keeps the embed role (bf16 Qwen4Exp; nvfp4 on FP4-Local).
+        bits = model.lookup_bits or model.fmt("embed").bits
+        ops.append(Op("ple_lookup", "lookup", li, kv_read=t * L.ple_rows * L.ple_row_dim * bits / 8,
                       vec=t * hv, replicated=tp))
         ops.append(Op("ple_mix", "state", li, replicated=tp,
                       vec=t * (Nh * (4 + 4 + 2 + 1 + 4 + 2 * L.ple_conv + 4 + 1 + 1) + 6 * L.gres_n),

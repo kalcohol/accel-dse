@@ -1576,9 +1576,14 @@ def _build_qwen4exp(c: dict) -> tuple[list[Layer], list[Layer], list[str], str]:
     prow = (ng - 1) * hpn
     pk = c.get("ple_conv_kernel_size") or 0
     E, k, de = c["num_experts"], c["num_experts_per_tok"], c["moe_intermediate_size"]
-    notes = [f"Qwen4Exp 按 transformers modeling_qwen4_exp 逐项建模：门控残差 ×{N}（低秩 {r}）、QSA 索引注意力"
-             f"（{ih} 头 × {idim}，块 {ratio}，预算 {budget} + 尾块）、PLE n-gram 层 {sorted(i - 1 for i in ple_ids)}"
-             f"（每 token {prow} 行 × {ped // max(prow, 1)}，膨胀 conv {pk}）"]
+    q4 = (c.get("model_type") or "").startswith("qwen4_moe")
+    body = (f"门控残差 ×{N}（低秩 {r}）、QSA 索引注意力"
+            f"（{ih} 头 × {idim}，块 {ratio}，预算 {budget} + 尾块）、PLE n-gram 层 {sorted(i - 1 for i in ple_ids)}"
+            f"（每 token {prow} 行 × {ped // max(prow, 1)}，膨胀 conv {pk}）")
+    if q4:
+        notes = ["Qwen4 MoE 按 transformers modeling_qwen4_moe（子类 modeling_qwen4_exp，前向相同）逐项建模：" + body]
+    else:
+        notes = ["Qwen4Exp 按 transformers modeling_qwen4_exp 逐项建模：" + body]
 
     def gres(tag: str, combine: bool = True):
         # 0.280: role "other" = the release's gated-residual / PLE projection dtype (bf16 in both releases; the FP4-Local
@@ -1594,8 +1599,18 @@ def _build_qwen4exp(c: dict) -> tuple[list[Layer], list[Layer], list[str], str]:
         core = replace(core, qsa=ratio, topk=budget, idx_heads=ih, idx_dim=idim, idx_rope=rope, rope_n=rope)
         return alin, core, 2 * hd + 2 * idim
 
+    # Qwen4MoeTextConfig rewrites full_attention to indexed_attention. The
+    # published JSON still says full_attention. Both names are the QSA path.
+    # qwen4_exp keeps the historical fallback: any other name is Gated DeltaNet.
+    def attn_of(i: int, typ: str):
+        if typ in ("full_attention", "indexed_attention"):
+            return full(i)
+        if typ == "linear_attention" or not q4:
+            return _gdn(c, h)
+        raise ValueError("qwen4 layer type is not full_attention or linear_attention")
+
     def layer(i: int, typ: str, last: bool = False) -> Layer:
-        alin, core, misc = full(i) if typ == "full_attention" else _gdn(c, h)
+        alin, core, misc = attn_of(i, typ)
         ga, ma = gres("a")
         gm, mm = gres("m")
         alin = tuple(alin) + ga + gm
@@ -3365,7 +3380,9 @@ def _builder(c: dict):
         return _build_step5, "混合注意力（SWA + DSA 区域稀疏）MoE"
     if mt in ("lfm2", "lfm2_moe"):
         return _build_lfm2, "LFM2 混合（短卷积 + GQA）" + (" MoE" if c.get("num_experts") else "")
-    if mt.startswith("qwen4_exp"):
+    # 0.499: Qwen4MoeForConditionalGeneration is a subclass of Qwen4Exp. The
+    # flattened text model_type is qwen4_moe_text. Same operators, different widths.
+    if mt.startswith("qwen4_exp") or mt.startswith("qwen4_moe"):
         return _build_qwen4exp, "混合注意力（GDN + QSA）+ 门控残差 / PLE"
     if mt.startswith("deepseek_v41"):
         return _build_dsv41_ref, "DeepSeek-V4.1 (CSA/MQA-512 + Engram)"
@@ -3435,6 +3452,62 @@ def _act_fmt(rel: dict) -> str:
             for g in (qc.get("config_groups") or {}).values() if isinstance(g, dict)):
         return "fp8"
     return "bf16"
+
+
+def _qwen4_moe_fp8(spec: "ModelSpec", rel: dict, c: dict) -> "ModelSpec":
+    """Official Qwen4-MoE FP8 quantizes routed experts and the PLE table only.
+
+    Attention, linear attention, the shared expert, gated residuals, the router,
+    the vision tower, and MTP attention stay in modules_to_not_convert (bf16).
+    A global fp8 activation would bill those GEMMs as fp8. Keep act_fmt bf16 and
+    mark only the expert GEMM input as fp8. fc_embedding and fc_hidden are bf16;
+    the fp8 MTP experts match the main expert block-128 ratio and stay on that role.
+    """
+    if not (c.get("model_type") or "").startswith("qwen4_moe"):
+        return spec
+    qc = rel.get("quantization_config") or {}
+    if not isinstance(qc, dict) or not qc:
+        return spec
+    if (qc.get("quant_method") != "fp8" or qc.get("activation_scheme") != "dynamic"
+            or list(qc.get("weight_block_size") or []) != [128, 128]):
+        raise ValueError("qwen4 fp8 quantization is not block-128 dynamic fp8")
+    roles = rel.get("roles") or {}
+    expert = roles.get("expert") or {}
+    if set(expert) != {"fp8"} or not int(expert["fp8"].get("params") or 0):
+        raise ValueError("qwen4 fp8 expert role is not fp8")
+    for role in ("attn", "shared_expert", "other", "router", "lm_head", "vision", "norm"):
+        bucket = roles.get(role) or {}
+        if set(bucket) != {"bf16"}:
+            raise ValueError(f"qwen4 fp8 {role} role is not bf16")
+    mtp = roles.get("mtp") or {}
+    if set(mtp) != {"bf16", "fp8"} or not spec.mtp_layers:
+        raise ValueError("qwen4 fp8 mtp role is not bf16 plus fp8")
+    L = spec.mtp_layers[0]
+    f = L.ffn
+    mats = 3 if f.gated else 2
+    expert_p = mats * f.n_experts * f.d_expert * spec.hidden
+    if int(mtp["fp8"]["params"]) != expert_p:
+        raise ValueError("qwen4 fp8 mtp experts are not the routed expert GEMMs")
+    if int(mtp["bf16"]["bytes"]) != 2 * int(mtp["bf16"]["params"]):
+        raise ValueError("qwen4 fp8 mtp bf16 bucket is not 2 bytes per param")
+    if spec.mtp_extra_params != 2 * spec.hidden * spec.hidden:
+        raise ValueError("qwen4 mtp fc weights are not 2 * hidden * hidden")
+    if int(mtp["bf16"]["params"]) <= spec.mtp_extra_params:
+        raise ValueError("qwen4 mtp bf16 bucket does not cover fc_embedding and fc_hidden")
+    main_bits = 8.0 * expert["fp8"]["bytes"] / expert["fp8"]["params"]
+    mtp_bits = 8.0 * mtp["fp8"]["bytes"] / mtp["fp8"]["params"]
+    if abs(main_bits - mtp_bits) > 1e-9:
+        raise ValueError("qwen4 mtp expert scale ratio is not the main expert ratio")
+    fm = dict(spec.formats)
+    fm["act_expert"] = RoleFormat("fp8", 8.0)
+    fm["mtp"] = RoleFormat("bf16", 16.0)
+    return replace(spec, act_fmt="bf16", formats=tuple(sorted(fm.items())),
+                   notes=spec.notes + (
+                       "官方 FP8 只量化路由专家（块 128，动态激活）和 PLE n-gram 表。"
+                       "注意力、线性注意力、共享专家、门控残差、路由、视觉塔和 MTP 注意力在 "
+                       "modules_to_not_convert 里，权重和激活按 bf16 计。"
+                       "路由专家 GEMM 的激活是 fp8。MTP 的 fc_embedding 与 fc_hidden 是 bf16。"
+                       "MTP 里的路由专家与主栈同块同比例，按主栈 expert 位宽计。",))
 
 
 _QUARK_IN = {"fp8_e4m3": ("fp8", "fp8", 8.0), "fp4": ("mxfp4", "mxfp4", 4.25)}
@@ -10527,6 +10600,32 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                            notes=spec.notes + (f"DeepEmbed 查表（{(emb_rel - spec.embed_params) / 1e9:.3f}B，"
                                                f"{spec.fmt('embed').fmt}）：通道混合读当前 token；"
                                                "DeepEmbedAttention 读缓存中每个 token 的 ennk / emm 行",))
+        elif emb_rel > 1.05 * spec.embed_params and (c.get("model_type") or "").startswith("qwen4_moe"):
+            # Token embedding stays bf16. The PLE n-gram table is the surplus.
+            # On the official FP8 checkpoint that table is fp8 plus one bf16 scale.
+            surplus = emb_rel - spec.embed_params
+            emb = rel.get("roles", {}).get("embed") or {}
+            bf = emb.get("bf16") or {}
+            fp = emb.get("fp8") or {}
+            if fp:
+                if (set(emb) != {"bf16", "fp8"} or bf.get("params") != spec.embed_params
+                        or fp.get("params") != surplus):
+                    raise ValueError("qwen4 PLE table is not the fp8 embed surplus")
+                bits = 8.0 * fp["bytes"] / fp["params"]
+                fm = dict(spec.formats)
+                fm["embed"] = RoleFormat("bf16", 16.0)
+                spec = replace(spec, lookup_params=surplus, lookup_bits=bits,
+                               formats=tuple(sorted(fm.items())),
+                               notes=spec.notes + (
+                                   f"词嵌入保持 bf16。PLE n-gram 表（{surplus / 1e9:.3f}B）是 FP8，"
+                                   "整表一个 bf16 weight_scale，查表按该表的存储位宽计。",))
+            elif set(emb) == {"bf16"} and bf.get("params") == emb_rel:
+                spec = replace(spec, lookup_params=surplus,
+                               notes=spec.notes + (
+                                   f"查表 {surplus / 1e9:.3f}B 参数（PLE n-gram，bf16），"
+                                   "按发布 safetensors 头计入存储；每 token 只读少量行",))
+            else:
+                raise ValueError("qwen4 embed role is not bf16 or bf16 plus an fp8 PLE table")
         elif emb_rel > 1.05 * spec.embed_params:
             spec = replace(spec, lookup_params=emb_rel - spec.embed_params,
                            notes=spec.notes + (f"查表 {(emb_rel - spec.embed_params) / 1e9:.1f}B 参数（n-gram / engram），"
@@ -10605,7 +10704,9 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                                "eh_proj 与 MTP 的 o_proj 按 bf16 计。",))
         spec = _apply_longcat_fp8(spec, rel, c)
         spec = _attach_longcat_omni(spec, rel, c)
-        if (c.get("model_type") or "").startswith("qwen4_exp") or (c.get("model_type") or "") == "dory":
+        spec = _qwen4_moe_fp8(spec, rel, c)
+        if ((c.get("model_type") or "").startswith(("qwen4_exp", "qwen4_moe"))
+                or (c.get("model_type") or "") == "dory"):
             spec = replace(spec, final_norm_params=0)       # 0.253 Dory: nGPT, final state justnorm (no weight)
         if (c.get("model_type") or "") == "dory":
             # 0.321: lm_head.logit_scale [vocab] is an nn.Parameter; logits.float() × (logit_scale / initializer_range)
@@ -11178,7 +11279,7 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                 "通用 GEMM 尾项不减。",))
         if vs is not None and vs.ln_mode == "qwen35":
             spec = replace(spec, notes=spec.notes + (
-                "Qwen3.5 / Qwen3.5-MoE / Qwen4-Exp 视觉塔：每一层注意力前和 MLP 前各一次 "
+                "Qwen3.5 / Qwen3.5-MoE / Qwen4-Exp / Qwen4-MoE 视觉塔：每一层注意力前和 MLP 前各一次 "
                 "nn.LayerNorm(hidden)。merger 的 use_postshuffle_norm 是 false："
                 "先对 patch 序列做 LayerNorm(hidden)，再 view 到 4*hidden，然后 Linear、"
                 "nn.GELU()、Linear。nn.GELU() 默认 approximate='none'，erf 形式。"
