@@ -101,7 +101,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_455():
-    assert __version__ == "0.503.0"
+    assert __version__ == "0.504.0"
 
 
 def test_qwen2_05b_backbones_bill_fp32_rmsnorm_and_the_product():

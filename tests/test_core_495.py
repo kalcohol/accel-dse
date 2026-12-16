@@ -7,6 +7,8 @@ YaRN, and the sliding window stay on the historical path. No new
 vec_kind. olmo3_swiglu stays the 32B rows. glm-4.5 / glm-4.6 stay
 unbound. There is no official FP8 twin. The next smaller honest
 single-rule row left unbound is qwen3-30b-a3b. 0.502 bills the VL rows.
+0.504 bills intern-decision-4b, so this test no longer treats that row
+as unbound. Same-width 4B clones stay unbound.
 """
 from __future__ import annotations
 
@@ -235,7 +237,7 @@ def test_olmo3_7b_bills_dense_product_by_existing_rule():
     except ValueError as exc:
         assert str(exc) == "olmo3 7b use_cache is not the published row"
     for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3-30b-a3b-fp8",
-                "qwen3-omni-30b-a3b", "startlux-decision-v1-4b", "intern-decision-4b",
+                "qwen3-omni-30b-a3b", "startlux-decision-v1-4b",
                 "pplx-decider-flash-v1.2", "qwen3.8-flash-next",
                 "minimax-m3", "mimo-v2.6-pro", "llama-3.2-3b", "jais-3-0.9b",
                 "gemma-4-e4b", "gpt-oss-120b", "lfm2.5-2.6b"):
