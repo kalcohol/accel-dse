@@ -409,6 +409,13 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # The row stays outside the front 60 (index 184).
     # There is no FP8 twin. Same-width clones stay off this table.
     "qwen3.5-9b": RULE_DENSE,
+    # 0.494: Jais-3-3.7B dense MLP. vec_kind stays empty.
+    # K2HorizonMLP is down(act_fn(gate) * up). 36 * 10240 = 368,640.
+    # q width is heads * head_dim and is not hidden. layernorm_num_groups is 2.
+    # Both rows stay outside the front 60 (indexes 305 and 310).
+    # This does not extend jais3_swiglu. That allowlist is the 32B rows.
+    "jais-3-3.7b": RULE_DENSE,
+    "jais-3-3.7b-fp8": RULE_DENSE,
 }
 
 
