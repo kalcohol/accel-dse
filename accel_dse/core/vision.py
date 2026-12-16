@@ -391,6 +391,10 @@ _PREPROC = {
     # 0.145
     "XiaomiMiMo/MiMo-V2.6-Pro-RL": {"min_px": 8192, "max_px": 8388608},        # processor_config image_min/max_pixels
     "inclusionAI/Ling-3.0-flash-VL": {"min_px": 4096, "max_px": 4194304},      # preprocessor_config min/max_pixels
+    # 0.497 Ling-3.2: BailingMM2ImageProcessor, same min/max pixels, patch 16, merge 2.
+    # No video_preprocessor_config.json. linear_proj follows the text hidden size.
+    "inclusionAI/Ling-3.2-air": {"min_px": 4096, "max_px": 4194304},
+    "inclusionAI/Ling-3.2-flash": {"min_px": 4096, "max_px": 4194304},
     # 0.174 Muse Spark Open: processor_config image_processor max_image_tokens 4096 (merged), patch 14, merge 2.
     # 0.255: resize = transformers muse_glimmer/image_processing_muse_glimmer.py smart_resize (auto map muse_spark →
     # MuseGlimmerImageProcessor; amd/…-Quark-MXFP4 processor_config.json image_processor_type MuseGlimmerImageProcessor)

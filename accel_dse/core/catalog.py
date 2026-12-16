@@ -549,6 +549,15 @@ EXTRA_TAIL = [
     # dtypes, and MTP tensors as Qwen3.8-27B. Vision model_type is qwen3_5_vision
     # (transformers 5). Preview, NVFP4, and DFlash2 variants are not this row.
     ("eta0-27b", "OpenMOSS-Team/ETA0-27B"),
+    # 0.497: Ling-3.2 (BailingMoeV3VLForConditionalGeneration, model_type
+    # bailing_moe_v3_vl, text nested as bailing_hybrid). Official FP8 block-128,
+    # dynamic e4m3. Air (2026-11-23) matches Ling-3.0-flash-VL text width plus
+    # the Ling-3.0-flash MTP. Flash (2026-12-07) matches Ling-3.1-flash language
+    # bytes, including MTP, and adds the same ViT with a text-width linear_proj.
+    # Not a new vec_kind or product_rule. Same-width language clones stay out of
+    # UNBOUND_PRODUCT_RULES.
+    ("ling-3.2-air", "inclusionAI/Ling-3.2-air"),
+    ("ling-3.2-flash", "inclusionAI/Ling-3.2-flash"),
 ]
 # 0.191 architecture proxies: closed weights, architecture stated by the vendor → evaluated on the named public config
 # (id, config release, provider key, label, note)
@@ -806,6 +815,7 @@ FAMILIES = [    # provider, family, id prefixes — newest family first; within 
     ("meta", "Muse Spark Open", ("muse-spark",)),
     ("liquid", "LFM2.5", ("lfm2.5",)), ("liquid", "d1", ("d1-",)),
     ("ant", "Ling-flash-2.0", ("ling-flash-2.0",)),
+    ("ant", "Ling-3.2", ("ling-3.2-",)),   # 0.497: before Ling-3.1
     ("ant", "Ling-3.1", ("ling-3.1",)), ("ant", "Ling-3.0-VL", ("ling-3.0-flash-vl",)),
     ("ant", "Ling-3.0", ("ling-3.0",)),   # 0.311: Ling-3.0-tiny / -flash text + the tiny UBTree pair
     ("ant", "Ming-3.0-ASR", ("ming-3.0-asr",)), ("ant", "Ming-3.0-TTS", ("ming-3.0-tts",)),

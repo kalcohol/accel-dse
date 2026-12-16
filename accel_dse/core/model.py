@@ -928,7 +928,18 @@ def _tc(cfg: dict) -> dict:
                 "num_attention_heads": cfg["decoder_attention_heads"], "intermediate_size": cfg["decoder_ffn_dim"],
                 "max_position_embeddings": cfg["max_target_positions"], "tie_word_embeddings": True}
     if isinstance(tc, dict) and tc.get("hidden_size"):
-        return {**{k: v for k, v in cfg.items() if k != "text_config"}, **tc}
+        merged = {**{k: v for k, v in cfg.items() if k != "text_config"}, **tc}
+        # 0.497 Ling-3.2 nests text model_type bailing_hybrid inside
+        # BailingMoeV3VLForConditionalGeneration. The VL builder is the outer
+        # type: num_shared_experts is absent and defaults to 1 only for
+        # bailing_moe_v3_vl. Keeping the nested type drops that shared expert.
+        # Ling-3.0-flash-VL omits the nested type, so this is a no-op there.
+        if cfg.get("model_type") == "bailing_moe_v3_vl":
+            nested = tc.get("model_type")
+            if nested not in (None, "bailing_hybrid"):
+                raise ValueError("bailing_moe_v3_vl text model_type is not bailing_hybrid")
+            merged["model_type"] = "bailing_moe_v3_vl"
+        return merged
     return cfg
 
 
