@@ -91,10 +91,12 @@ def test_ernie_thinking_reads_top2_fused_as_topk():
 
     cfg = copy.deepcopy(rel["config"])
     cfg["moe_capacity"] = [1, 1, 1]
-    shrunk = from_release(m.id, m.hf_id, rel, cfg)
+    # 0.532 locks the official id to the published config. These probes
+    # keep the builder's gate and capacity reading on a non-catalog id.
+    shrunk = from_release("probe", m.hf_id, rel, cfg)
     assert shrunk.params() == m.params() and shrunk.layers[1].ffn.top_k == k
     cfg.pop("moe_gate")
-    bare = from_release(m.id, m.hf_id, rel, cfg)
+    bare = from_release("probe", m.hf_id, rel, cfg)
     assert bare.params() == m.params() and bare.layers[1].ffn.top_k == k
     assert "top2_fused" not in " ".join(bare.notes)
     for bad in ("top2", "gshard", ""):

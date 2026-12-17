@@ -6,6 +6,32 @@
 
 
 
+## [0.532.0] — 2026-12-17
+
+### ERNIE-4.5 21B `ernie4_5_moe` 按三条已有规则入账
+
+三条官方顶层 `ernie4_5_moe` 文本 MoE，都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `ernie-4.5-21b-a3b-pt`（下标 117，`baidu/ERNIE-4.5-21B-A3B-PT`，官方 BF16，一层 MTP 不打标）
+- `ernie-4.5-21b-a3b-base-pt`（118，`baidu/ERNIE-4.5-21B-A3B-Base-PT`，官方 BF16，没有 MTP）
+- `ernie-4.5-21b-a3b-thinking`（119，`baidu/ERNIE-4.5-21B-A3B-Thinking`，官方 BF16，`moe_gate=top2_fused`，没有 MTP）
+
+`model_type` 是 `ernie4_5_moe`，架构是 `Ernie4_5_MoeForCausalLM`，`hidden_act` 是 `silu`。第 0 层是稠密 SwiGLU，宽 12288。第 1 到 27 层是 MoE（top-6，64 个专家，专家宽 1536）。`moe_num_shared_experts` 是 2，建模时折成一份共享 SwiGLU，宽 `1536 * 2 = 3072`（`n_shared=1`，`d_shared=3072`）。没有 `shared_expert_gate`，也没有分组路由。`top2_fused` 和缺省的 transformers 路由都是 TopKGate，选中专家数仍是 `moe_k`，不是 2。
+
+主栈相乘宽度三行相同：`1 * 12288 + 27 * (6 * 1536 + 3072) = 344,064`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 20 条到 23 条。这三行的值都是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。没有分组，所以不用 `routed_gated_silu_product`；有共享专家，所以不用 `routed_plain_silu_product`。`product_rule` 保持空。每个主栈层都存这个三元组。`vec_kind` 仍是 0.458 的 `carbon_llama`，块范数和 `final_norm` 继续按 fp32 RMSNorm 入账。`product_rules` 非空且 `product_rule` 为空时，相乘位点走这三条规则，kind 仍保留给范数和拒绝文案。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家和一份共享专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（bf16）。`expert_act` 仍是 bf16。router 权重仍是 fp32。GEMM 的名字、形状、FLOPs 不变。
+
+不绑的行：
+
+- 三条 300B（`ernie-4.5-300b-a47b-pt`、`ernie-4.5-300b-a47b-base-pt`、`ernie-4.5-300b-a47b-base`）已经在 `ernie300_swiglu` allow row 上。稠密层是 `carbon_llama`，MoE 层是 `routed_plain_silu_product`，没有共享专家。allow row 不能再进 `UNBOUND_MULTI_PRODUCT_RULES`。
+- `ernie4_5_moe_vl` 是带视觉塔的外层 VL 家族，不是嵌套的 `ernie4_5_moe`。`ernie-4.5-vl-424b-a47b-pt` 和 `ernie-4.5-vl-424b-a47b` 已经是 `ernievl_swiglu`。四条 28B VL（`ernie-4.5-vl-28b-a3b-pt`、`ernie-4.5-vl-28b-a3b-thinking`、`ernie-4.5-vl-28b-a3b`、`ernie-4.5-vl-28b-a3b-base`）同时有视觉专家池和共享专家，现有专家规则不能同时接受这两项，留给单独的 VL 轮次。
+- `ernie-4.5-0.3b-pt` 和克隆 `ernie-4.5-0.3b-base-pt` 是稠密 `ernie4_5`，不是这次 MoE。PT 已在 `UNBOUND_PRODUCT_RULES` 的 `dense_silu_product` 上，克隆仍不入账。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.531.0] — 2026-12-17
 
 ### KV cache 与上下文长度

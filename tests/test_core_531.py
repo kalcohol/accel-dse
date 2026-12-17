@@ -92,12 +92,12 @@ def _cross_bound(scn: Scenario, n, kv: str | None = None) -> None:
 
 
 def test_version_catalog_rules():
-    assert __version__ == "0.531.0"
+    assert __version__ == "0.532.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 20
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 23
     assert len(vr.FROZEN_PRODUCT_KINDS) == 19
     assert len(vr.RULES) == 8
     assert DEFAULT_CTX_POINTS == (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072)

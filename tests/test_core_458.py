@@ -2,10 +2,10 @@
 
 Ernie4_5_MoeRMSNorm subclasses LlamaRMSNorm. SiLU stays the existing act
 op. The gate times up product is mlp_mul on dense gate_up/down layers only.
-The 21B MoE layers keep expert_act. 0.478 bills the 300B expert product
-separately. There is no q/k RMSNorm. vec_kind reuses
-carbon_llama. The 0.3B row and the VL rows stay untagged. These six ids are
-outside the first 60 catalog rows. Vector flops stay 0.
+0.532 bills the 21B routed and shared products on top of this RMSNorm.
+0.478 bills the 300B expert product separately. There is no q/k RMSNorm.
+vec_kind reuses carbon_llama. The 0.3B row and the VL rows stay untagged.
+These six ids are outside the first 60 catalog rows. Vector flops stay 0.
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_458():
-    assert __version__ == "0.531.0"
+    assert __version__ == "0.532.0"
 
 
 def test_ernie_moe_dense_bills_fp32_rmsnorm_and_the_product():
@@ -137,17 +137,33 @@ def test_ernie_moe_dense_bills_fp32_rmsnorm_and_the_product():
         assert names.index("act") < names.index("mlp_mul") < names.index("mlp.down") < names.index("residual")
         for banned in _BANNED:
             assert banned not in names
-        moe = _by(build_rank_ops(m, n_dense, ph, Shard()))
-        assert "expert_act" in moe
-        _rms(moe["attn_norm"], 4096, h, 1, n_dense)
-        _rms(moe["ffn_norm"], 4096, h, 1, n_dense)
-        moe_names = [o.name for o in build_rank_ops(m, n_dense, ph, Shard())]
+        moe_ops = build_rank_ops(m, n_dense, ph, Shard())
+        moe_names = [o.name for o in moe_ops]
         if mid in _NARROW:
-            assert "mlp_mul" not in moe
-            i = moe_names.index("moe.shared_gate_up")
-            assert moe_names[i + 1] == "moe.shared_down"
-            assert moe_names.index("expert.gate_up") < moe_names.index("expert.down") < moe_names.index("expert_act")
+            attn = next(o for o in moe_ops if o.name == "attn_norm")
+            ffn_n = next(o for o in moe_ops if o.name == "ffn_norm")
+            _rms(attn, 4096, h, 1, n_dense)
+            _rms(ffn_n, 4096, h, 1, n_dense)
+            muls = [o for o in moe_ops if o.name == "mlp_mul"]
+            assert len(muls) == 2
+            _mul(muls[0], 4096 * 3072, n_dense, "bf16")
+            _mul(muls[1], 4096 * 6 * 1536, n_dense, "bf16")
+            shared_at = moe_names.index("moe.shared_gate_up")
+            assert moe_names[shared_at + 1] == "mlp_mul"
+            assert moe_names[shared_at + 2] == "moe.shared_down"
+            act_at = moe_names.index("expert_act")
+            assert moe_names.index("expert.gate_up") < act_at
+            assert moe_names[act_at + 1] == "mlp_mul"
+            assert moe_names[act_at + 2] == "expert.down"
+            assert all(L.product_rules == (
+                "dense_silu_product", "routed_shared_one_silu_product",
+                "shared_one_silu_product") for L in m.layers)
+            assert any(n.startswith("0.532") for n in m.notes)
         else:
+            moe = _by(moe_ops)
+            assert "expert_act" in moe
+            _rms(moe["attn_norm"], 4096, h, 1, n_dense)
+            _rms(moe["ffn_norm"], 4096, h, 1, n_dense)
             assert not any(n.startswith("moe.shared") for n in moe_names)
             assert moe_names.index("expert.gate_up") < moe_names.index("expert_act")
             assert moe_names.index("expert_act") < moe_names.index("mlp_mul") < moe_names.index("expert.down")
@@ -295,15 +311,19 @@ def test_ffn_gemm_flops_match_the_closed_form():
                     got += o.flops
                 if o.name == "mlp_mul":
                     extra += o.vec
-                    if mid in _NARROW:
-                        assert L.ffn.kind == "dense"
-                    else:
-                        assert L.ffn.kind in ("dense", "moe")
+                    assert L.ffn.kind in ("dense", "moe")
         assert got == expect
         expert = 0
+        shared = 0
         if mid in _WIDE:
             moe = m.layers[n_dense].ffn
             expert = (len(m.layers) - n_dense) * moe.top_k * moe.d_expert
-        assert extra == t * (n_dense * inner + expert)
+        elif mid in _NARROW:
+            moe = m.layers[n_dense].ffn
+            n_moe = len(m.layers) - n_dense
+            expert = n_moe * moe.top_k * moe.d_expert
+            shared = n_moe * moe.n_shared * moe.d_shared
+        assert extra == t * (n_dense * inner + expert + shared)
     assert 3 * 28672 == 86_016
     assert 1 * 12288 == 12_288
+    assert 1 * 12288 + 27 * (6 * 1536 + 3072) == 344064

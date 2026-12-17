@@ -4,7 +4,8 @@ Ernie4_5_MoeExperts is act_fn(gate) * up, then down. hidden_act is silu.
 SiLU stays expert_act. The product is mlp_mul on the useful token-expert
 pairs. a_fmt follows act_fmt. There is no shared expert. Dense layers stay
 the 0.458 carbon_llama bill. vec_kind on the MoE layers and the model is
-ernie300_swiglu. The 21B rows stay carbon_llama. These three ids are
+ernie300_swiglu. The 21B rows stay carbon_llama. 0.532 bills their routed
+and shared products through product_rules. These three ids are
 outside the first 60 catalog rows. Vector flops stay 0.
 """
 from __future__ import annotations
@@ -95,7 +96,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_478():
-    assert __version__ == "0.531.0"
+    assert __version__ == "0.532.0"
 
 
 def test_three_rows_bill_the_expert_product():
@@ -292,8 +293,14 @@ def test_other_rows_and_refuses():
     narrow = get_model("ernie-4.5-21b-a3b-pt")
     li = next(i for i, L in enumerate(narrow.layers) if L.ffn.kind == "moe")
     names = _names(build_rank_ops(narrow, li, ph, Shard()))
-    assert "mlp_mul" not in names
-    assert names.index("expert.gate_up") < names.index("expert.down") < names.index("expert_act")
+    assert narrow.vec_kind == "carbon_llama"
+    shared_at = names.index("moe.shared_gate_up")
+    assert names[shared_at + 1] == "mlp_mul"
+    assert names[shared_at + 2] == "moe.shared_down"
+    act_at = names.index("expert_act")
+    assert names.index("expert.gate_up") < act_at
+    assert names[act_at + 1] == "mlp_mul"
+    assert names[act_at + 2] == "expert.down"
     wide = get_model("ernie-4.5-300b-a47b-pt")
     c_ok = _tc(load_release(_ROWS["ernie-4.5-300b-a47b-pt"])["config"])
     for mid in ("jais-3-32b", "glm-5.3", "minimax-text-01", "ernie-4.5-21b-a3b-pt",

@@ -241,20 +241,22 @@ def test_thinking_moe_k_is_not_literal_two():
     assert _rows(base) == 6 and (base.k, base.n) == (2560, 2 * 1536)
     topk = copy.deepcopy(rel["config"])
     topk["moe_gate"] = "topk"
-    swapped = from_release(m.id, m.hf_id, rel, topk)
+    # 0.532 locks the official id to the published config. These probes
+    # keep the builder's gate, moe_k, and capacity reading on a non-catalog id.
+    swapped = from_release("probe", m.hf_id, rel, topk)
     assert swapped.params() == m.params() and swapped.layers[1].ffn.top_k == 6
     assert _rows(_gemm(swapped, 1, "expert.gate_up", ph)) == 6
     three = copy.deepcopy(rel["config"])
     three["moe_gate"] = "top2_fused"
     three["moe_k"] = 3
-    alt = from_release(m.id, m.hf_id, rel, three)
+    alt = from_release("probe", m.hf_id, rel, three)
     alt_up = _gemm(alt, 1, "expert.gate_up", ph)
     assert alt.layers[1].ffn.top_k == 3 and alt.layers[1].ffn.top_k != 2
     assert alt.params() == m.params()
     assert _rows(alt_up) == 3 and (alt_up.k, alt_up.n) == (base.k, base.n)
     cap = copy.deepcopy(rel["config"])
     cap["moe_capacity"] = [1, 1, 1]
-    held = from_release(m.id, m.hf_id, rel, cap)
+    held = from_release("probe", m.hf_id, rel, cap)
     held_up = _gemm(held, 1, "expert.gate_up", ph)
     assert held.params() == m.params()
     assert (held_up.k, held_up.n, held_up.count, held_up.m, held_up.share) == (
