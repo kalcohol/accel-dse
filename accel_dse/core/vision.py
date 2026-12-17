@@ -14,7 +14,9 @@ docs/MODEL.md §20):
          LN over 4h, then the same fc1 / fc2).  The index only picks which block's hidden state feeds that merger;
          every block still runs.  Each merger output is added onto visual-token rows after LLM layers
          ``0 .. len(indexes)-1`` (``Qwen3VLTextModel._deepstack_process``).  A non-empty index list on any other
-         Qwen ViT type is still refused.
+         Qwen ViT type is still refused.  Qwen3-Omni (``qwen3_omni_moe``) is that same deepstack tower, read from
+         ``thinker_config.vision_config`` and stored with the AuT encoder on one ``VisionSpec``.  The release JSON
+         omits ``num_position_embeddings``; the weight is the config-class default 2304.
          0.419 bills those ``nn.LayerNorm`` calls (fp32 reduction) and ``nn.GELU()`` on each merger
          (the erf form, after fc1, on merged rows and width 4h). The block MLP stays
          ``ACT2FN[hidden_act]`` = ``gelu_pytorch_tanh`` and is not billed. RoPE and the full
@@ -352,6 +354,18 @@ WEVIS_REPOS = (
     "tencent/WeVisOne-VL-2B",
     "tencent/WeVisOne-VL-4B",
 )
+# 0.520 Qwen3-Omni Thinker. preprocessor_config.json is Qwen2VLImageProcessor
+# (min_pixels 3136, max_pixels 12845056, patch 16, merge 2, temporal 2). There is
+# no video_preprocessor_config.json, so AutoVideoProcessor loads Qwen2VLVideoProcessor
+# and Qwen3OmniMoeProcessor then overrides the video size to 128*32*32 .. 768*32*32
+# per frame. The three release files match. num_position_embeddings is omitted;
+# Qwen3OmniMoeVisionEncoderConfig defaults it to 2304, and pos_embed.weight is that shape.
+QWEN3_OMNI_REPOS = (
+    "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+    "Qwen/Qwen3-Omni-30B-A3B-Thinking",
+    "Qwen/Qwen3-Omni-30B-A3B-Captioner",
+)
+_QWEN3_OMNI_NPE = 2304
 
 # released image-processor settings (preprocessor_config.json / processor_config.json / inference/config.json)
 _PREPROC = {
@@ -436,6 +450,8 @@ _PREPROC = {
     )},
     # 0.366 Qwen3-VL: same image processor bounds as Qwen3.5 (checked per repo, see QWEN3_VL_REPOS)
     **{k: {"min_px": 65536, "max_px": 16777216} for k in QWEN3_VL_REPOS},
+    # 0.520 Qwen3-Omni image path: Qwen2VLImageProcessor, not the Qwen3-VL 65536 / 16777216 bounds.
+    **{k: {"min_px": 3136, "max_px": 12845056} for k in QWEN3_OMNI_REPOS},
     # 0.388 WeVisOne: same pixel bounds (processor_config.json, both sizes)
     **{k: {"min_px": 65536, "max_px": 16777216} for k in WEVIS_REPOS},
 }
@@ -511,6 +527,11 @@ for _ev in (
     "baidu/ERNIE-4.5-VL-424B-A47B",
 ):
     _VIDEO[_ev] = dict(_ERNIE_VL_VIDEO)
+# 0.520 Qwen3-Omni video. Qwen2VLVideoProcessor resizes each frame inside the processor
+# kwargs size (shortest 128*32*32, longest 768*32*32). The last frame is repeated until
+# the count is a multiple of temporal_patch_size. There is no clip-level pixel budget.
+_VIDEO.update({k: {"min_px": 128 * 32 * 32, "max_px": 768 * 32 * 32, "per_frame": 1}
+               for k in QWEN3_OMNI_REPOS})
 # 「来源」 transformers qwen3_vl/video_processing_qwen3_vl.py: fps 2, min_frames 4, max_frames 768, max_video_tokens 768
 VIDEO_FPS, VIDEO_MIN_FRAMES, VIDEO_MAX_FRAMES, VIDEO_MAX_TOK = 2, 4, 768, 768
 
@@ -3684,6 +3705,75 @@ def _radio_final_ln(cfg: dict) -> bool:
     return type(nxt) is int and nxt > 0
 
 
+def _need_pos_int(value, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{what} is not a positive int")
+    return value
+
+
+def _qwen3_omni_vision(cfg: dict, hf_id: str) -> VisionSpec | None:
+    """Qwen3-Omni Thinker: the Qwen3-VL deepstack ViT plus the AuT encoder.
+
+    ``thinker.visual`` is ``Qwen3OmniMoeVisionEncoder``: Conv3d patch embed, a learned
+    position table, 27 pre-LN blocks (qkv, proj, GELU fc1 / fc2), one pre-shuffle
+    merger, and one post-shuffle merger per ``deepstack_visual_indexes`` entry.
+    Parameter counts match ``Qwen3VLVisionModel``. The release JSON omits
+    ``num_position_embeddings``; the class default and ``pos_embed.weight`` are 2304.
+    ``params`` is the ViT plus the AuT encoder, which is ``params_vision`` on the
+    three published releases, so ``from_release`` leaves ``extra`` at 0.
+    """
+    au = audio_spec(cfg)
+    if au is None:
+        return None
+    if hf_id not in QWEN3_OMNI_REPOS:
+        raise ValueError(f"{hf_id}: qwen3_omni_moe vision tower is not a published Qwen3-Omni release")
+    vc = (cfg.get("thinker_config") or {}).get("vision_config") or {}
+    if vc.get("model_type") != "qwen3_omni_moe_vision_encoder":
+        raise ValueError("qwen3_omni vision model_type is not qwen3_omni_moe_vision_encoder")
+    if vc.get("hidden_act") != "gelu_pytorch_tanh":
+        raise ValueError("qwen3_omni vision hidden_act is not gelu_pytorch_tanh")
+    if _need_pos_int(vc.get("in_channels"), "qwen3_omni vision in_channels") != 3:
+        raise ValueError("qwen3_omni vision in_channels is not 3")
+    need = ("depth", "hidden_size", "intermediate_size", "num_heads", "out_hidden_size",
+            "patch_size", "temporal_patch_size", "spatial_merge_size")
+    missing = [k for k in need if k not in vc]
+    if missing:
+        raise ValueError("qwen3_omni vision_config is missing " + ", ".join(missing))
+    depth = _need_pos_int(vc["depth"], "qwen3_omni vision depth")
+    h = _need_pos_int(vc["hidden_size"], "qwen3_omni vision hidden_size")
+    inter = _need_pos_int(vc["intermediate_size"], "qwen3_omni vision intermediate_size")
+    heads = _need_pos_int(vc["num_heads"], "qwen3_omni vision num_heads")
+    out = _need_pos_int(vc["out_hidden_size"], "qwen3_omni vision out_hidden_size")
+    p = _need_pos_int(vc["patch_size"], "qwen3_omni vision patch_size")
+    t = _need_pos_int(vc["temporal_patch_size"], "qwen3_omni vision temporal_patch_size")
+    mk = _need_pos_int(vc["spatial_merge_size"], "qwen3_omni vision spatial_merge_size")
+    if h % heads:
+        raise ValueError("qwen3_omni vision hidden_size is not divisible by num_heads")
+    raw = vc.get("deepstack_visual_indexes")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("qwen3_omni deepstack_visual_indexes is empty")
+    if any(isinstance(i, bool) or not isinstance(i, int) for i in raw):
+        raise ValueError("qwen3_omni deepstack_visual_indexes is not a list of ints")
+    if any(i < 0 or i >= depth for i in raw):
+        raise ValueError("qwen3_omni deepstack_visual_indexes are outside the ViT")
+    if "num_position_embeddings" in vc:
+        npe = _need_pos_int(vc["num_position_embeddings"], "qwen3_omni num_position_embeddings")
+    else:
+        npe = _QWEN3_OMNI_NPE
+    hm = h * mk * mk
+    n_ds = len(raw)
+    vit = (_lin(3 * t * p * p, h) + npe * h
+           + depth * (4 * h + _lin(h, 3 * h) + _lin(h, h) + _lin(h, inter) + _lin(inter, h))
+           + 2 * h + _lin(hm, hm) + _lin(hm, out)
+           + n_ds * (2 * hm + _lin(hm, hm) + _lin(hm, out)))
+    pre = {"factor": p * mk, **_PREPROC[hf_id]}
+    post = ((hm, hm), (hm, out)) * (1 + n_ds)
+    label = f"Qwen3-VL ViT（DeepStack ×{n_ds}）+ AuT 音频编码器（Qwen3-Omni thinker.visual + audio_tower）"
+    return VisionSpec("qwen", label, p, t, h, inter, depth, heads, h, False, mk, post,
+                      vit + au.params, tuple(sorted(pre.items())),
+                      deepstack=n_ds, ds_idx=tuple(raw), ln_mode="qwen3vl", audio=au)
+
+
 def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
     """VisionSpec from the release's full config (``vision_config`` + text hidden size), or None."""
     vc = cfg.get("vision_config")
@@ -3701,14 +3791,8 @@ def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
                               approx="视觉塔（Qwen2.5-VL ViT，thinker.visual）只计存储：图像 / 视频输入未建模")
         return None
     if cfg.get("model_type") == "qwen3_omni_moe":
-        # 0.345 Qwen3-Omni: AuT audio modelled; ViT (thinker.visual) storage only — image/video prompts not costed
-        au = audio_spec(cfg)
-        if au is not None:
-            return VisionSpec("audio", "Qwen3-Omni AuT 音频编码器（Conv2d ×3 下采样 8×，窗口注意力）+ MLP 投影",
-                              0, 1, au.dims[0], int(au.mlp * au.dims[0]), au.depths[0], au.heads, au.dims[0], False, 1,
-                              (), au.params, (), audio=au,
-                              approx="视觉塔（thinker.visual）只计存储：图像 / 视频输入未建模")
-        return None
+        # 0.520: thinker.visual is the Qwen3-VL deepstack ViT. AuT stays on VisionSpec.audio.
+        return _qwen3_omni_vision(cfg, hf_id)
     if not vc:
         au = audio_spec(cfg)
         if au is not None and au.kind == "gspeech":
@@ -5196,7 +5280,7 @@ def expand_images(scn, m):
 def video_pre(m) -> dict | None:
     """Video processor settings of a model with a modelled video path (Qwen3VLVideoProcessor; 0.166 Kimi chunks;
     0.255 MuseGlimmerVideoProcessor; 0.382 Gemma4VideoProcessor / Gemma4UnifiedVideoProcessor;
-    0.385 Ernie4_5_VLProcessor)."""
+    0.385 Ernie4_5_VLProcessor; 0.520 Qwen3-Omni per-frame Qwen2VLVideoProcessor)."""
     v = getattr(m, "vision", None)
     pre = _VIDEO.get(getattr(m, "hf_id", "")) if v is not None else None
     if pre is None:
@@ -5223,6 +5307,24 @@ class VideoGrid:
     tail: ImageGrid | None = None   # 0.166 Kimi: shorter last chunk (F mod 4 frames), one of the t passes
 
 
+def _qwen2_per_frame_video(v: VisionSpec, pre: dict, frames: int, width: int, height: int) -> VideoGrid:
+    """Qwen2VLVideoProcessor._preprocess: each frame is smart_resized inside
+    [shortest_edge, longest_edge]. The last frame is repeated until the count is a
+    multiple of temporal_patch_size, and grid_t is that padded count divided by it.
+    That path has no clip-level pixel budget and no per-frame cap."""
+    factor = v.patch * v.merge
+    if factor <= 0 or v.tpatch <= 0:
+        raise ValueError("qwen2 video factor is not positive")
+    if frames < 1:
+        raise ValueError("serving.video_frames must be >= 1")
+    hb, wb = _qwen_resize(height, width, factor, pre["min_px"], pre["max_px"])
+    padded = frames + (-frames % v.tpatch)
+    t = padded // v.tpatch
+    ph, pw = hb // v.patch, wb // v.patch
+    mg = ph * pw // (v.merge * v.merge)
+    return VideoGrid(frames, t, ImageGrid(ph, pw, mg, mg, (wb, hb)), t * mg)
+
+
 def video_grid(v: VisionSpec, pre: dict, frames: int, width: int, height: int, cap: bool = False) -> VideoGrid:
     """transformers Qwen3VLVideoProcessor.resize + smart_resize, verbatim: the pixel budget bounds t_bar·h·w of the
     clip, so more frames → smaller frames.  cap = cap_pixels_per_frame (qwen-vl-utils: per-frame pixels ≤
@@ -5237,6 +5339,8 @@ def video_grid(v: VisionSpec, pre: dict, frames: int, width: int, height: int, c
         return _gemma4_video(v, pre, frames, width, height)
     if "ernie_temporal" in pre:
         return _ernie_video(v, pre, frames, width, height)
+    if pre.get("per_frame"):
+        return _qwen2_per_frame_video(v, pre, frames, width, height)
     tp, f = max(1, v.tpatch), v.patch * v.merge
     lo, hi = pre["min_px"], pre["max_px"]
     if frames < tp:
@@ -5395,7 +5499,7 @@ def video_grid_of(m, sv) -> VideoGrid | None:
         raise ValueError("serving.videos：该模型没有已建模的视频处理器（Qwen3VLVideoProcessor 系：Qwen3.5-397B / "
                          "Qwen3.8 / Intern-S2；0.166 Kimi K2.5 / K2.7-Code 4 帧块；0.255 Muse Spark Open；"
                          "0.279 Nemotron-3.5-Super-VL RADIO tubelet；0.382 Gemma-4 逐帧 pad；"
-                         "0.385 ERNIE-4.5-VL 帧配对）")
+                         "0.385 ERNIE-4.5-VL 帧配对；0.520 Qwen3-Omni 逐帧）")
     return video_grid(m.vision, pre, sv.video_frames, sv.video_w, sv.video_h, sv.video_cap)
 
 

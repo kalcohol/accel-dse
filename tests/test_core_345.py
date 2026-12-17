@@ -60,7 +60,7 @@ def test_qwen3_omni_aut_audio():
     m = get_model("qwen3-omni-30b-a3b")
     assert m.vision is not None and m.vision.audio is not None
     assert m.vision.audio.kind == "aut"
-    assert m.vision.extra > 0  # ViT storage-only surplus
+    assert m.vision.family == "qwen" and m.vision.extra == 0 and m.vision.approx == ""
 
 
 def test_changelog_345():
