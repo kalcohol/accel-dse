@@ -515,6 +515,9 @@ class Layer:
     # routed_shared_one_silu_product and shared_one_silu_product.
     # ir.py bills the dense rule on dense layers and the MoE rules on
     # MoE layers. MTP stays empty.
+    # 0.524: Jais-3 375B and MoVA main layers store the same three rules.
+    # Dense layers bill only dense_silu_product. MoE layers bill the two
+    # shared-one rules. There is no shared_expert_gate and no MTP.
     vec_kind: str = ""
     product_rule: str = ""
     product_rules: tuple[str, ...] = ()
@@ -13526,6 +13529,88 @@ _HUNYUAN_A13B_HEADS = 32
 _HUNYUAN_A13B_KV = 8
 _HUNYUAN_A13B_HD = 128
 
+# 0.524: the four official Jais-3 k2_horizon MoE rows. vec_kind stays empty.
+# Every main layer stores the GLM-4.7 triple. ir.py bills the dense rule
+# on mlp_only_layers and the two shared-one rules on the MoE layers.
+# 7B / 3.7B / 0.9B stay on dense_silu_product. 32B stays jais3_swiglu.
+_JAIS375_IDS = frozenset({"jais-3-375b-a23b", "jais-3-375b-a23b-fp8"})
+_JAIS_MOVA_IDS = frozenset({"jais-3-mova-36b-a4b", "jais-3-mova-36b-a4b-fp8"})
+_JAIS3_HORIZON_IDS = _JAIS375_IDS | _JAIS_MOVA_IDS
+_JAIS3_HORIZON_RULES = (_RULE_DENSE, _RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_JAIS375_H = 6144
+_JAIS375_DEPTH = 61
+_JAIS375_DENSE = 3
+_JAIS375_INNER = 16384
+_JAIS375_DE = 1792
+_JAIS375_EXP = 192
+_JAIS375_TOPK = 8
+_JAIS375_HEADS = 48
+_JAIS375_KV = 8
+_JAIS375_HD = 128
+_JAIS375_GROUPS = 1
+_JAIS375_ROPE = 64
+_JAIS_MOVA_H = 2560
+_JAIS_MOVA_DEPTH = 48
+_JAIS_MOVA_DENSE = 3
+_JAIS_MOVA_INNER = 6144
+_JAIS_MOVA_DE = 768
+_JAIS_MOVA_EXP = 100
+_JAIS_MOVA_TOPK = 8
+_JAIS_MOVA_HEADS = 32
+_JAIS_MOVA_KV = 8
+_JAIS_MOVA_HD = 128
+_JAIS_MOVA_GROUPS = 2
+_JAIS_MOVA_ROPE = 128
+_JAIS_MOVA_EV = 64
+_JAIS_MOVA_VK = 4
+_JAIS_HORIZON_KEYS = frozenset({
+    "architectures", "attention_bias", "attention_dropout", "attention_gate_func",
+    "auto_map", "bos_token_id", "decoder_sparse_step", "dtype", "eos_token_id",
+    "head_dim", "hidden_act", "hidden_size", "initializer_range", "intermediate_size",
+    "layernorm_num_groups", "max_position_embeddings", "mlp_only_layers", "model_type",
+    "moe_gate_bias", "moe_intermediate_size", "mova_num_experts", "mova_num_experts_per_tok",
+    "norm_topk_prob", "num_attention_heads", "num_experts", "num_experts_per_tok",
+    "num_hidden_layers", "num_key_value_heads", "num_shared_experts", "output_router_logits",
+    "pad_token_id", "query_key_norm", "rms_norm_eps", "rope_head_dim", "rope_parameters",
+    "router_aux_loss_coef", "router_scaling_factor", "router_score_func", "sliding_window",
+    "tie_word_embeddings", "transformers_version", "use_cache", "use_sliding_window",
+    "vocab_size",
+})
+_JAIS_AUTO = {
+    "AutoConfig": "configuration_k2_horizon.K2HorizonConfig",
+    "AutoModel": "modeling_k2_horizon.K2HorizonModel",
+    "AutoModelForCausalLM": "modeling_k2_horizon.K2HorizonForCausalLM",
+}
+_JAIS_ROPE = {"rope_theta": 10000000.0, "rope_type": "default"}
+_JAIS_FORBIDDEN = (
+    "n_routed_experts", "n_shared_experts", "num_local_experts",
+    "shared_expert_intermediate_size", "first_k_dense_replace",
+    "n_group", "topk_group", "text_config",
+)
+_JAIS375_FP8_QKEYS = frozenset({
+    "config_groups", "format", "global_compression_ratio", "ignore", "kv_cache_scheme",
+    "quant_method", "quantization_status", "sparsity_config", "transform_config", "version",
+})
+_JAIS375_FP8_GROUP_KEYS = frozenset({
+    "format", "input_activations", "output_activations", "targets", "weights",
+})
+_JAIS375_FP8_ACT = {
+    "actorder": None, "block_structure": None, "dynamic": True, "group_size": 128,
+    "num_bits": 8, "observer": None, "observer_kwargs": {}, "scale_dtype": None,
+    "strategy": "group", "symmetric": True, "type": "float", "zp_dtype": None,
+}
+_JAIS375_FP8_W = {
+    "actorder": None, "block_structure": [128, 128], "dynamic": False, "group_size": None,
+    "num_bits": 8, "observer": "memoryless_minmax", "observer_kwargs": {},
+    "scale_dtype": None, "strategy": "block", "symmetric": True, "type": "float",
+    "zp_dtype": None,
+}
+_JAIS375_FP8_IGNORE_SHA = "4b044740002cb3973b3f83ee6a8ee47300f731fd89eea55cacbbd9ff1f8169de"
+_JAIS_MOVA_FP8_QKEYS = frozenset({
+    "activation_scheme", "ignored_layers", "quant_method", "weight_block_size",
+})
+_JAIS_MOVA_FP8_IGNORE_SHA = "c283147b3760b874cf08092dfeb64116d0761a6373fae6417e9d0addaf0fee02"
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13579,6 +13664,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "hunyuan a13b multi product rules are not routed and shared silu")
         return _bill_hunyuan_a13b_product(spec, c)
+    if spec.id in _JAIS3_HORIZON_IDS:
+        if rules != _JAIS3_HORIZON_RULES:
+            raise RuntimeError(
+                "jais3 horizon multi product rules are not dense routed and shared silu")
+        return _bill_jais3_horizon_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -14273,6 +14363,322 @@ def _bill_hunyuan_a13b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+def _jais_name_sha(names: object) -> str:
+    if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+        return ""
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()
+
+
+def _jais3_horizon_tag(model_id: str) -> str:
+    if model_id in _JAIS375_IDS:
+        return "jais3 375b"
+    if model_id in _JAIS_MOVA_IDS:
+        return "jais3 mova"
+    raise ValueError("jais3 horizon id is not the published row")
+
+
+def _jais375_fp8_quant_ok(qcfg: object) -> bool:
+    """Official IFM compressed-tensors scheme, not the GLM-4.7-FP8 token scheme."""
+    if not isinstance(qcfg, dict) or set(qcfg) != _JAIS375_FP8_QKEYS:
+        return False
+    if (qcfg.get("quant_method") != "compressed-tensors"
+            or qcfg.get("format") != "float-quantized"
+            or qcfg.get("quantization_status") != "compressed"
+            or qcfg.get("version") != "0.18.0"
+            or qcfg.get("global_compression_ratio") is not None
+            or qcfg.get("kv_cache_scheme") is not None
+            or qcfg.get("sparsity_config") != {}
+            or qcfg.get("transform_config") != {}):
+        return False
+    groups = qcfg.get("config_groups")
+    if not isinstance(groups, dict) or set(groups) != {"group_0"}:
+        return False
+    group = groups["group_0"]
+    if not isinstance(group, dict) or set(group) != _JAIS375_FP8_GROUP_KEYS:
+        return False
+    if (group.get("format") != "float-quantized"
+            or group.get("targets") != ["Linear"]
+            or group.get("output_activations") is not None
+            or group.get("input_activations") != _JAIS375_FP8_ACT
+            or group.get("weights") != _JAIS375_FP8_W):
+        return False
+    return _jais_name_sha(qcfg.get("ignore")) == _JAIS375_FP8_IGNORE_SHA
+
+
+def _jais_mova_fp8_quant_ok(qcfg: object) -> bool:
+    """Official quant_method fp8 row. Not the Qwen3-Coder-Next key set."""
+    if not isinstance(qcfg, dict) or set(qcfg) != _JAIS_MOVA_FP8_QKEYS:
+        return False
+    if (qcfg.get("quant_method") != "fp8"
+            or qcfg.get("activation_scheme") != "dynamic"
+            or qcfg.get("weight_block_size") != [128, 128]):
+        return False
+    return _jais_name_sha(qcfg.get("ignored_layers")) == _JAIS_MOVA_FP8_IGNORE_SHA
+
+
+def _jais3_horizon_release_config(model_id: str, c: dict) -> None:
+    """Refuse a Jais-3 375B or MoVA config that is not the published row.
+
+    The catalog id is checked by the caller. This function only looks at
+    the config dict, so it can run before ``_builder``.
+    """
+    tag = _jais3_horizon_tag(model_id)
+    fp8 = model_id.endswith("-fp8")
+    mova = model_id in _JAIS_MOVA_IDS
+    if c.get("model_type") != "k2_horizon":
+        raise ValueError(f"{tag} model_type is not k2_horizon")
+    if c.get("architectures") != ["K2HorizonForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not K2HorizonForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if c.get("dtype") != "bfloat16":
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    if model_id == "jais-3-mova-36b-a4b-fp8":
+        if c.get("torch_dtype") != "bfloat16":
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    elif "torch_dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    qcfg = c.get("quantization_config", None)
+    if fp8:
+        ok = _jais_mova_fp8_quant_ok(qcfg) if mova else _jais375_fp8_quant_ok(qcfg)
+        if not ok:
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    elif qcfg is not None or "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if c.get("mlp_only_layers") != [0, 1, 2]:
+        raise ValueError(f"{tag} mlp_only_layers is not the dense prefix")
+    if c.get("decoder_sparse_step") != 1:
+        raise ValueError(f"{tag} decoder_sparse_step is not 1")
+    if any(k in c for k in _JAIS_FORBIDDEN) or "num_nextn_predict_layers" in c:
+        raise ValueError(f"{tag} moe geometry is not the published row")
+    if mova:
+        geo = (_JAIS_MOVA_H, _JAIS_MOVA_DEPTH, _JAIS_MOVA_INNER, _JAIS_MOVA_DE,
+               _JAIS_MOVA_EXP, _JAIS_MOVA_TOPK, 1)
+    else:
+        geo = (_JAIS375_H, _JAIS375_DEPTH, _JAIS375_INNER, _JAIS375_DE,
+               _JAIS375_EXP, _JAIS375_TOPK, 1)
+    got = (c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+           c.get("moe_intermediate_size"), c.get("num_experts"), c.get("num_experts_per_tok"),
+           c.get("num_shared_experts"))
+    if got != geo:
+        raise ValueError(f"{tag} moe geometry is not the published row")
+    if mova:
+        if ("attention_gate_func" not in c or c.get("attention_gate_func") != "softplus"
+                or c.get("mova_num_experts") != _JAIS_MOVA_EV
+                or c.get("mova_num_experts_per_tok") != _JAIS_MOVA_VK
+                or c.get("num_attention_heads") != _JAIS_MOVA_HEADS
+                or c.get("num_key_value_heads") != _JAIS_MOVA_KV
+                or c.get("head_dim") != _JAIS_MOVA_HD
+                or c.get("rope_head_dim") != _JAIS_MOVA_ROPE
+                or c.get("layernorm_num_groups") != _JAIS_MOVA_GROUPS
+                or c.get("query_key_norm") is not False
+                or c.get("rope_parameters") != _JAIS_ROPE):
+            raise ValueError(f"{tag} attention is not the published row")
+    elif ("attention_gate_func" not in c or c.get("attention_gate_func") is not None
+            or c.get("mova_num_experts") != 0 or c.get("mova_num_experts_per_tok") != 0
+            or c.get("num_attention_heads") != _JAIS375_HEADS
+            or c.get("num_key_value_heads") != _JAIS375_KV
+            or c.get("head_dim") != _JAIS375_HD
+            or c.get("rope_head_dim") != _JAIS375_ROPE
+            or c.get("layernorm_num_groups") != _JAIS375_GROUPS
+            or c.get("query_key_norm") is not False
+            or c.get("rope_parameters") != _JAIS_ROPE):
+        raise ValueError(f"{tag} attention is not the published row")
+    if (c.get("moe_gate_bias") is not True or c.get("router_scaling_factor") != 2.5
+            or c.get("router_score_func") != "sigmoid" or c.get("norm_topk_prob") is not True
+            or c.get("output_router_logits") is not False
+            or c.get("router_aux_loss_coef") != 0.001):
+        raise ValueError(f"{tag} router is not the published row")
+    expect = set(_JAIS_HORIZON_KEYS)
+    if fp8:
+        expect.add("quantization_config")
+    if model_id == "jais-3-mova-36b-a4b-fp8":
+        expect.add("torch_dtype")
+    if (set(c) != expect or c.get("sliding_window") is not None
+            or c.get("use_sliding_window") is not False or c.get("tie_word_embeddings") is not False
+            or c.get("rms_norm_eps") != 1e-6 or c.get("vocab_size") != 250624
+            or c.get("bos_token_id") != 0 or c.get("eos_token_id") != 1
+            or c.get("pad_token_id") is not None or c.get("use_cache") is not True
+            or c.get("max_position_embeddings") != 524288 or c.get("attention_bias") is not False
+            or c.get("attention_dropout") not in (0, 0.0) or c.get("initializer_range") != 0.02
+            or c.get("transformers_version") != "5.13.0" or c.get("auto_map") != _JAIS_AUTO):
+        raise ValueError(f"{tag} config is not the published row")
+
+
+def _jais3_horizon_formats(spec: ModelSpec, tag: str, fp8: bool, mova: bool) -> None:
+    """Published weight roles and the activation dtype the product follows."""
+    if fp8:
+        if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16"
+                or spec.fmt("expert").fmt != "fp8"):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+        for role in ("mlp", "shared_expert", "attn", "router", "embed", "lm_head"):
+            if spec.fmt(role).fmt != "bf16":
+                raise ValueError(f"{tag} quantization_config is not fp8")
+        return
+    if spec.quantized_release:
+        raise ValueError(f"{tag} quantization_config is set")
+    if spec.act_fmt != "bf16" or spec.kv_fmt != "bf16":
+        raise ValueError(f"{tag} activation is not bf16")
+    storage = "fp32" if mova else "bf16"
+    message = f"{tag} storage is not fp32" if mova else f"{tag} dtype is not bfloat16"
+    for role in ("mlp", "expert", "shared_expert", "attn", "router", "embed", "lm_head"):
+        if spec.fmt(role).fmt != storage:
+            raise ValueError(message)
+
+
+def _bill_jais3_horizon_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.524: bill published Jais-3 375B and MoVA silu(gate)*up.
+
+    K2HorizonMLP and K2HorizonSparseMoeBlock are down(act_fn(gate) * up).
+    hidden_act is silu. The class does not upcast the product. Dense
+    layers are mlp_only_layers [0, 1, 2]. MoE linears are router,
+    shared_gate_up, and shared_down. There is no shared_expert_gate.
+    The shared expert is one SwiGLU of width moe_intermediate_size.
+    Dense SiLU stays act. Shared SiLU stays unbilled. Routed SiLU stays
+    expert_act. Each billed site inserts mlp_mul. a_fmt follows act_fmt.
+
+    product_rules stores the three rule ids on every main layer, the same
+    way GLM-4.7 does. A one-element tuple is not a product_rules value.
+    ir.py bills dense_silu_product only on dense layers and the two MoE
+    rules only on MoE layers. vec_kind stays empty. product_rule stays
+    empty. There is no MTP.
+
+    375B width is 3 * 16384 + 58 * (8 + 1) * 1792 = 984,576.
+    MoVA width is 3 * 6144 + 45 * (8 + 1) * 768 = 329,472.
+    The 375B FP8 row is compressed-tensors with group-128 float
+    activations and block-128 weights. The ignore list keeps attention,
+    dense MLP, shared experts, and the router in bf16. Routed expert
+    weights are fp8. input_activations are float 8-bit, so act_fmt is
+    fp8 and mlp_mul is fp8. That is the same act_fmt branch as
+    glm-4.7-fp8, with this row's published key set.
+    The MoVA FP8 row is quant_method fp8, activation_scheme dynamic,
+    weight_block_size [128, 128]. That is the same act_fmt branch as
+    qwen3-coder-next-fp8, with this row's ignored_layers list.
+    The MoVA BF16 row stores fp32 safetensors. Config dtype is bfloat16
+    and act_fmt is bf16, so mlp_mul stays bf16.
+    expert_act stays bf16. GEMM names, shapes, and FLOPs stay as released.
+    """
+    if spec.id not in _JAIS3_HORIZON_IDS:
+        raise ValueError("jais3 horizon id is not the published row")
+    tag = _jais3_horizon_tag(spec.id)
+    fp8 = spec.id.endswith("-fp8")
+    mova = spec.id in _JAIS_MOVA_IDS
+    _jais3_horizon_release_config(spec.id, c)
+    _jais3_horizon_formats(spec, tag, fp8, mova)
+    if mova:
+        h, depth, dense_n = _JAIS_MOVA_H, _JAIS_MOVA_DEPTH, _JAIS_MOVA_DENSE
+        inner, de, n_exp, topk = _JAIS_MOVA_INNER, _JAIS_MOVA_DE, _JAIS_MOVA_EXP, _JAIS_MOVA_TOPK
+        heads, kv, hd = _JAIS_MOVA_HEADS, _JAIS_MOVA_KV, _JAIS_MOVA_HD
+    else:
+        h, depth, dense_n = _JAIS375_H, _JAIS375_DEPTH, _JAIS375_DENSE
+        inner, de, n_exp, topk = _JAIS375_INNER, _JAIS375_DE, _JAIS375_EXP, _JAIS375_TOPK
+        heads, kv, hd = _JAIS375_HEADS, _JAIS375_KV, _JAIS375_HD
+    if len(spec.layers) != depth or spec.hidden != h or spec.n_layers != depth:
+        raise ValueError(f"{tag} moe geometry is not the published row")
+    if spec.mtp_layers:
+        raise ValueError(f"{tag} mtp is set")
+    if spec.vec_kind or any(L.vec_kind or L.product_rule or L.product_rules for L in spec.layers):
+        raise ValueError(f"{tag} vec_kind is already set")
+    for i, L in enumerate(spec.layers):
+        core = L.core
+        moe = i >= dense_n
+        gate = "softplus" if mova else ""
+        v_exp = _JAIS_MOVA_EV if mova and moe else 0
+        v_top = _JAIS_MOVA_VK if mova and moe else 0
+        if (core.kind != "gqa" or core.n_q != heads or core.n_kv != kv
+                or core.qk_dim != hd or core.v_dim != hd or core.kv_lora or core.lin
+                or core.window is not None or core.no_rope or core.rope_dim != 0
+                or core.sink or core.causal is not True
+                or core.out_gate_fn != gate or core.v_experts != v_exp or core.v_topk != v_top):
+            raise ValueError(f"{tag} attention is not the published row")
+        if mova and moe:
+            if [ln.name for ln in L.attn_linears] != ["q", "k", "v_router", "v_experts", "o"]:
+                raise ValueError(f"{tag} attention is not the published row")
+            q, k, vrtr, vex, o = L.attn_linears
+            if (vrtr.k != h or vrtr.n != _JAIS_MOVA_EV or vrtr.split != "rep"
+                    or vex.k != h or vex.n != _JAIS_MOVA_EV * kv * hd
+                    or vex.split != "head" or vex.unit != hd):
+                raise ValueError(f"{tag} attention is not the published row")
+        else:
+            if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+                raise ValueError(f"{tag} attention is not the published row")
+            q, k, v, o = L.attn_linears
+            if (v.k != h or v.n != kv * hd or v.split != "head" or v.unit != hd):
+                raise ValueError(f"{tag} attention is not the published row")
+        q_n = heads * hd * (2 if mova else 1)
+        if (q.k != h or q.n != q_n or q.split != "col"
+                or k.k != h or k.n != kv * hd or k.split != "head" or k.unit != hd
+                or o.k != heads * hd or o.n != h or o.split != "row"):
+            raise ValueError(f"{tag} attention is not the published row")
+        misc = 2 * h
+        if moe:
+            misc += n_exp
+            if mova:
+                misc += _JAIS_MOVA_EV
+        if L.misc_params != misc:
+            raise ValueError(f"{tag} attention is not the published row")
+        f = L.ffn
+        if moe:
+            if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != n_exp
+                    or f.top_k != topk or f.d_expert != de or f.n_shared != 1
+                    or f.d_shared != de or f.latent or f.n_experts_b or f.d_expert_b
+                    or f.zero_experts or f.groups or f.expert_role):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != h or router.n != n_exp or router.split != "rep"
+                    or shared_up.k != h or shared_up.n != 2 * de or shared_up.split != "col"
+                    or shared_down.k != de or shared_down.n != h or shared_down.split != "row"):
+                raise ValueError(f"{tag} expert is not swiglu")
+        else:
+            if (f.kind != "dense" or not f.gated or f.d_ff != inner
+                    or f.n_experts or f.top_k or f.d_expert or f.n_shared or f.d_shared
+                    or f.latent or f.n_experts_b or f.d_expert_b or f.zero_experts
+                    or f.groups or f.expert_role):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != h or up.n != 2 * inner or up.split != "col"
+                    or down.k != inner or down.n != h or down.split != "row"):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+    if mova:
+        note = (
+            "0.524: Jais-3-MoVA is down(silu(gate) * up) on the dense MLP, "
+            "the routed experts, and the one shared expert. The shared expert "
+            "has no shared_expert_gate. Dense SiLU stays act. Routed SiLU stays "
+            "expert_act. Shared SiLU stays unbilled. Each billed site inserts "
+            "mlp_mul. a_fmt follows act_fmt. expert_act stays bf16. "
+            "vec_kind stays empty. product_rule stays empty. "
+            "product_rules is dense_silu_product, routed_shared_one_silu_product, "
+            "and shared_one_silu_product on every main layer. "
+            "ir.py bills the dense rule on the three dense layers and the two "
+            "MoE rules on the MoE layers. There is no MTP. "
+            "The row stays outside the front 60. "
+            "jais-3-32b stays jais3_swiglu. 7B, 3.7B, and 0.9B stay dense."
+        )
+    else:
+        note = (
+            "0.524: Jais-3-375B is down(silu(gate) * up) on the dense MLP, "
+            "the routed experts, and the one shared expert. The shared expert "
+            "has no shared_expert_gate. Dense SiLU stays act. Routed SiLU stays "
+            "expert_act. Shared SiLU stays unbilled. Each billed site inserts "
+            "mlp_mul. a_fmt follows act_fmt. expert_act stays bf16. "
+            "vec_kind stays empty. product_rule stays empty. "
+            "product_rules is dense_silu_product, routed_shared_one_silu_product, "
+            "and shared_one_silu_product on every main layer. "
+            "ir.py bills the dense rule on the three dense layers and the two "
+            "MoE rules on the MoE layers. There is no MTP. "
+            "The row stays outside the front 60. "
+            "jais-3-32b stays jais3_swiglu. 7B, 3.7B, and 0.9B stay dense."
+        )
+    layers = tuple(replace(L, product_rules=_JAIS3_HORIZON_RULES) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -14403,6 +14809,11 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # sees list-valued moe_topk / moe_intermediate_size and raises TypeError.
     if model_id == _HUNYUAN_A13B:
         _hunyuan_a13b_release_config(c)
+    # 0.524: refuse a perturbed Jais-3 k2_horizon release before the builder
+    # sees an injected alias (n_routed_experts, shared_expert_intermediate_size)
+    # and tags a row that is not the published config.
+    if model_id in _JAIS3_HORIZON_IDS:
+        _jais3_horizon_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

@@ -6,6 +6,29 @@
 
 
 
+## [0.524.0] — 2026-12-17
+
+### Jais-3 375B 与 MoVA 按三条已有规则入账
+
+四条官方权重，都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `jais-3-375b-a23b`（下标 302，`inception42/Jais-3-375B-A23B`，官方 BF16）
+- `jais-3-375b-a23b-fp8`（307，`IFM/Jais-3-375B-A23B-FP8`，官方 FP8）
+- `jais-3-mova-36b-a4b`（311，`inception42/Jais-3-MoVA-36B-A4B`，官方 BF16，权重是 fp32）
+- `jais-3-mova-36b-a4b-fp8`（312，`IFM/Jais-3-MoVA-36B-A4B-FP8`，官方 FP8）
+
+`model_type` 是 `k2_horizon`，架构是 `K2HorizonForCausalLM`，`hidden_act` 是 `silu`。前 3 层是稠密 SwiGLU（`mlp_only_layers` 是 `[0, 1, 2]`），后面是 MoE。MoE 线性层是 `router` / `shared_gate_up` / `shared_down`，没有 `shared_expert_gate`。共享专家仍是一份 SwiGLU，宽等于 `moe_intermediate_size`。
+
+375B 是 hidden 6144、61 层、稠密宽 16384、192 个路由专家、top-8、专家宽 1792、1 个共享专家宽 1792。主栈相乘宽度 `3 * 16384 + 58 * (8 + 1) * 1792 = 984,576`。MoVA 是 hidden 2560、48 层、稠密宽 6144、100 个路由专家、top-8、专家宽 768、1 个共享专家宽 768。稀疏层用 MoVA 的 `v_router` / `v_experts` 和 softplus 输出门。主栈相乘宽度 `3 * 6144 + 45 * (8 + 1) * 768 = 329,472`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 从 7 条到 11 条。这四行的值都是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。`vec_kind` 和 `product_rule` 保持空。每个主栈层都存这个三元组，和 `glm-4.7` 一样：`product_rules` 至少要两条规则。`ir.py` 按 `ffn.kind` 分派，稠密层只计 `dense_silu_product`，MoE 层只计 `routed_shared_one_silu_product` 和 `shared_one_silu_product`。没有 MTP。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。375B-FP8 是 compressed-tensors：激活 group-128 float8，权重 block-128。ignore 名单让注意力、稠密 MLP、共享专家和 router 的权重留在 bf16，路由专家权重是 fp8。输入激活是 float 8-bit，所以 `act_fmt` 是 fp8，`mlp_mul` 也是 fp8。这和 `glm-4.7-fp8` 走同一条 `act_fmt` 分支，但门核对的是这份发布配置，不是 GLM 的 token/channel 方案。MoVA-FP8 是 `quant_method=fp8`、`activation_scheme=dynamic`、`weight_block_size=[128, 128]`，和 `qwen3-coder-next-fp8` 同一条 `act_fmt` 分支，门核对的是这份 `ignored_layers`，不是 coder 的 `modules_to_not_convert`。`mlp_mul` 是 fp8。MoVA 的 BF16 行配置 `dtype` 是 `bfloat16`，safetensors 是 fp32，`act_fmt` 和 `mlp_mul` 是 bf16。四行的 `expert_act` 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。
+
+`jais-3-32b` / `jais-3-32b-fp8` 仍是 `jais3_swiglu`。`jais-3-7b`、`jais-3-3.7b`、`jais-3-0.9b` 及其 FP8 行仍是单条 `dense_silu_product`。改过的 `model_type`、架构、`hidden_act`、dtype、量化方案、稠密/MoE 切分、专家数、共享专家、别名键，都会被拒绝，不会打上这三条规则。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.523.0] — 2026-12-17
 
 ### Hunyuan-A13B-Instruct 按两条已有规则入账
