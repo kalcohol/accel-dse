@@ -7662,9 +7662,10 @@ def _tag_ernie_moe_vectors(spec: ModelSpec, c: dict) -> ModelSpec:
     before moe_layer_start_index are Qwen3MoeMLP, down(silu(gate) * up), with
     Linear bias false. SiLU stays the existing act op. The product is mlp_mul
     between fused gate_up and down. vec_kind reuses carbon_llama. MoE layers
-    use the same pre-norm, so they take the same kind, but the emitter inserts
-    mlp_mul only for a dense gate_up/down pair. Expert and shared-expert
-    products stay on expert_act. There is no q/k norm. head_dim is
+    use the same pre-norm, so they take the same kind. 0.532 bills the 21B
+    routed and shared products through product_rules while this kind stays
+    so the RMSNorm stays fp32. The 300B MoE layers are retagged by
+    ernie300_swiglu. There is no q/k norm. head_dim is
     hidden // heads. These six ids sit outside the first 60 catalog rows.
     The 0.3B class is Ernie4_5RMSNorm and its head_dim is not hidden // heads,
     so it is not in this set. VL rows publish mRoPE in rope_scaling and are
@@ -13808,6 +13809,51 @@ _LING_FLASH = "ling-3.0-flash"
 _LING_31 = "ling-3.1-flash"
 _BAILING_HYBRID_IDS = frozenset({_LING_TINY, _LING_FLASH, _LING_31})
 _BAILING_HYBRID_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED, _RULE_SHARED_ONE)
+
+# 0.532: official Baidu ERNIE-4.5 21B text MoE. vec_kind stays carbon_llama
+# from 0.458. Every main layer stores dense_silu_product and the two
+# shared-one MoE rules. moe_num_shared_experts 2 is one shared SwiGLU of
+# width 3072. There is no shared_expert_gate and no group routing.
+# The 300B rows stay on ernie300_swiglu. VL and the dense 0.3B stay off.
+_ERNIE21_PT = "ernie-4.5-21b-a3b-pt"
+_ERNIE21_BASE = "ernie-4.5-21b-a3b-base-pt"
+_ERNIE21_THINK = "ernie-4.5-21b-a3b-thinking"
+_ERNIE21_IDS = frozenset({_ERNIE21_PT, _ERNIE21_BASE, _ERNIE21_THINK})
+_ERNIE21_RULES = (_RULE_DENSE, _RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_ERNIE21_H = 2560
+_ERNIE21_INNER = 12288
+_ERNIE21_DE = 1536
+_ERNIE21_DSH = 3072
+_ERNIE21_EXP = 64
+_ERNIE21_TOPK = 6
+_ERNIE21_HEADS = 20
+_ERNIE21_KV = 4
+_ERNIE21_HD = 128
+_ERNIE21_DEPTH = 28
+_ERNIE21_DENSE_N = 1
+_ERNIE21_VOCAB = 103424
+_ERNIE21_CTX = 131072
+_ERNIE21_PT_KEYS = frozenset({
+    "architectures", "bos_token_id", "eos_token_id", "hidden_act", "hidden_size",
+    "initializer_range", "intermediate_size", "max_position_embeddings", "model_type",
+    "moe_intermediate_size", "moe_k", "moe_layer_end_index", "moe_layer_interval",
+    "moe_layer_start_index", "moe_norm_min", "moe_num_experts", "moe_num_shared_experts",
+    "num_attention_heads", "num_hidden_layers", "num_key_value_heads",
+    "num_nextn_predict_layers", "output_router_logits", "pad_token_id", "rms_norm_eps",
+    "rope_scaling", "rope_theta", "router_aux_loss_coef", "tie_word_embeddings",
+    "torch_dtype", "transformers_version", "use_bias", "use_cache", "vocab_size",
+})
+_ERNIE21_BASE_KEYS = _ERNIE21_PT_KEYS - {"num_nextn_predict_layers"}
+_ERNIE21_THINK_KEYS = frozenset({
+    "_attn_implementation", "architectures", "bos_token_id", "eos_token_id",
+    "hidden_act", "hidden_size", "intermediate_size", "max_position_embeddings",
+    "model_type", "moe_capacity", "moe_gate", "moe_intermediate_size", "moe_k",
+    "moe_layer_interval", "moe_layer_start_index", "moe_num_experts",
+    "moe_num_shared_experts", "moe_use_aux_free", "num_attention_heads",
+    "num_hidden_layers", "num_key_value_heads", "pad_token_id", "rms_norm_eps",
+    "rope_theta", "tie_word_embeddings", "torch_dtype", "use_bias", "use_cache",
+    "vocab_size",
+})
 _BAILING_HD = 128
 _BAILING_KV_LORA = 512
 _BAILING_ROPE = 64
@@ -13883,12 +13929,13 @@ def _qwen3_coder_next_ignore_sha(names: object) -> str:
 
 
 def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
-    """Point an unbound layer at two or more existing product rules.
+    """Point a layer at two or more existing product rules.
 
-    ``vec_kind`` stays empty and ``product_rule`` stays empty, so the
-    kind has no product binding and ``product_rules`` selects the rules.
-    The predicate dispatcher is not extended. No new vec_kind and no new
-    swiglu tagger.
+    ``product_rule`` stays empty and ``product_rules`` selects the rules.
+    Every row except the 0.532 ERNIE-4.5 21B rows leaves ``vec_kind``
+    empty. Those three rows keep ``carbon_llama`` from 0.458 so the fp32
+    RMSNorm stays, and the tuple selects the product sites. The predicate
+    dispatcher is not extended. No new vec_kind and no new swiglu tagger.
     """
     rules = _UNBOUND_MULTI_PRODUCT_RULES.get(spec.id)
     if rules is None:
@@ -13936,6 +13983,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "bailing hybrid multi product rules are not dense routed gated and shared silu")
         return _bill_bailing_hybrid_product(spec, c)
+    if spec.id in _ERNIE21_IDS:
+        if rules != _ERNIE21_RULES:
+            raise RuntimeError(
+                "ernie 21b multi product rules are not dense routed and shared silu")
+        return _bill_ernie21_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -15877,6 +15929,279 @@ def _bill_bailing_hybrid_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+def _ernie21_int(v: object, n: int) -> bool:
+    return type(v) is int and v == n
+
+
+def _ernie21_profile(model_id: str) -> str | None:
+    if model_id == _ERNIE21_PT:
+        return "pt"
+    if model_id == _ERNIE21_BASE:
+        return "base"
+    if model_id == _ERNIE21_THINK:
+        return "think"
+    return None
+
+
+def _ernie21_release_config(model_id: str, c: dict) -> str:
+    """Refuse any ERNIE-4.5 21B config that is not one published official row.
+
+    moe_num_shared_experts is 2. The builder folds that count into one
+    shared SwiGLU of width moe_intermediate_size * 2. There is no
+    shared_expert_gate. Thinking uses moe_gate top2_fused, which is the
+    same TopKGate and still selects moe_k experts.
+    """
+    tag = "ernie 21b"
+    kind = _ernie21_profile(model_id)
+    if kind is None:
+        raise ValueError(f"{tag} id is not the published row")
+    if c.get("model_type") != "ernie4_5_moe":
+        raise ValueError(f"{tag} model_type is not ernie4_5_moe")
+    if c.get("architectures") != ["Ernie4_5_MoeForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not Ernie4_5_MoeForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any(("swiglu" in k or "clamp" in k) for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    if "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if c.get("use_bias") is not False:
+        raise ValueError(f"{tag} use_bias is not false")
+    got = (
+        c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+        c.get("moe_intermediate_size"), c.get("moe_k"), c.get("moe_num_experts"),
+        c.get("num_attention_heads"), c.get("num_key_value_heads"),
+    )
+    want = (
+        _ERNIE21_H, _ERNIE21_DEPTH, _ERNIE21_INNER, _ERNIE21_DE, _ERNIE21_TOPK,
+        _ERNIE21_EXP, _ERNIE21_HEADS, _ERNIE21_KV,
+    )
+    if got != want or any(type(v) is not int for v in got):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if c.get("moe_num_shared_experts") != 2:
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if any(k in c for k in (
+            "shared_expert_intermediate_size", "n_shared_experts", "n_routed_experts",
+            "num_local_experts", "num_experts", "num_experts_per_tok",
+            "num_shared_experts", "moe_num_experts_b")):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if (c.get("moe_layer_start_index") != 1 or c.get("moe_layer_interval") != 1):
+        raise ValueError(f"{tag} dense layer is not the published row")
+    if kind == "think":
+        if "moe_layer_end_index" in c:
+            raise ValueError(f"{tag} dense layer is not the published row")
+    elif c.get("moe_layer_end_index") != 27:
+        raise ValueError(f"{tag} dense layer is not the published row")
+    if kind == "pt":
+        if c.get("num_nextn_predict_layers") != 1:
+            raise ValueError(f"{tag} mtp is not one layer")
+    elif "num_nextn_predict_layers" in c:
+        raise ValueError(f"{tag} mtp is set")
+    if kind == "think":
+        if (c.get("moe_gate") != "top2_fused" or c.get("moe_capacity") != [64, 64, 64]
+                or c.get("moe_use_aux_free") is not True or c.get("_attn_implementation") != "eager"):
+            raise ValueError(f"{tag} router is not the published row")
+    elif any(k in c for k in ("moe_gate", "moe_capacity", "moe_use_aux_free", "_attn_implementation")):
+        raise ValueError(f"{tag} router is not the published row")
+    if "head_dim" in c or "attention_bias" in c or "attention_dropout" in c or "layer_types" in c:
+        raise ValueError(f"{tag} attention is not the published row")
+    if c.get("use_sliding_window") is True:
+        raise ValueError(f"{tag} attention is not the published row")
+    if kind == "think":
+        if "rope_scaling" in c:
+            if c.get("rope_scaling") is not None:
+                raise ValueError(f"{tag} rope_scaling is not null")
+            raise ValueError(f"{tag} config is not the published row")
+    elif c.get("rope_scaling") is not None:
+        raise ValueError(f"{tag} rope_scaling is not null")
+    expect = _ERNIE21_PT_KEYS if kind == "pt" else (
+        _ERNIE21_BASE_KEYS if kind == "base" else _ERNIE21_THINK_KEYS)
+    theta = c.get("rope_theta")
+    theta_ok = (type(theta) is int and theta == 500000) if kind == "think" else (
+        type(theta) is float and theta == 500000.0)
+    eps = c.get("rms_norm_eps")
+    if (set(c) != expect or not theta_ok
+            or type(eps) is not float or eps != 1e-5
+            or c.get("tie_word_embeddings") is not True or c.get("use_cache") is not True
+            or not _ernie21_int(c.get("vocab_size"), _ERNIE21_VOCAB)
+            or not _ernie21_int(c.get("max_position_embeddings"), _ERNIE21_CTX)
+            or not _ernie21_int(c.get("bos_token_id"), 1)
+            or not _ernie21_int(c.get("eos_token_id"), 2)
+            or not _ernie21_int(c.get("pad_token_id"), 0)):
+        raise ValueError(f"{tag} config is not the published row")
+    if kind != "think":
+        init = c.get("initializer_range")
+        norm_min = c.get("moe_norm_min")
+        aux = c.get("router_aux_loss_coef")
+        if (type(init) is not float or init != 0.02
+                or type(norm_min) is not float or norm_min != 1e-12
+                or type(aux) is not float or aux != 0.001
+                or c.get("output_router_logits") is not False
+                or c.get("transformers_version") != "4.54.0.dev0"):
+            raise ValueError(f"{tag} config is not the published row")
+    return kind
+
+
+def _ernie21_attn_ok(L: Layer) -> bool:
+    core = L.core
+    h = _ERNIE21_H
+    hd = _ERNIE21_HD
+    if (core is None or core.kind != "gqa" or core.n_q != _ERNIE21_HEADS
+            or core.n_kv != _ERNIE21_KV or core.qk_dim != hd or core.v_dim != hd
+            or core.window is not None):
+        return False
+    if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+        return False
+    q, k, v, o = L.attn_linears
+    kv_n = _ERNIE21_KV * hd
+    return (
+        q.k == h and q.n == h and q.split == "col"
+        and k.k == h and k.n == kv_n and k.split == "head" and k.unit == hd
+        and v.k == h and v.n == kv_n and v.split == "head" and v.unit == hd
+        and o.k == h and o.n == h and o.split == "row"
+    )
+
+
+def _ernie21_dense_ok(f: Ffn) -> bool:
+    return (
+        f.kind == "dense" and f.gated and f.d_ff == _ERNIE21_INNER
+        and not f.n_experts and not f.top_k and not f.d_expert
+        and not f.n_shared and not f.d_shared and not f.latent
+        and not f.n_experts_b and not f.d_expert_b and not f.zero_experts
+        and f.groups == () and not f.expert_role
+    )
+
+
+def _ernie21_moe_ok(f: Ffn) -> bool:
+    return (
+        f.kind == "moe" and f.gated and not f.d_ff
+        and f.n_experts == _ERNIE21_EXP and f.top_k == _ERNIE21_TOPK
+        and f.d_expert == _ERNIE21_DE and f.n_shared == 1
+        and f.d_shared == _ERNIE21_DSH and not f.latent
+        and not f.n_experts_b and not f.d_expert_b and not f.zero_experts
+        and f.groups == () and not f.expert_role
+    )
+
+
+def _bill_ernie21_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.532: bill published ERNIE-4.5 21B silu(gate)*up on the main stack.
+
+    The dense MLP, the routed experts, and the one shared expert are
+    down(silu(gate) * up). moe_num_shared_experts is 2 and is one shared
+    SwiGLU of width 3072. MoE linears are router, shared_gate_up, and
+    shared_down. There is no shared_expert_gate. The router is not
+    group-limited, so the routed rule is routed_shared_one_silu_product.
+    hidden_act is silu. Dense SiLU stays act. Routed SiLU stays expert_act
+    and moves before expert.down. Shared SiLU stays unbilled. Each billed
+    site inserts mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act stays
+    bf16.
+
+    Width is 1 * 12288 + 27 * (6 * 1536 + 3072) = 344,064 elements per
+    token. Every main layer stores the three-rule tuple. ir.py bills the
+    dense rule only when ffn.kind is dense and the two MoE rules only when
+    ffn.kind is moe. The PT row ships one MTP layer and it stays untagged.
+    Base and Thinking ship none. vec_kind stays carbon_llama from 0.458 so
+    the fp32 RMSNorm stays. product_rule stays empty. The rows stay
+    outside the front 60. The 300B rows stay on ernie300_swiglu.
+    """
+    kind = _ernie21_release_config(spec.id, c)
+    n_mtp = 1 if kind == "pt" else 0
+    tag = "ernie 21b"
+    h = _ERNIE21_H
+    if (spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+            or spec.fmt("expert").fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("shared_expert").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+            or spec.fmt("embed").fmt != "bf16" or spec.fmt("router").fmt != "fp32"):
+        raise ValueError(f"{tag} activation is not bf16")
+    if n_mtp:
+        if "mtp" not in dict(spec.formats) or spec.fmt("mtp").fmt != "bf16":
+            raise ValueError(f"{tag} activation is not bf16")
+    elif "mtp" in dict(spec.formats):
+        raise ValueError(f"{tag} activation is not bf16")
+    if (spec.vec_kind != "carbon_llama" or spec.hidden != h
+            or spec.n_layers != _ERNIE21_DEPTH or len(spec.layers) != _ERNIE21_DEPTH
+            or spec.max_ctx != _ERNIE21_CTX or spec.vocab != _ERNIE21_VOCAB
+            or spec.tie_embeddings is not True or spec.vision is not None
+            or spec.final_norm_params is not None):
+        raise ValueError(f"{tag} id is not the published row")
+    if len(spec.mtp_layers) != n_mtp:
+        if n_mtp == 0:
+            raise ValueError(f"{tag} mtp is set")
+        raise ValueError(f"{tag} mtp is not one layer")
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} mtp product rule is set")
+        if not _ernie21_dense_ok(L.ffn) or not _ernie21_attn_ok(L):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError(f"{tag} mtp is not one layer")
+        up, down = L.ffn_linears
+        if (up.k != h or up.n != 2 * _ERNIE21_INNER or up.split != "col"
+                or down.k != _ERNIE21_INNER or down.n != h or down.split != "row"
+                or L.misc_params != 4 * h):
+            raise ValueError(f"{tag} mtp is not one layer")
+    out: list[Layer] = []
+    n_dense = 0
+    n_moe = 0
+    for i, L in enumerate(spec.layers):
+        if L.vec_kind != "carbon_llama" or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} vec_kind is not carbon_llama")
+        if not _ernie21_attn_ok(L):
+            raise ValueError(f"{tag} attention is not the published row")
+        if i < _ERNIE21_DENSE_N:
+            n_dense += 1
+            if not _ernie21_dense_ok(L.ffn):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != h or up.n != 2 * _ERNIE21_INNER or up.split != "col"
+                    or down.k != _ERNIE21_INNER or down.n != h or down.split != "row"
+                    or L.misc_params != 2 * h):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+        else:
+            n_moe += 1
+            if not _ernie21_moe_ok(L.ffn):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != h or router.n != _ERNIE21_EXP or router.split != "rep"
+                    or shared_up.k != h or shared_up.n != 2 * _ERNIE21_DSH
+                    or shared_up.split != "col"
+                    or shared_down.k != _ERNIE21_DSH or shared_down.n != h
+                    or shared_down.split != "row"
+                    or L.misc_params != 2 * h + _ERNIE21_EXP):
+                raise ValueError(f"{tag} expert is not swiglu")
+        out.append(replace(L, product_rules=_ERNIE21_RULES))
+    if n_dense != _ERNIE21_DENSE_N or n_moe != _ERNIE21_DEPTH - _ERNIE21_DENSE_N:
+        raise ValueError(f"{tag} geometry is not the published row")
+    mtp_note = "MTP stays untagged. " if n_mtp else "There is no MTP. "
+    note = (
+        "0.532: ernie4_5_moe 21B is down(silu(gate) * up) on the dense MLP, "
+        "the routed experts, and the one shared expert. "
+        "moe_num_shared_experts is 2 and is one shared SwiGLU of width 3072. "
+        "There is no shared_expert_gate. The router is not group-limited, so "
+        "the routed rule is routed_shared_one_silu_product. "
+        "Dense SiLU stays act. Routed SiLU stays expert_act. "
+        "Shared SiLU stays unbilled. Each billed site inserts mlp_mul. "
+        "mlp_mul a_fmt follows act_fmt. expert_act stays bf16. "
+        "vec_kind stays carbon_llama so the 0.458 fp32 RMSNorm stays. "
+        "product_rule stays empty. "
+        "product_rules is dense_silu_product, routed_shared_one_silu_product, "
+        "and shared_one_silu_product on every main layer. "
+        "ir.py bills the dense rule on the dense layer and the two MoE rules "
+        "on MoE layers. "
+        + mtp_note
+        + "The row stays outside the front 60. "
+        "The 300B rows stay on ernie300_swiglu. "
+        "ernie4_5_moe_vl and the dense 0.3B rows stay unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -16025,6 +16350,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # or drops the group-limited router.
     if model_id in _BAILING_HYBRID_IDS:
         _bailing_hybrid_release_config(model_id, c)
+    # 0.532: refuse a perturbed ERNIE-4.5 21B release before the builder
+    # folds a different shared-expert count or accepts a second expert pool.
+    if model_id in _ERNIE21_IDS:
+        _ernie21_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

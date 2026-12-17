@@ -88,7 +88,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.531.0"
+    assert __version__ == "0.532.0"
     assert WIDTH == 270_336
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -96,7 +96,7 @@ def test_version_catalog_and_tables():
     assert ids.index(_MID) == 324
     assert _MID not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 20
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 23
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
         _MID, "qwen4-35b-a3b", "qwen4-35b-a3b-fp8", "glm-4.7", "glm-4.7-fp8",
         "glm-4.7-flash", "hunyuan-a13b-instruct",
@@ -105,6 +105,8 @@ def test_version_catalog_and_tables():
         "lfm2.5-24b-a2b", "lfm2.5-24b-a2b-fp8", "lfm2.5-8b-a1b",
         "hy-memory-30b-a3b", "hy-memory-30b-a3b-fp8", "hy3",
         "ling-3.0-tiny", "ling-3.0-flash", "ling-3.1-flash",
+        "ernie-4.5-21b-a3b-pt", "ernie-4.5-21b-a3b-base-pt",
+        "ernie-4.5-21b-a3b-thinking",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["qwen4-35b-a3b"] == _RULES

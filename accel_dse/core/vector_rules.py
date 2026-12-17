@@ -10,9 +10,11 @@ into ``AllowRow.predicate``. One dispatcher walks ``TAG_ORDER``. The two
 order slots stay hand-written. Do not add another nested swiglu tagger.
 
 Phase C (0.517) bills two or more existing rule ids through
-``Layer.product_rules`` when ``vec_kind`` has no binding. ``product_rule``
-stays the single-rule field. ``UNBOUND_PRODUCT_RULES`` is not that table.
-Do not add a ``vec_kind`` or a ``RULES`` id for a multi-rule pair.
+``Layer.product_rules``. ``product_rule`` stays the single-rule field.
+A bound kind still places norms. When ``product_rule`` is empty and
+``product_rules`` is set, the tuple selects the product sites and the
+binding is kept for kind-specific reject text. ``UNBOUND_PRODUCT_RULES``
+is not that table. Do not add a ``vec_kind`` or a ``RULES`` id.
 
 Catalog rows stay on ``EXTRA_TAIL``. Moving a row into the front 60 is a
 separate fingerprint rebaseline. A changelog may say the fingerprints are
@@ -218,15 +220,18 @@ def _shared_fail(profile: str, ffn: object) -> bool:
 
 def resolve(vec_kind: str, product_rule: str = "",
             product_rules: tuple[str, ...] = ()) -> tuple[tuple[ProductRule, ...], KindBinding | None]:
-    """Kind binding wins. A product rule applies only when the kind has none.
+    """A bound kind places the norms. Product sites follow ``product_rules``
+    when that tuple is set and ``product_rule`` is empty.
 
     ``product_rule`` is the single-rule field. ``product_rules`` is the
-    multi-rule field. A layer uses one of them. An unknown rule id is a
-    caller error. An empty rule and an unbound kind select the historical
-    tail (activation after down, no ``mlp_mul``).
+    multi-rule field. When both are set, or when only the kind is bound,
+    the kind's rules win. The binding is still returned with a product
+    tuple so kind-specific reject text stays available. An unknown rule
+    id is a caller error. An empty rule and an unbound kind select the
+    historical tail (activation after down, no ``mlp_mul``).
     """
     binding = BINDINGS.get(vec_kind)
-    if binding is not None:
+    if binding is not None and not (product_rules and not product_rule):
         return tuple(RULES[i] for i in binding.rule_ids), binding
     if product_rule and product_rules:
         raise ValueError("product_rule and product_rules are both set")
@@ -241,7 +246,7 @@ def resolve(vec_kind: str, product_rule: str = "",
             if rule is None:
                 raise ValueError(f"unknown product rule {rule_id}")
             out.append(rule)
-        return tuple(out), None
+        return tuple(out), binding
     if product_rule:
         rule = RULES.get(product_rule)
         if rule is None:
@@ -726,6 +731,26 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "ling-3.0-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     "ling-3.0-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     "ling-3.1-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    # 0.532: official Baidu ERNIE-4.5 21B text MoE (ernie4_5_moe).
+    # Dense prefix, routed experts, and one shared SwiGLU are
+    # down(silu(gate) * up). moe_num_shared_experts is 2 and the builder
+    # folds that count into one shared expert of width
+    # moe_intermediate_size * 2 = 3072 (n_shared=1, d_shared=3072).
+    # There is no shared_expert_gate and no group routing, so the routed
+    # rule is routed_shared_one_silu_product, not routed_gated and not
+    # routed_plain.
+    # 1 * 12288 + 27 * (6 * 1536 + 3072) = 344,064.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays carbon_llama from 0.458 so the fp32 RMSNorm stays.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and the
+    # two MoE rules only when ffn.kind is moe. The PT row has one MTP
+    # layer and it stays untagged. Base and Thinking ship no MTP.
+    # The rows stay outside the front 60 (indices 117, 118, and 119).
+    # The 300B rows stay on ernie300_swiglu. ernie4_5_moe_vl and the
+    # dense 0.3B rows stay off.
+    "ernie-4.5-21b-a3b-pt": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "ernie-4.5-21b-a3b-base-pt": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "ernie-4.5-21b-a3b-thinking": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 
