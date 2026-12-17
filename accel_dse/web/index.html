@@ -706,6 +706,16 @@
     <div class="scroll"><table class="tbl tight" id="ins-vec-tbl"></table></div>
     <div class="chart" id="ins-vec-chart"></div>
     <div class="scroll"><table class="tbl tight" id="ins-vec-sweep"></table></div>
+    <h4 title="0.533：当前场景的 KV cache 与上下文扩展。容量和时延都是一次真实评估。decode 的 KV 流量赶上权重流量时标出交叉上下文；滑窗、纯 SSM 或压缩缓存在 max_ctx 内追不上则为未交叉。">KV-Cache 与上下文扩展选型</h4>
+    <div class="row">
+      <button class="btn" id="ins-kv-run">运行 KV / 上下文选型</button>
+      <span class="small muted" id="ins-kv-status"></span>
+    </div>
+    <div class="kpis" id="ins-kv-kpis"></div>
+    <div class="note small" id="ins-kv-summary"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-kv-tbl"></table></div>
+    <div class="chart" id="ins-kv-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-kv-sweep"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>

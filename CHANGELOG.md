@@ -6,6 +6,20 @@
 
 
 
+## [0.533.0] — 2026-12-17
+
+### KV-Cache 与上下文扩展选型面板
+
+Insight 页新增「KV-Cache 与上下文扩展选型」。按钮「运行 KV / 上下文选型」调用 0.531 的 `POST /api/insight_kv`，提交当前场景。
+
+- 摘要条：每 token KV 字节（循环 / SSM 状态非 0 时另报每序列字节）、显存分解（权重 / KV / 合计相对容量与余量）、该 batch 最大上下文、该上下文最大 batch、KV 流量交叉上下文（`max_ctx` 内未交叉时写「未在 max_ctx 内交叉」）。
+- KV 精度对比：bf16、fp16、fp8、int8、int4 的 KV GiB、是否放下、decode 步时延、tok/s、相对基线加速、两个容量界限和交叉上下文。当前基线行高亮。
+- 上下文曲线：512 到 131072 的 decode 步时延和 KV 占 DRAM 流量，标出交叉上下文，放不下和超过模型 `max_ctx` 的点用不同标记，并附扫描表。
+
+已有 `insight_vec`、`insight_dispatch`、`insight_noc`、`insight_slc`、eval、sweep 面板和这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 23。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.532.0] — 2026-12-17
 
 ### ERNIE-4.5 21B `ernie4_5_moe` 按三条已有规则入账

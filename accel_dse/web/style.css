@@ -319,3 +319,10 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-vec-kpis { margin: 8px 0; }
 #ins-vec-tbl tr.dom td { background: rgba(61, 156, 240, .10); }
 #ins-vec-sweep tr.knee td { background: rgba(245, 158, 11, .14); }
+
+/* 0.533: KV-cache and context extension */
+#ins-kv-kpis { margin: 8px 0; }
+#ins-kv-tbl tr.best td { background: rgba(61, 156, 240, .10); }
+#ins-kv-sweep tr.cross td { background: rgba(245, 158, 11, .14); }
+#ins-kv-sweep tr.over td { color: var(--muted); }
+#ins-kv-sweep tr.oom td { color: var(--danger); }
