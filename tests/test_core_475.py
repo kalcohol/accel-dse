@@ -96,7 +96,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_475():
-    assert __version__ == "0.523.0"
+    assert __version__ == "0.524.0"
 
 
 def test_two_rows_bill_the_dense_product():
@@ -266,8 +266,10 @@ def test_other_rows_and_refuses():
         assert all(L.vec_kind != "jais3_swiglu" for L in other.layers)
         names = _names(build_rank_ops(other, 0, ph, Shard()))
         # 0.492 bills jais-3-7b through dense_silu_product. vec_kind stays empty.
+        # 0.524 bills jais-3-375b and MoVA through product_rules.
         if (other.layers[0].ffn.kind == "dense" and other.vec_kind == ""
-                and other.layers[0].product_rule == ""):
+                and other.layers[0].product_rule == ""
+                and other.layers[0].product_rules == ()):
             assert "mlp_mul" not in names
     wide = get_model("jais-3-32b")
     c_ok = _tc(load_release(_ROWS["jais-3-32b"])["config"])

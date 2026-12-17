@@ -3,8 +3,9 @@
 The published k2_horizon row is dense SwiGLU, hidden_act silu,
 28 * 5120. vec_kind stays empty. The row is outside the front 60 and is
 not moved. The product is the main-stack MLP width. q width is heads
-times head_dim and is not hidden. There is no same-width clone. Other
-k2_horizon rows stay as they already are. glm-4.5 / glm-4.6 stay unbound
+times head_dim and is not hidden. There is no same-width clone. 7B and
+3.7B stay on dense_silu_product. 32B stays jais3_swiglu. 0.524 bills the
+four MoE rows through product_rules. glm-4.5 / glm-4.6 stay unbound
 and off glm5_swiglu. No new vec_kind and no new product_rule.
 """
 from __future__ import annotations
@@ -99,7 +100,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.523.0"
+    assert __version__ == "0.524.0"
     assert WIDTH == 143_360
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -334,14 +335,21 @@ def test_same_width_and_other_k2_stay():
         assert mid not in vr.UNBOUND_PRODUCT_RULES
         assert all(L.product_rule == "" for L in other.layers)
         assert other.n_layers * other.layers[0].ffn.d_ff != WIDTH
+    horizon = (
+        "dense_silu_product",
+        "routed_shared_one_silu_product",
+        "shared_one_silu_product",
+    )
     for mid in _K2_UNBOUND:
         other = get_model(mid)
         assert other.vec_kind == ""
         assert mid not in vr.UNBOUND_PRODUCT_RULES
+        assert mid in vr.UNBOUND_MULTI_PRODUCT_RULES
         assert all(L.product_rule == "" and L.vec_kind == "" for L in other.layers)
+        assert all(L.product_rules == horizon for L in other.layers)
         skipped = _apply_unbound_product_rule(other, _tc(load_release(other.hf_id)["config"]))
         assert skipped is other
-        assert "mlp_mul" not in _ffn_names(build_rank_ops(other, 0, ph, Shard()))
+        assert "mlp_mul" in _ffn_names(build_rank_ops(other, 0, ph, Shard()))
         assert _product_width(other) != WIDTH
     for mid in ("glm-4.5", "glm-4.6"):
         other = get_model(mid)

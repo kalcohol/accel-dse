@@ -518,7 +518,8 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # There is no FP8 twin and no same-width clone.
     # This does not extend jais3_swiglu. That allowlist is the 32B rows.
     # Other k2_horizon rows stay as they are: 7B and 3.7B are already
-    # dense_silu_product, 32B is jais3_swiglu, 375B and MoVA stay unbound.
+    # dense_silu_product, and 32B is jais3_swiglu.
+    # 0.524 bills the 375B and MoVA rows in UNBOUND_MULTI_PRODUCT_RULES.
     "jais-3-0.9b": RULE_DENSE,
     # 0.508: Intern-Decision-0.8B dense MLP. vec_kind stays empty.
     # Qwen3_5MLP is down(act_fn(gate) * up). 24 * 3584 = 86,016.
@@ -658,6 +659,22 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # hunyuanvideo (index 63) is a video DiT and stays off.
     # This does not extend glm5_swiglu.
     "hunyuan-a13b-instruct": (RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.524: Jais-3-375B-A23B and the MoVA-36B twin, official BF16 and FP8.
+    # K2HorizonMLP / K2HorizonSparseMoeBlock are down(silu(gate) * up).
+    # Dense layers are mlp_only_layers [0, 1, 2]. MoE linears are router,
+    # shared_gate_up, shared_down. There is no shared_expert_gate.
+    # 375B: 3 * 16384 + 58 * (8 + 1) * 1792 = 984,576.
+    # MoVA: 3 * 6144 + 45 * (8 + 1) * 768 = 329,472.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and
+    # the two MoE rules only when ffn.kind is moe. There is no MTP.
+    # The rows stay outside the front 60 (indices 302, 307, 311, 312).
+    # 7B / 3.7B stay dense_silu_product. 32B stays jais3_swiglu.
+    # This does not extend jais3_swiglu.
+    "jais-3-375b-a23b": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "jais-3-375b-a23b-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "jais-3-mova-36b-a4b": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "jais-3-mova-36b-a4b-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 
