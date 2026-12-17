@@ -6,6 +6,22 @@
 
 
 
+## [0.519.0] — 2026-12-17
+
+### Qwen3-Coder-Next-FP8 按两条已有规则入账
+
+`Qwen/Qwen3-Coder-Next-FP8`（目录下标 324，官方块 128 动态 FP8）。在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+架构是 `Qwen3NextForCausalLM`，`model_type` 是 `qwen3_next`，`hidden_act` 是 `silu`，`torch_dtype` 是 `bfloat16`。48 层里 36 层是 GDN 线性注意力，12 层是 GQA（`full_attention_interval=4`）。每一层都是门控 MoE：`num_experts=512`，`num_experts_per_tok=10`，`moe_intermediate_size=512`，`shared_expert_intermediate_size=512`，带 `shared_expert_gate`。`decoder_sparse_step=1`，`mlp_only_layers=[]`。没有 MTP。路由专家和共享专家都是 `down(silu(gate) * up)`。主栈相乘宽度 `48 * (10 * 512 + 1 * 512) = 270,336`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 从 4 条到 5 条。这一行的值是 `("routed_gated_silu_product", "shared_positive_silu_product")`。`vec_kind` 和 `product_rule` 保持空。48 个主栈层的 `product_rules` 都是这个二元组。每层两个 `mlp_mul`：共享 `tokens * 512`，路由 `tokens * 10 * 512`。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。官方 FP8 的 `act_fmt` 是 fp8，所以两个 `mlp_mul` 也是 fp8。`expert_act` 仍是 bf16。路由专家 GEMM 和共享专家 GEMM 的权重是 fp8，激活是 fp8。路由权重和 `shared_expert_gate` 的权重仍是 bf16。`linear_attn.in_proj_ba` 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。sigmoid `shared_expert_gate` 和路由权重乘不在这次账单里。
+
+`qwen3-next-80b-a3b`（下标 26，前 60 行内）、`qwen3.8-flash-next`（下标 8）和 `qwen3.8-flash-next-fp4-local`（下标 279）不进这张表，保持未打标。
+
+门核对发布配置，拒绝改过的 `model_type`、架构、`hidden_act`、`dtype` / `torch_dtype`、量化、MoE 几何、`decoder_sparse_step`、`mlp_only_layers`、注意力混合，以及 swiglu / clamp 键。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.518.0] — 2026-12-17
 
 ### GLM-4.7 按三条已有规则入账

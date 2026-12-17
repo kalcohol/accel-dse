@@ -7,6 +7,7 @@ shared_one_silu_product on the 89 MoE layers. MTP stays untagged.
 No new vec_kind and no new RULES id. UNBOUND_PRODUCT_RULES stays at 40.
 UNBOUND_MULTI_PRODUCT_RULES grows from 2 to 4. glm-4.5 / glm-4.6 /
 glm-4.7-flash and GLM5_IDS stay unbound from this table.
+0.519 adds qwen3-coder-next-fp8, so the live table is 5.
 """
 from __future__ import annotations
 
@@ -99,7 +100,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.518.0"
+    assert __version__ == "0.519.0"
     assert WIDTH == 1_267_200
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -109,9 +110,9 @@ def test_version_catalog_and_tables():
     assert _BF not in ids[:60] and _FP not in ids[:60]
     assert ids.index("glm-4.5") < 60 and ids.index("glm-4.6") < 60
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 4
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 5
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
-        _BF, _FP, "qwen4-35b-a3b", "qwen4-35b-a3b-fp8",
+        _BF, _FP, "qwen4-35b-a3b", "qwen4-35b-a3b-fp8", "qwen3-coder-next-fp8",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_BF] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_FP] == _RULES

@@ -622,6 +622,16 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # extend glm5_swiglu.
     "glm-4.7": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "glm-4.7-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.519: Qwen3-Coder-Next-FP8 routed experts and the shared expert.
+    # Both sites are down(silu(gate) * up). 48 layers: 36 GDN and 12 GQA.
+    # Every layer is MoE (top-10, d_expert=512, one shared expert of
+    # width 512). 48 * (10 + 1) * 512 = 270,336. There is no MTP.
+    # vec_kind stays empty. product_rule stays empty.
+    # The row stays outside the front 60 (index 324).
+    # qwen3-next-80b-a3b (index 26, inside the front 60),
+    # qwen3.8-flash-next (index 8), and qwen3.8-flash-next-fp4-local
+    # (index 279) stay off. This does not extend qwen35_moe.
+    "qwen3-coder-next-fp8": (RULE_ROUTED_GATED, RULE_SHARED_POSITIVE),
 }
 
 

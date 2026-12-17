@@ -476,7 +476,7 @@ def test_qwen3_coder_bills_routed_product_by_existing_rule():
     assert got["mlp_mul"].a_fmt == "fp8" and got["expert_act"].a_fmt == "bf16"
     assert got["expert.gate_up"].a_fmt == "fp8" and got["expert.gate_up"].w_fmt == "bf16"
     assert got["attn_norm"].a_fmt == "bf16" and got["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-coder-next-fp8", "qwen3-30b-a3b"):
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b"):
         other = get_model(mid)
         assert other.layers[0].product_rule == ""
         assert "mlp_mul" not in _ffn_names(build_rank_ops(other, 0, Phase("prefill", 1, 16, 0), Shard()))
@@ -574,8 +574,7 @@ def test_qwen3_235b_bills_routed_product_by_existing_rule():
     assert got["mlp_mul"].a_fmt == "fp8" and got["expert_act"].a_fmt == "bf16"
     assert got["expert.gate_up"].a_fmt == "fp8" and got["expert.gate_up"].w_fmt == "bf16"
     assert got["attn_norm"].a_fmt == "bf16" and got["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
-                "qwen3-coder-next-fp8"):
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
         assert other.layers[0].product_rule == ""
@@ -679,8 +678,7 @@ def test_qwen3_vl_235b_bills_routed_product_by_existing_rule():
     assert got["mlp_mul"].a_fmt == "fp8" and got["expert_act"].a_fmt == "bf16"
     assert got["expert.gate_up"].a_fmt == "fp8" and got["expert.gate_up"].w_fmt == "bf16"
     assert got["attn_norm"].a_fmt == "bf16" and got["ffn_norm"].a_fmt == "bf16"
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
-                "qwen3-coder-next-fp8"):
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
         assert other.layers[0].product_rule == ""
@@ -816,8 +814,7 @@ def test_qwen38_27b_bills_dense_product_by_existing_rule():
     published = get_model("qwen3.8-27b-fp8")
     pw = next(o for o in build_rank_ops(published, 0, ph, Shard()) if o.name == "mlp.gate_up")
     assert pw.w_fmt == "fp8" and round(pw.w_bits, 6) == 8.000977
-    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b",
-                "qwen3.8-27b-ready", "qwen3-coder-next-fp8"):
+    for mid in ("glm-4.5", "glm-4.6", "qwen3-30b-a3b", "qwen3.8-27b-ready"):
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
         assert other.layers[0].product_rule == ""

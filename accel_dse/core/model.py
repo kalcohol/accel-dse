@@ -13472,6 +13472,22 @@ _GLM47_FP8_W = {
 }
 _GLM47_FP8_IGNORE_SHA = "05435b7c7cabf631af636593b5badff5df2a6466bdf26fbe55f020c9b39dde0b"
 
+# 0.519: Qwen3-Coder-Next-FP8 only. The row stays outside the front 60.
+# Routed experts and the shared expert are down(silu(gate) * up).
+# One product_rule cannot name both sites. 36 GDN layers and 12 GQA
+# layers. Every layer is this MoE. There is no MTP.
+# qwen3-next-80b-a3b, qwen3.8-flash-next, and the FP4 local row stay off.
+_QWEN3_CODER_NEXT = "qwen3-coder-next-fp8"
+_QWEN3_CODER_NEXT_RULES = (_RULE_ROUTED_GATED, _RULE_SHARED_POSITIVE)
+_QWEN3_CODER_NEXT_MOE = (2048, 48, 5120, 512, 512, 512, 10)
+_QWEN3_CODER_NEXT_ATTN = (16, 2, 256, 4, 16, 32, 128, 128, 4)
+_QWEN3_CODER_NEXT_FP8_QKEYS = frozenset({
+    "act_per_tensor", "activation_scheme", "modules_to_not_convert",
+    "quant_method", "weight_block_size", "weight_per_tensor",
+})
+_QWEN3_CODER_NEXT_FP8_IGNORE_SHA = (
+    "713d239051e675feb24d0715dba5b2aefe1e54811941818314eda9d864a2e5c7")
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13480,6 +13496,12 @@ def _glm47_ignore_sha(names: object) -> str:
 
 
 def _qwen4_ignore_sha(names: object) -> str:
+    if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+        return ""
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()
+
+
+def _qwen3_coder_next_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
         return ""
     return hashlib.sha256("\n".join(names).encode()).hexdigest()
@@ -13504,6 +13526,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
         if rules != _GLM47_RULES:
             raise RuntimeError("glm 4.7 multi product rules are not dense routed and shared silu")
         return _bill_glm47_product(spec, c)
+    if spec.id == _QWEN3_CODER_NEXT:
+        if rules != _QWEN3_CODER_NEXT_RULES:
+            raise RuntimeError(
+                "qwen3 coder next multi product rules are not routed and shared silu")
+        return _bill_qwen3_coder_next_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -13762,6 +13789,148 @@ def _bill_glm47_product(spec: ModelSpec, c: dict) -> ModelSpec:
         "MTP layers stay untagged. Both rows stay outside the front 60."
     )
     layers = tuple(replace(L, product_rules=_GLM47_RULES) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
+def _bill_qwen3_coder_next_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.519: bill published Qwen3-Coder-Next-FP8 silu(gate)*up on both sites.
+
+    Routed experts and the shared expert are down(silu(gate) * up).
+    hidden_act is silu. The class does not upcast the product. Routed
+    SiLU stays expert_act and moves before expert.down. Shared SiLU stays
+    unbilled. Each site inserts mlp_mul. Routed width is tokens * 10 * 512.
+    Shared width is tokens * 512. Forty-eight layers make
+    48 * (10 + 1) * 512 = 270,336 elements per token. Thirty-six layers
+    are GDN and twelve are GQA. decoder_sparse_step is 1 and
+    mlp_only_layers is empty, so every layer is this MoE.
+
+    vec_kind stays empty. product_rule stays empty. product_rules is
+    routed_gated_silu_product and shared_positive_silu_product. There is
+    no MTP. The official FP8 quant keeps act_fmt at fp8, so both mlp_mul
+    ops are fp8. Routed and shared expert GEMMs stay fp8. The router and
+    shared_expert_gate stay bf16. expert_act stays bf16. GEMM names,
+    shapes, and FLOPs stay as released. The row stays outside the front
+    60. qwen3-next-80b-a3b, qwen3.8-flash-next, and the FP4 local row are
+    not this id and are not tagged.
+    """
+    if spec.id != _QWEN3_CODER_NEXT:
+        raise ValueError("qwen3 coder next id is not the published row")
+    if c.get("model_type") != "qwen3_next":
+        raise ValueError("qwen3 coder next model_type is not qwen3_next")
+    if c.get("architectures") != ["Qwen3NextForCausalLM"]:
+        raise ValueError("qwen3 coder next architecture is not Qwen3NextForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("qwen3 coder next hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("qwen3 coder next swiglu_limit is set")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError("qwen3 coder next dtype is not bfloat16")
+    if c.get("decoder_sparse_step") != 1:
+        raise ValueError("qwen3 coder next decoder_sparse_step is not 1")
+    if c.get("mlp_only_layers") not in ([], None):
+        raise ValueError("qwen3 coder next mlp_only_layers is not empty")
+    if c.get("mlp_layer_types") not in (None, []):
+        raise ValueError("qwen3 coder next mlp_layer_types is set")
+    if c.get("first_k_dense_replace") not in (None, 0):
+        raise ValueError("qwen3 coder next first_k_dense_replace is set")
+    if c.get("layer_types") not in (None, []):
+        raise ValueError("qwen3 coder next attention is not the published mix")
+    h, depth, inner, n_exp, de, d_sh, topk = _QWEN3_CODER_NEXT_MOE
+    if (c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+            c.get("num_experts"), c.get("moe_intermediate_size"),
+            c.get("shared_expert_intermediate_size"), c.get("num_experts_per_tok")) != (
+            h, depth, inner, n_exp, de, d_sh, topk):
+        raise ValueError("qwen3 coder next moe geometry is not the published row")
+    heads, kv, hd, interval, lin_k, lin_v, ldk, ldv, kern = _QWEN3_CODER_NEXT_ATTN
+    if (c.get("num_attention_heads"), c.get("num_key_value_heads"), c.get("head_dim"),
+            c.get("full_attention_interval"), c.get("linear_num_key_heads"),
+            c.get("linear_num_value_heads"), c.get("linear_key_head_dim"),
+            c.get("linear_value_head_dim"), c.get("linear_conv_kernel_dim")) != (
+            heads, kv, hd, interval, lin_k, lin_v, ldk, ldv, kern):
+        raise ValueError("qwen3 coder next attention is not the published mix")
+    qcfg = c.get("quantization_config")
+    if not isinstance(qcfg, dict) or set(qcfg) != _QWEN3_CODER_NEXT_FP8_QKEYS:
+        raise ValueError("qwen3 coder next quantization_config is not fp8")
+    if (qcfg.get("quant_method") != "fp8" or qcfg.get("activation_scheme") != "dynamic"
+            or qcfg.get("weight_block_size") != [128, 128]
+            or qcfg.get("weight_per_tensor") is not False
+            or qcfg.get("act_per_tensor") is not False
+            or _qwen3_coder_next_ignore_sha(qcfg.get("modules_to_not_convert"))
+            != _QWEN3_CODER_NEXT_FP8_IGNORE_SHA):
+        raise ValueError("qwen3 coder next quantization_config is not fp8")
+    if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16"
+            or spec.fmt("expert").fmt != "fp8" or spec.fmt("shared_expert").fmt != "fp8"
+            or spec.fmt("attn").fmt != "fp8" or spec.fmt("router").fmt != "bf16"
+            or spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16"
+            or "lin_ba" not in dict(spec.formats) or spec.fmt("lin_ba").fmt != "bf16"):
+        raise ValueError("qwen3 coder next quantization_config is not fp8")
+    if len(spec.layers) != depth or spec.hidden != h or spec.n_layers != depth:
+        raise ValueError("qwen3 coder next moe geometry is not the published row")
+    if spec.mtp_layers:
+        raise ValueError("qwen3 coder next mtp is set")
+    if spec.vec_kind or any(L.vec_kind or L.product_rule or L.product_rules for L in spec.layers):
+        raise ValueError("qwen3 coder next vec_kind is already set")
+    n_lin = n_gqa = 0
+    for i, L in enumerate(spec.layers):
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.n_experts != n_exp or f.top_k != topk
+                or f.d_expert != de or f.n_shared != 1 or f.d_shared != d_sh
+                or f.latent or f.d_ff or f.n_experts_b or f.d_expert_b
+                or f.zero_experts or f.groups or f.expert_role):
+            raise ValueError("qwen3 coder next expert is not swiglu")
+        if [ln.name for ln in L.ffn_linears] != [
+                "router", "shared_gate_up", "shared_down", "shared_expert_gate"]:
+            raise ValueError("qwen3 coder next expert is not swiglu")
+        router, up, down, gate = L.ffn_linears
+        if (router.k != h or router.n != n_exp or router.split != "rep"
+                or up.k != h or up.n != 2 * d_sh or up.split != "col"
+                or down.k != d_sh or down.n != h or down.split != "row"
+                or gate.k != h or gate.n != 1 or gate.split != "rep"):
+            raise ValueError("qwen3 coder next expert is not swiglu")
+        core = L.core
+        if (i + 1) % interval == 0:
+            n_gqa += 1
+            if (core.kind != "gqa" or core.n_q != heads or core.n_kv != kv
+                    or core.qk_dim != hd or core.v_dim != hd or core.lin):
+                raise ValueError("qwen3 coder next attention is not the published mix")
+            if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+                raise ValueError("qwen3 coder next attention is not the published mix")
+            q, k, v, o = L.attn_linears
+            if (q.k != h or q.n != 2 * heads * hd or k.n != kv * hd or v.n != kv * hd
+                    or o.k != heads * hd or o.n != h):
+                raise ValueError("qwen3 coder next attention is not the published mix")
+        else:
+            n_lin += 1
+            qkv_n = 2 * lin_k * ldk + lin_v * ldv
+            if (core.kind != "linear" or core.lin != "gdn"
+                    or core.n_state_heads != lin_v or core.state_dk != ldk
+                    or core.state_dv != ldv or core.conv_kernel != kern
+                    or core.conv_channels != qkv_n):
+                raise ValueError("qwen3 coder next attention is not the published mix")
+            if [ln.name for ln in L.attn_linears] != ["lin_qkv", "lin_z", "lin_ba", "lin_out"]:
+                raise ValueError("qwen3 coder next attention is not the published mix")
+            qkv, z, ba, out = L.attn_linears
+            if (qkv.k != h or qkv.n != qkv_n or z.k != h or z.n != lin_v * ldv
+                    or ba.k != h or ba.n != 2 * lin_v or out.k != lin_v * ldv or out.n != h):
+                raise ValueError("qwen3 coder next attention is not the published mix")
+    if n_lin != 36 or n_gqa != 12:
+        raise ValueError("qwen3 coder next attention is not the published mix")
+    note = (
+        "0.519: Qwen3-Coder-Next-FP8 experts are down(silu(gate) * up). "
+        "Routed SiLU stays expert_act. Shared SiLU stays unbilled. "
+        "Each site inserts mlp_mul. a_fmt follows act_fmt. "
+        "The official FP8 row keeps act_fmt at fp8. "
+        "Routed expert GEMMs and shared expert GEMMs stay fp8. "
+        "The router and shared_expert_gate stay bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is routed_gated_silu_product and shared_positive_silu_product. "
+        "There is no MTP. "
+        "The sigmoid shared_expert_gate and the routing-weight multiply stay off this bill. "
+        "The row stays outside the front 60. "
+        "qwen3-next-80b-a3b, qwen3.8-flash-next, and "
+        "qwen3.8-flash-next-fp4-local stay unbound."
+    )
+    layers = tuple(replace(L, product_rules=_QWEN3_CODER_NEXT_RULES) for L in spec.layers)
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
