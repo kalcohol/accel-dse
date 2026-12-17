@@ -153,6 +153,7 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_noc": {"topologies", "phases", "prompt", "noc_link_Bpc", "noc_routing"},
                "insight_vec": {"phases"},
                "insight_kv": {"ctx_points", "kv_dtypes"},
+               "insight_parallel": {"n_chips", "max_chips", "chip_counts", "bw_scales", "topology"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1801,6 +1802,35 @@ def api_insight_vec(body: dict) -> dict:
         raise ApiError("phases must be true or false")
     try:
         return {**vec_insight(scn, phases=phases), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_parallel(body: dict) -> dict:
+    """0.535: TP/PP/EP scaling and scale-up bandwidth (core/parallel_insight.insight_parallel)."""
+    from .core.parallel_insight import insight_parallel
+    _check_keys(body, "insight_parallel")
+    scn = scenario_from_body(body)
+    n = body.get("n_chips")
+    if n is not None and (isinstance(n, bool) or not isinstance(n, int)):
+        raise ApiError("n_chips must be an integer")
+    mx = body.get("max_chips")
+    if mx is not None and (isinstance(mx, bool) or not isinstance(mx, int)):
+        raise ApiError("max_chips must be an integer")
+    counts = body.get("chip_counts")
+    if counts is not None and (not isinstance(counts, list) or not counts or len(counts) > 16
+                               or not all(isinstance(x, int) and not isinstance(x, bool) for x in counts)):
+        raise ApiError("chip_counts must be a list of 1 to 16 integers")
+    scales = body.get("bw_scales")
+    if scales is not None and (not isinstance(scales, list) or not scales or len(scales) > 16
+                               or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in scales)):
+        raise ApiError("bw_scales must be a list of 1 to 16 numbers")
+    top = body.get("topology")
+    if top is not None and not (isinstance(top, dict) or (isinstance(top, list) and len(top) == 3)):
+        raise ApiError("topology must be {tp, pp, ep} or [tp, pp, ep]")
+    try:
+        return {**insight_parallel(scn, n_chips=n, max_chips=mx, chip_counts=counts, bw_scales=scales,
+                                   topology=top), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 

@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel."""
 
 from __future__ import annotations
 
@@ -667,6 +667,60 @@ def cmd_d2d(a) -> dict:
     return {}
 
 
+def cmd_insight_parallel(a) -> dict:
+    """TP/PP/EP scaling and scale-up bandwidth (same numbers as /api/insight_parallel)."""
+    body = _body(a)
+    if getattr(a, "n_chips", None) is not None:
+        body["n_chips"] = a.n_chips
+    if getattr(a, "max_chips", None) is not None:
+        body["max_chips"] = a.max_chips
+    if getattr(a, "chip_counts", None):
+        try:
+            body["chip_counts"] = [int(x) for x in a.chip_counts.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--chip-counts: expected comma-separated integers") from None
+    if getattr(a, "bw_scales", None):
+        try:
+            body["bw_scales"] = [float(x) for x in a.bw_scales.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--bw-scales: expected comma-separated numbers") from None
+    if getattr(a, "topology", None):
+        parts = [x.strip() for x in a.topology.split(",") if x.strip()]
+        try:
+            tp, pp, ep = (int(x) for x in parts)
+        except ValueError:
+            tp = pp = ep = None
+        if len(parts) != 3 or tp is None:
+            raise SystemExit("--topology: expected tp,pp,ep")
+        body["topology"] = {"tp": tp, "pp": pp, "ep": ep}
+    out = api.api_insight_parallel(body)
+    if a.json:
+        return out
+    s = out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} 芯片  moe {out['moe']}  link {out['link_GBps']:.4g} GB/s")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"最小可放下芯片数 {s['min_chips_no_oom']}  通信界 {s['is_comm_bound']}")
+    bt = out["best_throughput"]
+    if bt:
+        print(f"最优吞吐 PP{bt['pp']} TP{bt['tp']} EP{bt['ep']}  "
+              f"TPOT {bt['tpot_ms']:.4g} ms  TTFT {bt['ttft_ms']:.4g} ms  "
+              f"{bt['throughput_tok_s']:.4g} tok/s  {bt['tok_s_per_chip']:.4g} tok/s/chip  "
+              f"bound {bt['bottleneck']}")
+    for row in out["chip_sweep"]:
+        eff = row["scaling_efficiency"]
+        tok = row["tok_s_per_chip"]
+        print(f"  芯片 {row['n_chips']:<3} 可行 {row['n_feasible']}  oom_only {row['oom_only']}  "
+              f"tok/s/chip {None if tok is None else round(tok, 4)}  "
+              f"效率 {None if eff is None else round(eff, 4)}  bound {row['bottleneck']}")
+    for row in out["bw_sweep"]:
+        print(f"  带宽 x{row['scale']:<5} {row['link_GBps']:.4g} GB/s  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"加速 {None if row['speedup_vs_1x'] is None else round(row['speedup_vs_1x'], 4)}  "
+              f"comm_bound {row['comm_bound']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1106,6 +1160,18 @@ def main(argv: list[str] | None = None) -> int:
     _scenario_args(iv)
     iv.add_argument("--no-phases", dest="no_phases", action="store_true",
                     help="skip the other phase (prefill or decode) floor summary")
+    ip = sub.add_parser("insight-parallel", help="TP/PP/EP scaling and scale-up link bandwidth for one scenario")
+    _scenario_args(ip)
+    ip.add_argument("--n-chips", dest="n_chips", type=int, default=None,
+                    help="chips in the topology sweep (default: scenario cards, or 8)")
+    ip.add_argument("--max-chips", dest="max_chips", type=int, default=None,
+                    help="cap on n_chips and chip_counts (default 16)")
+    ip.add_argument("--chip-counts", dest="chip_counts", default=None,
+                    help="comma-separated chip counts (default 1,2,4,8,16 plus n_chips)")
+    ip.add_argument("--bw-scales", dest="bw_scales", default=None,
+                    help="comma-separated link.GBps multipliers (default 0.25,0.5,1,2,4)")
+    ip.add_argument("--topology", default=None, metavar="TP,PP,EP",
+                    help="tp,pp,ep used for the bandwidth sweep (default: best throughput)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1122,7 +1188,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     fn = {"models": cmd_models, "eval": cmd_eval, "search": cmd_search, "compare": cmd_compare,
           "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
-          "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv}[a.cmd]
+          "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
+          "insight-parallel": cmd_insight_parallel}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
