@@ -6,6 +6,19 @@
 
 
 
+## [0.527.0] — 2026-12-17
+
+### 向量 ALU 与 SFU 规模和瓶颈
+
+新增 `accel_dse/core/vec_insight.py`。`vec_breakdown`、`vec_sizing`、`vec_insight` 的每一步时延都是一次真实 `evaluate()`，不拟合。
+
+- 当前步（prefill 的 TTFT，或 decode 的 TPOT）的向量时间按算子名归入 `norm`、`mlp_mul`、`act`、`softmax`、`rope`、`quant_cast`、`other`。
+- 用极大向量 ALU 吞吐和极大 SFU 吞吐再评估，得到 `step_no_vec_ms`、`step_no_sfu_ms`、开销比例，以及向量或 SFU 是否在关键路径上。反量化吞吐钉在基线 lane 速率，扫描只动向量 ALU。
+- 向量 ALU 与 SFU 各自按 1/16、1/8、1/4、1/2、1、2、4 倍和极大吞吐扫描，再用二分在真实评估上找 +5% / +10% 拐点。拐点是仍落在无穷吞吐时延带宽内的最小吞吐；地板已经落在带宽内时为 `None`。
+- `POST /api/insight_vec` 与 CLI `insight-vec`。已有 `/api/eval`、`/api/sweep`、`/api/sensitivity`、`/api/insight`、`/api/insight_dispatch`、`/api/insight_noc` 的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 14。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.526.0] — 2026-12-17
 
 ### LFM2 MoE 按两条已有规则入账
