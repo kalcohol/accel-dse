@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec."""
 
 from __future__ import annotations
 
@@ -667,6 +667,33 @@ def cmd_d2d(a) -> dict:
     return {}
 
 
+def cmd_insight_vec(a) -> dict:
+    """Vector ALU and SFU sizing for one scenario (same numbers as /api/insight_vec)."""
+    body = _body(a)
+    if getattr(a, "no_phases", False):
+        body["phases"] = False
+    out = api.api_insight_vec(body)
+    if a.json:
+        return out
+    b = out["breakdown"]
+    s = out["sizing"]
+    print(f"{out['model']}  {out['phase']}  step {b['step_ms']:.4g} ms  bound {b['bound']}  "
+          f"dominant {b['dominant_family']}")
+    print(f"vector overhead {b['vec_overhead_pct']:.3g}%  critical {b['vec_critical']}  "
+          f"SFU overhead {b['sfu_overhead_pct']:.3g}%  critical {b['sfu_critical']}")
+    for key, label in (("vec_10pct", "vector +10%"), ("sfu_10pct", "SFU +10%"),
+                       ("vec_5pct", "vector +5%"), ("sfu_5pct", "SFU +5%")):
+        row = s[key]
+        if not row:
+            print(f"  {label}: unconstrained")
+        else:
+            print(f"  {label}: {row['gops']:.4g} GOPS  ({row['ratio']:.3g}x {row['ratio_basis']})  "
+                  f"step {row['step_ms']:.4g} ms")
+    if "vec_floor_phase" in out:
+        print(f"floor phase  vector {out['vec_floor_phase']}  SFU {out['sfu_floor_phase']}")
+    return {}
+
+
 def cmd_eval(a) -> dict:
     if getattr(a, "body_file", None):      # 0.323: the API body as-is (energy / budget / cooling / TCO included)
         with open(a.body_file, encoding="utf-8") as f:
@@ -1042,6 +1069,10 @@ def main(argv: list[str] | None = None) -> int:
             x.add_argument("--include-mapping", action="store_true")
     d = sub.add_parser("d2d", help="list the selectable die-to-die (D2D) grades (0.50)")
     d.add_argument("--json", action="store_true")
+    iv = sub.add_parser("insight-vec", help="Vector ALU and SFU sizing for one scenario")
+    _scenario_args(iv)
+    iv.add_argument("--no-phases", dest="no_phases", action="store_true",
+                    help="skip the other phase (prefill or decode) floor summary")
     v = sub.add_parser("validate", help="V2 trend bands + V3 GenZ comparison + V4 serving (closed form vs DES)")
     v.add_argument("--no-v4", dest="no_v4", action="store_true", help="skip the V4 serving DES subset (≈ 15 s)")
     v.add_argument("--json", action="store_true")
@@ -1051,7 +1082,8 @@ def main(argv: list[str] | None = None) -> int:
         run_server(a.host, a.port)
         return 0
     fn = {"models": cmd_models, "eval": cmd_eval, "search": cmd_search, "compare": cmd_compare,
-          "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d}[a.cmd]
+          "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
+          "insight-vec": cmd_insight_vec}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

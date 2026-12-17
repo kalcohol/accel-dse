@@ -151,6 +151,7 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_speech_streams": {"models", "audio_s", "slc_gib"},
                "insight_dispatch": {"models", "batches", "ctx"},
                "insight_noc": {"topologies", "phases", "prompt", "noc_link_Bpc", "noc_routing"},
+               "insight_vec": {"phases"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1785,6 +1786,20 @@ def api_insight_speech(body: dict) -> dict:
         raise ApiError("dispatch must be true or false")
     try:
         return {**speech_bounds(scn, models, float(a), verify=v, dispatch=dp), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_vec(body: dict) -> dict:
+    """0.527: Vector ALU and SFU breakdown and sizing (core/vec_insight.vec_insight)."""
+    from .core.vec_insight import vec_insight
+    _check_keys(body, "insight_vec")
+    scn = scenario_from_body(body)
+    phases = body.get("phases", True)
+    if not isinstance(phases, bool):
+        raise ApiError("phases must be true or false")
+    try:
+        return {**vec_insight(scn, phases=phases), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 
