@@ -532,6 +532,16 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # off this table: lfm2.5-350m-base (index 132) and lfm2.5-vl-450m
     # (index 136). No other catalog row has this product width.
     "lfm2.5-350m": RULE_DENSE,
+    # 0.513: LFM2.5-230M dense MLP. vec_kind stays empty.
+    # Lfm2MLP is w2(silu(w1(x)) * w3(x)). block_use_swiglu is true.
+    # block_auto_adjust_ff_dim is false. block_ff_dim and intermediate_size
+    # are both 2560, so the GEMM width is 2560. 14 * 2560 = 35,840.
+    # The row is 8 short-conv layers and 6 GQA layers. q width equals
+    # hidden. The row stays outside the front 60 (index 133).
+    # There is no FP8 twin and no same-width clone.
+    # block__name_mlp, the false autocast flags, and the false quantized
+    # param flags are published and do not change Lfm2MLP.forward.
+    "lfm2.5-230m": RULE_DENSE,
 }
 
 
