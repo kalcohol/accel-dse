@@ -70,8 +70,15 @@ def test_longcat_thinking_2601_matches_flash_and_runs_vllm_mtp():
     assert m.fmt("mtp").fmt == "bf16" and m.fmt("expert").fmt == "bf16"
     assert "expert_bf16" not in dict(m.formats) and "mtp_fp8" not in dict(m.formats)
     ph = Phase("decode", 1, 1, 64)
-    assert _sig(build_rank_ops(m, 0, ph, Shard())) == _sig(build_rank_ops(chat, 0, ph, Shard()))
-    assert _sig(build_rank_ops(m, 1, ph, Shard())) == _sig(build_rank_ops(chat, 1, ph, Shard()))
+    # 0.534 tags Chat product sites. Thinking-2601 stays unbound, so the
+    # main-stack op list diverges at mlp_mul. GEMM names and shapes stay.
+    def _gemms(ops):
+        return [
+            (op.name, op.k, op.n, op.w_fmt, op.w_bits)
+            for op in ops if op.kind == "gemm"
+        ]
+    assert _gemms(build_rank_ops(m, 0, ph, Shard())) == _gemms(build_rank_ops(chat, 0, ph, Shard()))
+    assert _gemms(build_rank_ops(m, 1, ph, Shard())) == _gemms(build_rank_ops(chat, 1, ph, Shard()))
     assert _sig(_mtp_ops(m, ph, Shard())) == _sig(_mtp_ops(chat, ph, Shard()))
     assert next(op for op in build_rank_ops(m, 0, ph, Shard()) if op.name == "pv").n == V
     assert next(op for op in _mtp_ops(m, ph, Shard()) if op.name == "pv").n == QK

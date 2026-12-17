@@ -101,7 +101,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.533.0"
+    assert __version__ == "0.534.0"
     assert WIDTH == 363_520
     assert WIDTH == 10_240 + 353_280
     ids = [e["id"] for e in entries()]
@@ -112,7 +112,7 @@ def test_version_catalog_and_tables():
     assert ids.index("glm-4.5") == 16 and ids.index("glm-4.5") < 60
     assert ids.index("glm-4.6") == 18 and ids.index("glm-4.6") < 60
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 23
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 25
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {
         _MID, "hunyuan-a13b-instruct",
         "jais-3-375b-a23b", "jais-3-375b-a23b-fp8",
@@ -122,6 +122,7 @@ def test_version_catalog_and_tables():
         "ling-3.0-tiny", "ling-3.0-flash", "ling-3.1-flash",
         "ernie-4.5-21b-a3b-pt", "ernie-4.5-21b-a3b-base-pt",
         "ernie-4.5-21b-a3b-thinking",
+        "longcat-flash-chat", "longcat-flash-thinking",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["glm-4.7"] == _RULES

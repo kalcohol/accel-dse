@@ -249,9 +249,11 @@ def test_bf16_longcat_mtp_is_unchanged_by_the_fp8_split():
     for flag in (False, True):
         cfg = copy.deepcopy(rel["config"])
         cfg["use_mla"] = flag
-        alt = from_release(m.id, m.hf_id, rel, cfg)
-        assert alt.layers[0].core.v_dim == V and alt.mtp_layers[0].core.v_dim == QK
-        assert alt.mtp_eh_params == 0
-        assert _bits(next(op for op in _mtp_ops(alt, ph, Shard()) if op.name == "mtp.eh_proj")) == _bits(eh)
+        try:
+            from_release(m.id, m.hf_id, rel, cfg)
+        except ValueError as exc:
+            assert str(exc) == "longcat flash config is not the published row"
+        else:
+            raise AssertionError("an injected use_mla was accepted")
     assert (m.mtp_extra_params - 2 * H * H) == VOCAB * H + H
     assert next(l.n for l in m.mtp_layers[0].attn_linears if l.name == "q_a") == Q_LORA

@@ -6,6 +6,32 @@
 
 
 
+## [0.534.0] — 2026-12-17
+
+### LongCat-Flash `longcat_flash` 按两条已有规则入账
+
+两条官方顶层 `LongcatFlashForCausalLM` 的 BF16 文本行，都在前 60 行之外。发布 JSON 没有 `model_type` 和 `hidden_act`。`auto_map` 指向 `modeling_longcat_flash`，类默认激活是 `silu`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `longcat-flash-chat`（下标 105，`meituan-longcat/LongCat-Flash-Chat`，官方 BF16，一层 MTP 不打标）
+- `longcat-flash-thinking`（106，`meituan-longcat/LongCat-Flash-Thinking`，官方 BF16，配置与 Chat 相同，一层 MTP 不打标）
+
+每个 block 是一层 MoE 子层加一层稠密 SwiGLU。28 个 block 共 56 层，交替为 MoE、稠密。稠密子层宽 `ffn_hidden_size` 12288。MoE 是 top-12，512 个有权重专家，专家宽 2048，另有 256 个恒等 zero-expert。没有共享专家，也没有分组路由。恒等 zero-expert 和 MoE 子层上的并行稠密宽度会让 `routed_plain_silu_product` 与 `routed_shared_one_silu_product` 失败，所以路由规则用 `routed_gated_silu_product`。每个 token 期望命中 `12 * 512 / 768 = 8` 个有权重专家。
+
+主栈相乘宽度两行相同：`28 * 12288 + 28 * 8 * 2048 = 802,816`。MoE 子层上的并行稠密 SiLU 仍是历史 `act`，不插入 `mlp_mul`。恒等 zero-expert 是拷贝，不是相乘。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 23 条到 25 条。这两行的值都是 `("dense_silu_product", "routed_gated_silu_product")`。`product_rule` 保持空。每个主栈层都存这个二元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密子层只计 `dense_silu_product`，MoE 子层只计路由专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（bf16）。`expert_act` 仍是 bf16。router 权重仍是 fp32。GEMM 的名字、形状、FLOPs 不变。MTP 的稠密 SwiGLU 不打标。
+
+不绑的行：
+
+- `longcat-flash-chat-fp8`（107）和 `longcat-flash-thinking-fp8`（108）是同一个 `LongcatFlashForCausalLM`，但是官方 FP8。被忽略的专家块和稠密块保持 bf16，而 `mlp_mul` 会跟模型 `act_fmt`（fp8），和这些 GEMM 的激活对不上。
+- `longcat-flash-lite`（109）和 `longcat-flash-lite-fp8`（110）是 `LongcatFlashNgramForCausalLM`，类 `model_type` 是 `longcat_flash_ngram`，不是顶层 `longcat_flash`。
+- `longcat-flash-thinking-2601`（111）、`longcat-flash-prover`（112）、`longcat-flash-thinking-2601-fp8`（113）是 `LongcatCausalLM`，类 `model_type` 是 `longcat`。
+- `longcat-flash-omni`（114）和 `longcat-flash-omni-fp8`（115）是 `LongcatFlashOmniForCausalLM`，文本栈之外还有视觉塔和音频塔。Omni-FP8 的后几个块也是 bf16。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.533.0] — 2026-12-17
 
 ### KV-Cache 与上下文扩展选型面板

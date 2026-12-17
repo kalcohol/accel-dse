@@ -93,7 +93,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.533.0"
+    assert __version__ == "0.534.0"
     assert WIDTH == 86_016
     assert WIDTH_28 == WIDTH
     ids = [e["id"] for e in entries()]

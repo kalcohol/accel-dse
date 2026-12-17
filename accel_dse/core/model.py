@@ -13854,6 +13854,52 @@ _ERNIE21_THINK_KEYS = frozenset({
     "rope_theta", "tie_word_embeddings", "torch_dtype", "use_bias", "use_cache",
     "vocab_size",
 })
+
+# 0.534: official Meituan LongCat-Flash BF16 text rows. The published JSON
+# omits model_type and hidden_act. The class is LongcatFlashForCausalLM
+# and the class default activation is silu. Each of 28 blocks is one MoE
+# sublayer and one dense SwiGLU. Identity zero-experts and the parallel
+# dense width reject routed_plain and routed_shared_one. There is no
+# shared expert, so the tuple is dense_silu_product and
+# routed_gated_silu_product. Chat-FP8 and Thinking-FP8 mix bf16 blocks
+# with act_fmt fp8. Lite is longcat_flash_ngram. Thinking-2601, Prover,
+# and Thinking-2601-FP8 are LongcatCausalLM. Omni is a tower family.
+_LONGCAT_CHAT = "longcat-flash-chat"
+_LONGCAT_THINK = "longcat-flash-thinking"
+_LONGCAT_FLASH_IDS = frozenset({_LONGCAT_CHAT, _LONGCAT_THINK})
+_LONGCAT_FLASH_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED)
+_LONGCAT_H = 6144
+_LONGCAT_BLOCKS = 28
+_LONGCAT_LAYERS = 56
+_LONGCAT_DFF = 12288
+_LONGCAT_DE = 2048
+_LONGCAT_EXP = 512
+_LONGCAT_ZERO = 256
+_LONGCAT_TOPK = 12
+_LONGCAT_HEADS = 64
+_LONGCAT_QLORA = 1536
+_LONGCAT_KVLORA = 512
+_LONGCAT_NOPE = 128
+_LONGCAT_ROPE = 64
+_LONGCAT_V = 128
+_LONGCAT_QK = 192
+_LONGCAT_VOCAB = 131072
+_LONGCAT_CTX = 131072
+_LONGCAT_POOL = _LONGCAT_EXP + _LONGCAT_ZERO
+_LONGCAT_FLASH_KEYS = frozenset({
+    "architectures", "attention_bias", "attention_dropout", "attention_method",
+    "auto_map", "bos_token_id", "eos_token_id", "expert_ffn_hidden_size",
+    "ffn_hidden_size", "hidden_size", "kv_lora_rank", "max_position_embeddings",
+    "mla_scale_kv_lora", "mla_scale_q_lora", "moe_topk", "n_routed_experts",
+    "num_attention_heads", "num_layers", "q_lora_rank", "qk_nope_head_dim",
+    "qk_rope_head_dim", "rms_norm_eps", "rope_theta", "routed_scaling_factor",
+    "use_cache", "v_head_dim", "vocab_size", "zero_expert_num", "zero_expert_type",
+})
+_LONGCAT_FLASH_AUTO = {
+    "AutoConfig": "configuration_longcat_flash.LongcatFlashConfig",
+    "AutoModel": "modeling_longcat_flash.LongcatFlashModel",
+    "AutoModelForCausalLM": "modeling_longcat_flash.LongcatFlashForCausalLM",
+}
 _BAILING_HD = 128
 _BAILING_KV_LORA = 512
 _BAILING_ROPE = 64
@@ -13934,7 +13980,8 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
     ``product_rule`` stays empty and ``product_rules`` selects the rules.
     Every row except the 0.532 ERNIE-4.5 21B rows leaves ``vec_kind``
     empty. Those three rows keep ``carbon_llama`` from 0.458 so the fp32
-    RMSNorm stays, and the tuple selects the product sites. The predicate
+    RMSNorm stays, and the tuple selects the product sites. The 0.534
+    LongCat-Flash rows also leave ``vec_kind`` empty. The predicate
     dispatcher is not extended. No new vec_kind and no new swiglu tagger.
     """
     rules = _UNBOUND_MULTI_PRODUCT_RULES.get(spec.id)
@@ -13988,6 +14035,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "ernie 21b multi product rules are not dense routed and shared silu")
         return _bill_ernie21_product(spec, c)
+    if spec.id in _LONGCAT_FLASH_IDS:
+        if rules != _LONGCAT_FLASH_RULES:
+            raise RuntimeError(
+                "longcat flash multi product rules are not dense and routed gated silu")
+        return _bill_longcat_flash_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -16202,6 +16254,224 @@ def _bill_ernie21_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+def _longcat_int(c: dict, key: str) -> int | None:
+    v = c.get(key)
+    if type(v) is not int:
+        return None
+    return v
+
+
+def _longcat_flash_release_config(model_id: str, c: dict) -> None:
+    """Refuse a LongCat-Flash release that is not the published BF16 row."""
+    tag = "longcat flash"
+    if model_id not in _LONGCAT_FLASH_IDS:
+        raise ValueError(f"{tag} id is not the published row")
+    if c.get("model_type", "longcat_flash") != "longcat_flash":
+        raise ValueError(f"{tag} model_type is not longcat_flash")
+    if c.get("architectures") != ["LongcatFlashForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not LongcatFlashForCausalLM")
+    if c.get("hidden_act", "silu") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    for key in ("torch_dtype", "dtype"):
+        if key in c and c[key] != "bfloat16":
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    geo = {
+        "hidden_size": _LONGCAT_H,
+        "num_layers": _LONGCAT_BLOCKS,
+        "ffn_hidden_size": _LONGCAT_DFF,
+        "expert_ffn_hidden_size": _LONGCAT_DE,
+        "n_routed_experts": _LONGCAT_EXP,
+        "zero_expert_num": _LONGCAT_ZERO,
+        "moe_topk": _LONGCAT_TOPK,
+        "vocab_size": _LONGCAT_VOCAB,
+        "max_position_embeddings": _LONGCAT_CTX,
+        "num_attention_heads": _LONGCAT_HEADS,
+        "q_lora_rank": _LONGCAT_QLORA,
+        "kv_lora_rank": _LONGCAT_KVLORA,
+        "bos_token_id": 1,
+        "eos_token_id": 2,
+    }
+    if any(_longcat_int(c, key) != value for key, value in geo.items()):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if c.get("zero_expert_type") != "identity":
+        raise ValueError(f"{tag} zero expert is not identity")
+    nope = _longcat_int(c, "qk_nope_head_dim")
+    rope = _longcat_int(c, "qk_rope_head_dim")
+    vdim = _longcat_int(c, "v_head_dim")
+    if (nope != _LONGCAT_NOPE or rope != _LONGCAT_ROPE or vdim != _LONGCAT_V
+            or nope is None or rope is None or nope + rope != _LONGCAT_QK):
+        raise ValueError(f"{tag} qk_head_dim is not the published row")
+    if c.get("attention_method") != "MLA":
+        raise ValueError(f"{tag} attention is not the published row")
+    if set(c) != _LONGCAT_FLASH_KEYS or c.get("auto_map") != _LONGCAT_FLASH_AUTO:
+        raise ValueError(f"{tag} config is not the published row")
+    if (c["attention_bias"] is not False or c["mla_scale_q_lora"] is not True
+            or c["mla_scale_kv_lora"] is not True or c["use_cache"] is not True):
+        raise ValueError(f"{tag} config is not the published row")
+    if (type(c["attention_dropout"]) is not float or c["attention_dropout"] != 0.0
+            or type(c["rms_norm_eps"]) is not float or c["rms_norm_eps"] != 1e-5
+            or type(c["rope_theta"]) is not float or c["rope_theta"] != 10000000.0
+            or type(c["routed_scaling_factor"]) is not float
+            or c["routed_scaling_factor"] != 6.0):
+        raise ValueError(f"{tag} config is not the published row")
+
+
+def _longcat_dense_ok(ffn: Ffn) -> bool:
+    return (
+        ffn.kind == "dense" and ffn.gated and ffn.d_ff == _LONGCAT_DFF
+        and not ffn.n_experts and not ffn.top_k and not ffn.d_expert
+        and not ffn.n_shared and not ffn.d_shared and not ffn.latent
+        and not ffn.n_experts_b and not ffn.d_expert_b and not ffn.zero_experts
+        and ffn.groups == () and not ffn.expert_role
+    )
+
+
+def _longcat_moe_ok(ffn: Ffn) -> bool:
+    return (
+        ffn.kind == "moe" and ffn.gated and ffn.d_ff == _LONGCAT_DFF
+        and ffn.n_experts == _LONGCAT_EXP and ffn.top_k == _LONGCAT_TOPK
+        and ffn.d_expert == _LONGCAT_DE and ffn.zero_experts == _LONGCAT_ZERO
+        and not ffn.n_shared and not ffn.d_shared and not ffn.latent
+        and not ffn.n_experts_b and not ffn.d_expert_b
+        and ffn.groups == () and not ffn.expert_role
+    )
+
+
+def _longcat_attn_ok(layer: Layer, v_dim: int) -> bool:
+    core = layer.core
+    if (core.kind != "gqa" or core.n_q != _LONGCAT_HEADS or core.n_kv != _LONGCAT_HEADS
+            or core.qk_dim != _LONGCAT_QK or core.v_dim != v_dim
+            or core.rope_dim != _LONGCAT_ROPE or core.kv_lora != 0
+            or core.window is not None or core.topk is not None or core.compress != 1):
+        return False
+    if [ln.name for ln in layer.attn_linears] != ["q_a", "q", "kv_a", "kv_up", "o"]:
+        return False
+    q_a, q, kv_a, kv_up, o = layer.attn_linears
+    h = _LONGCAT_H
+    if (q_a.k != h or q_a.n != _LONGCAT_QLORA or q_a.split != "rep"
+            or q.k != _LONGCAT_QLORA or q.n != _LONGCAT_HEADS * _LONGCAT_QK or q.split != "col"
+            or kv_a.k != h or kv_a.n != _LONGCAT_KVLORA + _LONGCAT_ROPE or kv_a.split != "rep"
+            or kv_up.k != _LONGCAT_KVLORA
+            or kv_up.n != _LONGCAT_HEADS * (_LONGCAT_NOPE + _LONGCAT_V) or kv_up.split != "col"
+            or o.k != _LONGCAT_HEADS * _LONGCAT_V or o.n != h or o.split != "row"):
+        return False
+    return all(ln.role == "" and ln.groups == 1 and ln.rows == "tok" for ln in layer.attn_linears)
+
+
+def _longcat_swiglu_ok(up: Linear, down: Linear) -> bool:
+    h = _LONGCAT_H
+    return (
+        up.name == "gate_up" and up.k == h and up.n == 2 * _LONGCAT_DFF and up.split == "col"
+        and down.name == "down" and down.k == _LONGCAT_DFF and down.n == h and down.split == "row"
+        and up.role == "" and down.role == "" and up.groups == 1 and down.groups == 1
+        and up.rows == "tok" and down.rows == "tok"
+    )
+
+
+def _bill_longcat_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.534: bill published LongCat-Flash silu(gate)*up on the main stack.
+
+    The dense-kind SwiGLU is down(silu(gate) * up). Routed experts are the
+    same formula. Identity zero-experts and the parallel dense width on the
+    MoE sublayer reject routed_plain and routed_shared_one. There is no
+    shared expert and no group routing, so the routed rule is
+    routed_gated_silu_product. The parallel dense SiLU stays the historical
+    act and does not insert mlp_mul. hidden_act is absent and the class
+    default is silu. Dense SiLU stays act. Routed SiLU stays expert_act
+    and moves before expert.down. Each billed site inserts mlp_mul.
+    mlp_mul a_fmt follows act_fmt.
+
+    Width is 28 * 12288 + 28 * 8 * 2048 = 802,816 elements per token.
+    Eight is top_k * n_routed / (n_routed + zero). Every main layer stores
+    the two-rule tuple. ir.py bills the dense rule only when ffn.kind is
+    dense and the routed rule only when ffn.kind is moe. The one MTP layer
+    stays untagged. vec_kind stays empty. product_rule stays empty. The
+    rows stay outside the front 60. FP8 twins, the n-gram class, the
+    LongcatCausalLM rows, and the Omni rows stay unbound.
+    """
+    tag = "longcat flash"
+    _longcat_flash_release_config(spec.id, c)
+    h = _LONGCAT_H
+    roles = ("attn", "embed", "expert", "lm_head", "mlp", "mtp")
+    if (spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+            or any(spec.fmt(role).fmt != "bf16" for role in roles)
+            or spec.fmt("router").fmt != "fp32"):
+        raise ValueError(f"{tag} activation is not bf16")
+    if (spec.vec_kind or spec.hidden != h or spec.n_layers != _LONGCAT_LAYERS
+            or len(spec.layers) != _LONGCAT_LAYERS or spec.max_ctx != _LONGCAT_CTX
+            or spec.vocab != _LONGCAT_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None or spec.lookup_params != 0
+            or spec.final_norm_params is not None or spec.ngram_dim != 0):
+        raise ValueError(f"{tag} id is not the published row")
+    if len(spec.mtp_layers) != 1:
+        raise ValueError(f"{tag} mtp is not one layer")
+    draft = spec.mtp_layers[0]
+    if draft.vec_kind or draft.product_rule or draft.product_rules:
+        raise ValueError(f"{tag} mtp product rule is set")
+    if not _longcat_dense_ok(draft.ffn) or not _longcat_attn_ok(draft, _LONGCAT_QK):
+        raise ValueError(f"{tag} mtp is not one layer")
+    if [ln.name for ln in draft.ffn_linears] != ["gate_up", "down"]:
+        raise ValueError(f"{tag} mtp is not one layer")
+    if (not _longcat_swiglu_ok(draft.ffn_linears[0], draft.ffn_linears[1])
+            or draft.misc_params != 4 * h + _LONGCAT_QLORA + _LONGCAT_KVLORA):
+        raise ValueError(f"{tag} mtp is not one layer")
+    attn_misc = 2 * h + _LONGCAT_QLORA + _LONGCAT_KVLORA
+    out: list[Layer] = []
+    n_moe = 0
+    n_dense = 0
+    for i, layer in enumerate(spec.layers):
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError(f"{tag} vec_kind is already set")
+        if not _longcat_attn_ok(layer, _LONGCAT_V):
+            raise ValueError(f"{tag} attention is not the published row")
+        if i % 2 == 0:
+            n_moe += 1
+            if not _longcat_moe_ok(layer.ffn):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down", "router"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            up, down, router = layer.ffn_linears
+            if (not _longcat_swiglu_ok(up, down)
+                    or router.name != "router" or router.k != h or router.n != _LONGCAT_POOL
+                    or router.split != "rep" or router.role != "" or router.groups != 1
+                    or router.rows != "tok"
+                    or layer.misc_params != attn_misc + _LONGCAT_POOL):
+                raise ValueError(f"{tag} expert is not swiglu")
+        else:
+            n_dense += 1
+            if not _longcat_dense_ok(layer.ffn):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if (not _longcat_swiglu_ok(layer.ffn_linears[0], layer.ffn_linears[1])
+                    or layer.misc_params != attn_misc):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+        out.append(replace(layer, product_rules=_LONGCAT_FLASH_RULES))
+    if n_moe != _LONGCAT_BLOCKS or n_dense != _LONGCAT_BLOCKS:
+        raise ValueError(f"{tag} geometry is not the published row")
+    note = (
+        "0.534: longcat_flash is down(silu(gate) * up) on the dense-kind "
+        "SwiGLU and on the routed experts. Identity zero-experts and the "
+        "parallel dense width reject routed_plain and routed_shared_one. "
+        "There is no shared expert and no group routing, so the routed rule "
+        "is routed_gated_silu_product. The parallel dense SiLU on the MoE "
+        "sublayer stays the historical act and does not insert mlp_mul. "
+        "Dense SiLU stays act. Routed SiLU stays expert_act. Each billed "
+        "site inserts mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act "
+        "stays bf16. vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product and routed_gated_silu_product "
+        "on every main layer. ir.py bills the dense rule on the dense "
+        "sublayer and the routed rule on the MoE sublayer. MTP stays "
+        "untagged. The row stays outside the front 60. Chat-FP8, "
+        "Thinking-FP8, the n-gram class, LongcatCausalLM, and Omni stay unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -16354,6 +16624,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # folds a different shared-expert count or accepts a second expert pool.
     if model_id in _ERNIE21_IDS:
         _ernie21_release_config(model_id, c)
+    # 0.534: refuse a perturbed LongCat-Flash release before the builder
+    # treats a missing zero_expert_type as identity or pads a different V.
+    if model_id in _LONGCAT_FLASH_IDS:
+        _longcat_flash_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):
