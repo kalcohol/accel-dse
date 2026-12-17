@@ -522,6 +522,16 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # and lfm2.5-vl-1.6b (index 134). llama-3.2-1b is the same numeric
     # width and stays in the front 60 with an empty vec_kind.
     "lfm2.5-1.2b": RULE_DENSE,
+    # 0.512: LFM2.5-350M dense MLP. vec_kind stays empty.
+    # Lfm2MLP is w2(silu(w1(x)) * w3(x)). block_use_swiglu is true.
+    # block_auto_adjust_ff_dim is true. block_ff_dim and intermediate_size
+    # are both 6656. int(2 * 6656 / 3) is 4437 and the multiple-of-256
+    # round is 4608. 16 * 4608 = 73,728. The row is 10 short-conv layers
+    # and 6 GQA layers. q width equals hidden. The row stays outside the
+    # front 60 (index 131). There is no FP8 twin. Same-width clones stay
+    # off this table: lfm2.5-350m-base (index 132) and lfm2.5-vl-450m
+    # (index 136). No other catalog row has this product width.
+    "lfm2.5-350m": RULE_DENSE,
 }
 
 

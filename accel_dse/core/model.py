@@ -1773,10 +1773,12 @@ def _lfm2_dense_ff(c: dict) -> int:
     ``block_auto_adjust_ff_dim`` is false on LFM2.5-2.6B, so ``intermediate_size`` is the
     GEMM width. When the flag is true the class uses ``int(2 * intermediate_size / 3)``,
     then ``block_ffn_dim_multiplier``, then rounds up to ``block_multiple_of``. LFM2.5-1.2B
-    sets the flag. ``Lfm2Config`` (transformers 4.57.2) stores
-    ``kwargs.get("block_ff_dim", intermediate_size)`` as ``intermediate_size``. The published
-    row sets both keys to 12288, so ``int(2 * 12288 / 3)`` is 8192 and the multiple-of-256
-    round stays 8192. MoE expert width stays ``moe_intermediate_size``.
+    and LFM2.5-350M set the flag. ``Lfm2Config`` stores
+    ``kwargs.get("block_ff_dim", intermediate_size)`` as ``intermediate_size``
+    (transformers 4.57.2 and 5.0.0rc1). The 1.2B row sets both keys to 12288, so
+    ``int(2 * 12288 / 3)`` is 8192 and the multiple-of-256 round stays 8192. The 350M
+    row sets both keys to 6656, so ``int(2 * 6656 / 3)`` is 4437 and the multiple-of-256
+    round is 4608. MoE expert width stays ``moe_intermediate_size``.
     """
     inter = int(c["intermediate_size"])
     if not c.get("block_auto_adjust_ff_dim"):
@@ -12418,6 +12420,285 @@ def _bill_lfm2_1_2b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.512: LFM2.5-350M. Lfm2MLP is w2(silu(w1) * w3). The published
+# transformers_version is 5.0.0rc1. The same forward body is on current main.
+# block_use_swiglu is true and the class does not branch on it.
+# block_auto_adjust_ff_dim is true. block_ff_dim and intermediate_size are
+# both 6656. The adjusted width is 4608. All 16 layers use this MLP
+# (10 short conv, 6 GQA). The same-width clones stay off this id.
+# The row is outside the front 60.
+_LFM2_350 = "lfm2.5-350m"
+_LFM2_350_GEOM = (1024, 6656, 16, 16, 8)
+_LFM2_350_FF = 4608
+_LFM2_350_TYPES = (
+    "conv", "conv", "full_attention",
+    "conv", "conv", "full_attention",
+    "conv", "conv", "full_attention",
+    "conv", "full_attention",
+    "conv", "full_attention",
+    "conv", "full_attention",
+    "conv",
+)
+_LFM2_350_KEYS = frozenset({
+    "architectures", "block_auto_adjust_ff_dim", "block_dim", "block_ff_dim",
+    "block_ffn_dim_multiplier", "block_mlp_init_scale", "block_multiple_of",
+    "block_norm_eps", "block_out_init_scale", "block_use_swiglu",
+    "block_use_xavier_init", "bos_token_id", "conv_L_cache", "conv_bias",
+    "conv_dim", "conv_use_xavier_init", "dtype", "eos_token_id",
+    "hidden_size", "initializer_range", "intermediate_size", "layer_types",
+    "max_position_embeddings", "model_type", "norm_eps", "num_attention_heads",
+    "num_heads", "num_hidden_layers", "num_key_value_heads", "pad_token_id",
+    "rope_parameters", "tie_embedding", "transformers_version",
+    "use_cache", "use_pos_enc", "vocab_size",
+})
+_LFM2_350_ROPE = {"rope_theta": 1000000.0, "rope_type": "default"}
+
+
+def _lfm2_350_adjusted_ff(raw: int, multiple: int, mult: float) -> int:
+    """Published Lfm2MLP width: int(2 * ff / 3), times the multiplier, then round up."""
+    inter = int(2 * raw / 3)
+    inter = int(float(mult) * inter)
+    return multiple * ((inter + multiple - 1) // multiple)
+
+
+def _bill_lfm2_350m_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.512: bill published LFM2.5-350M dense silu(w1)*w3.
+
+    Lfm2MLP.forward (transformers modeling_lfm2.py, the class named by
+    transformers_version 5.0.0rc1, and the same body on current main) is
+    w2(F.silu(w1(x)) * w3(x)). The three linears are bias=False. F.silu
+    is x * sigmoid(x). The product is not upcast, clamped, or scaled.
+    The forward does not read hidden_act and does not branch on
+    block_use_swiglu. The published flag is true, and a false flag is not
+    this row. block_auto_adjust_ff_dim is true. Lfm2Config stores
+    kwargs.get("block_ff_dim", intermediate_size) as intermediate_size.
+    The published row sets both keys to 6656. int(2 * 6656 / 3) is 4437.
+    block_ffn_dim_multiplier is 1.0 and block_multiple_of is 256, so the
+    round-up is 4608. That is the GEMM width, not the fused gate_up rows
+    and not the unadjusted 6656. SiLU stays act and moves before mlp.down.
+    The product is mlp_mul. All 16 layers use this MLP: 10 Lfm2ShortConv
+    layers and 6 Lfm2Attention layers. The width is 16 * 4608 = 73,728
+    elements per token. There is no expert pool. vec_kind stays empty.
+    product_rule is the existing dense_silu_product id. This does not add
+    a vec_kind. Lfm2RMSNorm is the T5 recipe and does upcast, but
+    operator_norm, ffn_norm, and embedding_norm are outside the product.
+    The historical attn_norm, ffn_norm, and final_norm stay where they
+    are. Attention q_layernorm and k_layernorm are Lfm2RMSNorm(head_dim)
+    and also upcast. Those weights are already in misc_params
+    (2 * head_dim). This bill does not emit q_rms or k_rms. The short-conv
+    B*x and C*y gates stay on the existing state_update. The conv cache
+    index clamp is not this product. RoPE casts the frequency multiply to
+    float. That cast stays on the existing rope op. Softmax is computed
+    in fp32 and cast back. That stays on softmax. There is no attention
+    output gate. q width is num_attention_heads * head_dim. head_dim is
+    omitted, so it is hidden // heads (64). q width is 16 * 64 = 1024 and
+    equals hidden. k / v width is 8 * 64 = 512. The published attention
+    is four linears. The IR already stores q / k / v / o and may fuse
+    qkv. This bill does not change those GEMMs. The row ships
+    tie_embedding and not tie_word_embeddings. Lfm2Config pops the alias
+    into tie_word_embeddings. There is no separate lm_head.
+    rope_parameters is {rope_theta: 1000000.0, rope_type: default}. There
+    is no top-level rope_theta. The row stays outside the first 60 catalog
+    rows and is not moved. There is no FP8 twin. lfm2.5-350m-base and
+    lfm2.5-vl-450m are the same text width and are not this id. No other
+    catalog row has this product width.
+    """
+    if spec.id != _LFM2_350:
+        raise ValueError("lfm2 350m id is not the published row")
+    if c.get("model_type") != "lfm2":
+        raise ValueError("lfm2 350m model_type is not lfm2")
+    if c.get("architectures") != ["Lfm2ForCausalLM"]:
+        raise ValueError("lfm2 350m architecture is not lfm2")
+    if c.get("transformers_version") != "5.0.0rc1":
+        raise ValueError("lfm2 350m transformers_version is not 5.0.0rc1")
+    if c.get("block_use_swiglu") is not True:
+        raise ValueError("lfm2 350m block_use_swiglu is not true")
+    if c.get("block_auto_adjust_ff_dim") is not True:
+        raise ValueError("lfm2 350m block_auto_adjust_ff_dim is not true")
+    if "hidden_act" in c:
+        raise ValueError("lfm2 350m hidden_act is set")
+    if any((("swiglu" in k and k != "block_use_swiglu") or "clamp" in k) for k in c):
+        raise ValueError("lfm2 350m swiglu_limit is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("lfm2 350m partial_rotary_factor is set")
+    if "output_gate_type" in c:
+        raise ValueError("lfm2 350m output_gate_type is set")
+    if "lfm2_mlp_fusion" in c:
+        raise ValueError("lfm2 350m fusion flag is set")
+    if "output_softcap" in c:
+        raise ValueError("lfm2 350m output_softcap is set")
+    if "full_attn_idxs" in c:
+        raise ValueError("lfm2 350m full_attn_idxs is set")
+    if "tie_word_embeddings" in c:
+        raise ValueError("lfm2 350m tie_word_embeddings is set")
+    if "sage_decision_attention" in c:
+        raise ValueError("lfm2 350m sage marker is set")
+    if "jev_prompt_attention" in c:
+        raise ValueError("lfm2 350m jev prompt attention is set")
+    for key in ("vision_config", "text_config", "mtp_num_hidden_layers",
+                "num_nextn_predict_layers"):
+        if c.get(key):
+            raise ValueError("lfm2 350m extra key is set")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "n_shared_experts",
+                "shared_expert_intermediate_size", "num_dense_layers"):
+        if key in c:
+            raise ValueError("lfm2 350m moe key is set")
+    if "head_dim" in c:
+        raise ValueError("lfm2 350m head_dim is set")
+    if tuple(c.get("layer_types") or ()) != _LFM2_350_TYPES:
+        raise ValueError("lfm2 350m layer_types is not the published pattern")
+    if "rope_scaling" in c:
+        raise ValueError("lfm2 350m rope_scaling is set")
+    if "rope_theta" in c:
+        raise ValueError("lfm2 350m rope_theta is set")
+    if c.get("rope_parameters") != _LFM2_350_ROPE:
+        raise ValueError("lfm2 350m rope_parameters is not the published row")
+    if "sliding_window" in c or c.get("use_sliding_window") is True:
+        raise ValueError("lfm2 350m sliding_window is set")
+    if "attention_bias" in c or "mlp_bias" in c or "use_bias" in c:
+        raise ValueError("lfm2 350m bias key is set")
+    if "torch_dtype" in c or c.get("dtype") != "bfloat16":
+        raise ValueError("lfm2 350m dtype is not bfloat16")
+    if c.get("tie_embedding") is not True:
+        raise ValueError("lfm2 350m tie_embedding is not true")
+    if c.get("norm_eps") != 1e-5:
+        raise ValueError("lfm2 350m norm_eps is not 1e-5")
+    if c.get("block_norm_eps") != 1e-5:
+        raise ValueError("lfm2 350m block_norm_eps is not 1e-5")
+    if c.get("initializer_range") != 0.02:
+        raise ValueError("lfm2 350m initializer_range is not 0.02")
+    if c.get("vocab_size") != 65536:
+        raise ValueError("lfm2 350m vocab_size is not 65536")
+    if (c.get("bos_token_id"), c.get("eos_token_id"), c.get("pad_token_id")) != (1, 7, 0):
+        raise ValueError("lfm2 350m token ids are not the published row")
+    if c.get("max_position_embeddings") != 128000:
+        raise ValueError("lfm2 350m max_position_embeddings is not 128000")
+    if c.get("use_cache") is not True:
+        raise ValueError("lfm2 350m use_cache is not true")
+    if c.get("use_pos_enc") is not True:
+        raise ValueError("lfm2 350m use_pos_enc is not true")
+    if c.get("conv_bias") is not False:
+        raise ValueError("lfm2 350m conv_bias is not false")
+    if c.get("conv_L_cache") != 3:
+        raise ValueError("lfm2 350m conv_L_cache is not 3")
+    if c.get("num_heads") != 16:
+        raise ValueError("lfm2 350m num_heads is not 16")
+    if c.get("block_dim") != 1024 or c.get("conv_dim") != 1024:
+        raise ValueError("lfm2 350m block width is not hidden")
+    if c.get("block_ff_dim") != c.get("intermediate_size"):
+        raise ValueError("lfm2 350m block_ff_dim is not intermediate_size")
+    if c.get("block_ff_dim") != 6656:
+        raise ValueError("lfm2 350m dense width inputs are not 6656")
+    if c.get("block_multiple_of") != 256:
+        raise ValueError("lfm2 350m block_multiple_of is not 256")
+    if c.get("block_ffn_dim_multiplier") != 1.0:
+        raise ValueError("lfm2 350m block_ffn_dim_multiplier is not 1")
+    if (c.get("block_mlp_init_scale") != 1.0 or c.get("block_out_init_scale") != 1.0
+            or c.get("block_use_xavier_init") is not True
+            or c.get("conv_use_xavier_init") is not True):
+        raise ValueError("lfm2 350m init flag is not the published row")
+    if "quantization_config" in c:
+        raise ValueError("lfm2 350m quantization_config is set")
+    if set(c) != _LFM2_350_KEYS:
+        raise ValueError("lfm2 350m config keys are not the published row")
+    h, inter, depth, heads, hkv = _LFM2_350_GEOM
+    hd = h // heads
+    kern = 3
+    derived = _lfm2_350_adjusted_ff(int(c["block_ff_dim"]), int(c["block_multiple_of"]),
+                                    float(c["block_ffn_dim_multiplier"]))
+    if derived != _LFM2_350_FF:
+        raise ValueError("lfm2 350m dense width is not 4608")
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads")) != (h, inter, depth, heads, hkv):
+        raise ValueError("lfm2 350m geometry is not the published row")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("lfm2 350m quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.kv_fmt != "bf16"):
+        raise ValueError("lfm2 350m dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("lfm2 350m depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("lfm2 350m mtp is set")
+    if spec.vision is not None:
+        raise ValueError("lfm2 350m vision is set")
+    if spec.readout_rows:
+        raise ValueError("lfm2 350m readout is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("lfm2 350m final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("lfm2 350m vec_kind is already set")
+    if spec.hidden != h or spec.max_ctx != 128000 or spec.vocab != 65536 or spec.tie_embeddings is not True:
+        raise ValueError("lfm2 350m geometry is not the published row")
+    q_n = heads * hd
+    kv_n = hkv * hd
+    n_conv = 0
+    n_attn = 0
+    for i, L in enumerate(spec.layers):
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != derived or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("lfm2 350m mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("lfm2 350m mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * derived or down.k != derived or down.n != h:
+            raise ValueError("lfm2 350m mlp is not gate_up then down")
+        if _LFM2_350_TYPES[i] == "conv":
+            n_conv += 1
+            if (L.core is None or L.core.kind != "linear" or L.core.lin != "conv"
+                    or L.core.conv_channels != h or L.core.conv_kernel != kern
+                    or L.core.n_q or L.core.n_kv or L.core.window is not None
+                    or L.core.out_gate_fn or L.core.causal is not True or L.core.no_rope):
+                raise ValueError("lfm2 350m conv layer is not the published short conv")
+            if [ln.name for ln in L.attn_linears] != ["conv_in", "conv_out"]:
+                raise ValueError("lfm2 350m conv layer is not in_proj then out_proj")
+            cin, cout = L.attn_linears
+            if cin.k != h or cin.n != 3 * h or cout.k != h or cout.n != h:
+                raise ValueError("lfm2 350m conv layer is not in_proj then out_proj")
+            if L.misc_params != h * kern + 2 * h:
+                raise ValueError("lfm2 350m conv misc is not kernel plus two norms")
+        else:
+            n_attn += 1
+            if (L.core is None or L.core.kind != "gqa" or L.core.lin
+                    or L.core.n_q != heads or L.core.n_kv != hkv
+                    or L.core.qk_dim != hd or L.core.v_dim != hd
+                    or L.core.window is not None or L.core.rope_dim != 0 or L.core.no_rope
+                    or L.core.out_gate_fn or L.core.causal is not True):
+                raise ValueError("lfm2 350m attention is not gqa")
+            if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+                raise ValueError("lfm2 350m attention is not q k v o")
+            q, k, v, o = L.attn_linears
+            if (q.k != h or q.n != q_n or q.n != h or k.n != kv_n or v.n != kv_n
+                    or o.k != q_n or o.n != h or k.n == h):
+                raise ValueError("lfm2 350m q width is not heads times head_dim")
+            if L.misc_params != 2 * hd + 2 * h:
+                raise ValueError("lfm2 350m attn misc is not qk norm plus two norms")
+    if n_conv != 10 or n_attn != 6:
+        raise ValueError("lfm2 350m hybrid mix is not 10 conv and 6 attention")
+    note = (
+        "0.512: LFM2.5-350M MLP is w2(silu(w1) * w3). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "The adjusted width is 4608, not intermediate_size 6656. "
+        "Block RMSNorm stays on the historical dtype. "
+        "Attention q/k RMSNorm stays unbilled. "
+        "Short-conv element gates stay on the existing state_update. "
+        "RoPE stays on the existing rope op. "
+        "There is no attention output gate. "
+        "The four attention linears stay the existing q / k / v / o GEMMs. "
+        "q width equals hidden. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -12528,6 +12809,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("lfm2 1.2b product rule is not dense_silu_product")
         return _bill_lfm2_1_2b_product(spec, c)
+    if spec.id == _LFM2_350:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("lfm2 350m product rule is not dense_silu_product")
+        return _bill_lfm2_350m_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 
