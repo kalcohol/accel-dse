@@ -511,6 +511,17 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # table: lfm2.5-2.6b-base (index 127), lfm2.5-vl-3b (index 135),
     # and d1-3b (index 137).
     "lfm2.5-2.6b": RULE_DENSE,
+    # 0.511: LFM2.5-1.2B-Instruct dense MLP. vec_kind stays empty.
+    # Lfm2MLP is w2(silu(w1(x)) * w3(x)). block_use_swiglu is true.
+    # block_auto_adjust_ff_dim is true. block_ff_dim and intermediate_size
+    # are both 12288. int(2 * 12288 / 3) is 8192 and the multiple-of-256
+    # round stays 8192. 16 * 8192 = 131,072. The row is 10 short-conv
+    # layers and 6 GQA layers. q width equals hidden. The row stays
+    # outside the front 60 (index 129). There is no FP8 twin.
+    # Same-width clones stay off this table: lfm2.5-1.2b-base (index 130)
+    # and lfm2.5-vl-1.6b (index 134). llama-3.2-1b is the same numeric
+    # width and stays in the front 60 with an empty vec_kind.
+    "lfm2.5-1.2b": RULE_DENSE,
 }
 
 
