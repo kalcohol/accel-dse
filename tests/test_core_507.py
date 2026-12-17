@@ -99,7 +99,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.515.0"
+    assert __version__ == "0.516.0"
     assert WIDTH == 143_360
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -122,7 +122,7 @@ def test_version_catalog_and_rule():
         "shared_one_silu_product",
     }
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_DENSE
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 39
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert _MID not in vr.JAIS3_IDS
     assert vr.JAIS3_IDS == frozenset({"jais-3-32b", "jais-3-32b-fp8"})
     assert "glm-4.5" not in vr.GLM5_IDS and "glm-4.6" not in vr.GLM5_IDS

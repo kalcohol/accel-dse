@@ -276,6 +276,9 @@ EXTRA_TAIL = [
     ("userrepgen-4b", "microsoft/UserRepGen-4B"),
     ("flux-3-image-klein-pup", "black-forest-labs/flux-3-image-klein-pup"),
     # 0.253 freshness sweep (official releases 2026-10-15 … 17)
+    # 0.516: the bf16 row bills dense_silu_product on its dense FFN
+    # sublayers only. The MXFP8 and NVFP4 rows are the same width and
+    # stay out of UNBOUND_PRODUCT_RULES.
     ("dory1.0-4b", "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16"),
     ("dory1.0-4b-mxfp8", "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-MXFP8"),
     ("dory1.0-4b-nvfp4", "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-NVFP4"),

@@ -29,7 +29,7 @@ _SHARED = 40 * 512
 
 
 def test_version():
-    assert __version__ == "0.515.0"
+    assert __version__ == "0.516.0"
 
 
 def test_catalog_tail_and_family():

@@ -12984,6 +12984,286 @@ def _bill_lfm2_230m_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.516: Dory1.0-4B. Each physical sublayer is attention or a dense
+# SwiGLU MLP. The published expansion is 16 input + 40 recurrent
+# layers * 2 loops + 16 output = 112. 56 of those execute the MLP.
+_DORY_4B = "dory1.0-4b"
+_DORY_H = 2560
+_DORY_FF = 7168
+_DORY_HEADS = 16
+_DORY_KV = 4
+_DORY_HD = 256
+_DORY_N_IN = 16
+_DORY_N_REC = 40
+_DORY_N_OUT = 16
+_DORY_LOOPS = 2
+_DORY_PHYS = _DORY_N_IN + _DORY_N_REC + _DORY_N_OUT
+_DORY_EXP = _DORY_N_IN + _DORY_N_REC * _DORY_LOOPS + _DORY_N_OUT
+_DORY_BLOCK = (
+    "sliding_attention", "mlp",
+    "sliding_attention", "mlp",
+    "sliding_attention", "mlp",
+    "full_attention", "mlp",
+)
+_DORY_TYPES = _DORY_BLOCK * (_DORY_PHYS // len(_DORY_BLOCK))
+_DORY_REC = _DORY_TYPES[_DORY_N_IN:_DORY_N_IN + _DORY_N_REC]
+_DORY_EXP_TYPES = (
+    _DORY_TYPES[:_DORY_N_IN]
+    + _DORY_REC * _DORY_LOOPS
+    + _DORY_TYPES[_DORY_N_IN + _DORY_N_REC:]
+)
+_DORY_KEYS = frozenset({
+    "architectures", "attention_bias", "attention_output_gate_logit_scale_init",
+    "dtype", "head_dim", "hidden_act", "hidden_size", "initializer_range",
+    "intermediate_size", "layer_types", "max_position_embeddings", "mlp_bias",
+    "model_type", "n_input_layers", "n_output_layers", "n_recurrent_layers",
+    "n_recurrent_loops", "ngpt_alpha_init", "num_attention_heads",
+    "num_hidden_layers", "num_key_value_heads", "rope_parameters",
+    "sliding_window", "tie_word_embeddings", "vocab_size",
+})
+_DORY_ROPE = {
+    "full_attention": {
+        "partial_rotary_factor": 1.0,
+        "rope_theta": 10000000,
+        "rope_type": "default",
+    },
+    "sliding_attention": {
+        "partial_rotary_factor": 1.0,
+        "rope_theta": 10000,
+        "rope_type": "default",
+    },
+}
+
+
+def _dory_loop_at(index: int) -> int:
+    """Loop id of one expanded Dory layer at the published loop count."""
+    if index < _DORY_N_IN + _DORY_N_REC:
+        return 0
+    if index < _DORY_N_IN + _DORY_N_REC * _DORY_LOOPS:
+        return 1
+    return 0
+
+
+def _bill_dory_4b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.516: bill published Dory1.0-4B dense silu(gate)*up.
+
+    DoryForCausalLM runs one sublayer per physical layer. An MLP sublayer
+    is down(silu(gate) * up) at intermediate_size. An attention sublayer
+    has no FFN (ffn.kind is none). The published n_recurrent_loops is 2,
+    so the executed stack is 112 layers: 56 dense gated SiLU layers and
+    56 attention layers. The product width is 56 * 7168 = 401,408.
+    dense_silu_product inserts act then mlp_mul only when ffn.kind is
+    dense. A kind-none layer does not bill mlp_mul even if product_rule
+    is set. This gate leaves product_rule empty on those layers.
+    The rule is also stored on the physical dense layers. with_loops
+    copies it onto later applications of the recurrent block and leaves
+    attention copies unbound. vec_kind stays empty. This does not add a
+    vec_kind. nGPT justnorm, slerp, qk-norm, and the fused sigmoid output
+    gate stay on the existing ops. Same-width MXFP8 and NVFP4 clones stay
+    off this bill. The row stays outside the front 60.
+    """
+    if spec.id != _DORY_4B:
+        raise ValueError("dory 4b id is not the published row")
+    if c.get("model_type") != "dory":
+        raise ValueError("dory 4b model_type is not dory")
+    if c.get("architectures") != ["DoryForCausalLM"]:
+        raise ValueError("dory 4b architecture is not dory")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("dory 4b hidden_act is not silu")
+    if "torch_dtype" in c or c.get("dtype") != "bfloat16":
+        raise ValueError("dory 4b dtype is not bfloat16")
+    if c.get("intermediate_size") != _DORY_FF:
+        raise ValueError("dory 4b intermediate_size is not 7168")
+    if c.get("head_dim") != _DORY_HD:
+        raise ValueError("dory 4b head_dim is not 256")
+    if (c.get("hidden_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads")) != (
+            _DORY_H, _DORY_PHYS, _DORY_HEADS, _DORY_KV):
+        raise ValueError("dory 4b geometry is not the published row")
+    if tuple(c.get("layer_types") or ()) != _DORY_TYPES:
+        raise ValueError("dory 4b layer_types is not the published pattern")
+    if (c.get("n_input_layers"), c.get("n_recurrent_layers"),
+            c.get("n_output_layers"), c.get("n_recurrent_loops")) != (
+            _DORY_N_IN, _DORY_N_REC, _DORY_N_OUT, _DORY_LOOPS):
+        raise ValueError("dory 4b loop counts are not the published row")
+    if "rope_scaling" in c:
+        raise ValueError("dory 4b rope_scaling is set")
+    if "rope_theta" in c:
+        raise ValueError("dory 4b rope_theta is set")
+    if c.get("rope_parameters") != _DORY_ROPE:
+        raise ValueError("dory 4b rope_parameters is not the published row")
+    if c.get("sliding_window") != 1024:
+        raise ValueError("dory 4b sliding_window is not 1024")
+    if c.get("attention_bias") is not False:
+        raise ValueError("dory 4b attention_bias is not false")
+    if c.get("mlp_bias") is not False:
+        raise ValueError("dory 4b mlp_bias is not false")
+    if c.get("tie_word_embeddings") is not False:
+        raise ValueError("dory 4b tie_word_embeddings is not false")
+    if c.get("vocab_size") != 131072:
+        raise ValueError("dory 4b vocab_size is not 131072")
+    if c.get("max_position_embeddings") != 262144:
+        raise ValueError("dory 4b max_position_embeddings is not 262144")
+    if c.get("ngpt_alpha_init") != 0.05:
+        raise ValueError("dory 4b ngpt_alpha_init is not 0.05")
+    if c.get("initializer_range") != 0.0177:
+        raise ValueError("dory 4b initializer_range is not 0.0177")
+    if c.get("attention_output_gate_logit_scale_init") is not None:
+        raise ValueError("dory 4b attention output gate scale is set")
+    if "quantization_config" in c:
+        raise ValueError("dory 4b quantization_config is set")
+    if any((("swiglu" in k) or ("clamp" in k)) for k in c):
+        raise ValueError("dory 4b swiglu_limit is set")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "n_shared_experts",
+                "shared_expert_intermediate_size", "num_dense_layers"):
+        if key in c:
+            raise ValueError("dory 4b moe key is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("dory 4b partial_rotary_factor is set")
+    if "output_gate_type" in c:
+        raise ValueError("dory 4b output_gate_type is set")
+    for key in ("vision_config", "text_config", "mtp_num_hidden_layers",
+                "num_nextn_predict_layers"):
+        if key in c:
+            raise ValueError("dory 4b extra key is set")
+    if set(c) != _DORY_KEYS:
+        raise ValueError("dory 4b config keys are not the published row")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.kv_fmt != "bf16"):
+        raise ValueError("dory 4b dtype is not bfloat16")
+    if spec.quantized_release:
+        raise ValueError("dory 4b quantization_config is set")
+    if len(spec.layers) != _DORY_EXP or spec.n_layers != _DORY_EXP:
+        raise ValueError("dory 4b expansion is not 56 dense and 56 attention")
+    if len(spec.loop_phys) != _DORY_PHYS:
+        raise ValueError("dory 4b physical mix is not 36 dense and 36 attention")
+    if spec.loop_spec != (_DORY_N_IN, _DORY_N_REC, _DORY_LOOPS, "per_loop"):
+        raise ValueError("dory 4b loop expansion is not the published row")
+    if spec.mtp_layers:
+        raise ValueError("dory 4b mtp is set")
+    if spec.vision is not None:
+        raise ValueError("dory 4b vision is set")
+    if spec.readout_rows:
+        raise ValueError("dory 4b readout is set")
+    if spec.final_norm_params != 0:
+        raise ValueError("dory 4b final norm is set")
+    if spec.logit_scale is not True or spec.io_misc_params != 131072:
+        raise ValueError("dory 4b logit scale is not set")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers) or any(
+            L.vec_kind for L in spec.loop_phys):
+        raise ValueError("dory 4b vec_kind is already set")
+    if spec.hidden != _DORY_H or spec.max_ctx != 262144 or spec.vocab != 131072:
+        raise ValueError("dory 4b geometry is not the published row")
+    if spec.tie_embeddings is not False:
+        raise ValueError("dory 4b tie_word_embeddings is not false")
+    if len(_DORY_EXP_TYPES) != _DORY_EXP or _DORY_EXP_TYPES.count("mlp") != 56:
+        raise RuntimeError("dory 4b expanded pattern drifted")
+    q_n = 2 * _DORY_HEADS * _DORY_HD
+    kv_n = _DORY_KV * _DORY_HD
+    o_k = _DORY_HEADS * _DORY_HD
+    attn_misc = 2 * _DORY_HEADS * _DORY_HD + _DORY_H
+    mlp_misc = 2 * _DORY_FF + _DORY_H
+
+    def _check(L: Layer, kind: str, loop: int, where: str) -> None:
+        if L.loop != loop or L.kv_shared or L.product_rule or L.vec_kind:
+            raise ValueError("dory 4b loop expansion is not the published row")
+        if kind == "mlp":
+            f = L.ffn
+            if (f.kind != "dense" or not f.gated or f.d_ff != _DORY_FF
+                    or f.n_experts or f.top_k or f.d_expert or f.n_shared
+                    or f.d_shared or f.latent):
+                raise ValueError("dory 4b mlp is not dense swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError("dory 4b mlp is not gate_up then down")
+            up, down = L.ffn_linears
+            if (up.k != _DORY_H or up.n != 2 * _DORY_FF
+                    or down.k != _DORY_FF or down.n != _DORY_H):
+                raise ValueError("dory 4b mlp is not gate_up then down")
+            if L.attn_linears or L.core is None or L.core.kind != "none":
+                raise ValueError("dory 4b mlp is not dense swiglu")
+            if L.misc_params != mlp_misc:
+                raise ValueError("dory 4b mlp misc is not suv plus alpha")
+            return
+        if L.ffn.kind != "none" or L.ffn_linears:
+            raise ValueError("dory 4b none layer is not attention")
+        window = 1024 if kind == "sliding_attention" else None
+        core = L.core
+        if (core is None or core.kind != "gqa" or core.n_q != _DORY_HEADS
+                or core.n_kv != _DORY_KV or core.qk_dim != _DORY_HD
+                or core.v_dim != _DORY_HD or core.window != window
+                or not core.qk_norm or core.no_rope or core.out_gate_fn
+                or core.causal is not True):
+            raise ValueError("dory 4b attention is not gqa")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("dory 4b attention is not q k v o")
+        q, k, v, o = L.attn_linears
+        if (q.k != _DORY_H or q.n != q_n or q.n == _DORY_H
+                or k.k != _DORY_H or k.n != kv_n
+                or v.k != _DORY_H or v.n != kv_n
+                or o.k != o_k or o.n != _DORY_H):
+            raise ValueError("dory 4b q width is not the fused output gate")
+        if L.misc_params != attn_misc:
+            raise ValueError("dory 4b attn misc is not sqk plus alpha")
+        if where == "expanded" and kind not in ("sliding_attention", "full_attention"):
+            raise ValueError("dory 4b attention is not gqa")
+
+    for i, kind in enumerate(_DORY_TYPES):
+        _check(spec.loop_phys[i], kind, 0, "physical")
+    n_phys_dense = sum(1 for L in spec.loop_phys if L.ffn.kind == "dense")
+    n_phys_none = sum(1 for L in spec.loop_phys if L.ffn.kind == "none")
+    if n_phys_dense != 36 or n_phys_none != 36:
+        raise ValueError("dory 4b physical mix is not 36 dense and 36 attention")
+    for i, kind in enumerate(_DORY_EXP_TYPES):
+        _check(spec.layers[i], kind, _dory_loop_at(i), "expanded")
+    n_dense = sum(1 for L in spec.layers if L.ffn.kind == "dense")
+    n_none = sum(1 for L in spec.layers if L.ffn.kind == "none")
+    if n_dense != 56 or n_none != 56:
+        raise ValueError("dory 4b expansion is not 56 dense and 56 attention")
+
+    def _stamp(L: Layer) -> Layer:
+        if L.ffn.kind == "none":
+            return L
+        if L.ffn.kind != "dense" or not L.ffn.gated:
+            raise ValueError("dory 4b mlp is not dense swiglu")
+        return replace(L, product_rule=_RULE_DENSE)
+
+    phys = tuple(_stamp(L) for L in spec.loop_phys)
+    stamped = with_loops(replace(spec, loop_phys=phys), _DORY_LOOPS, "per_loop")
+    for i, kind in enumerate(_DORY_EXP_TYPES):
+        L = stamped.layers[i]
+        if L.loop != _dory_loop_at(i) or L.kv_shared:
+            raise ValueError("dory 4b loop expansion is not the published row")
+        if kind == "mlp":
+            if L.ffn.kind != "dense" or L.product_rule != _RULE_DENSE:
+                raise ValueError("dory 4b dense layer product rule is not dense_silu_product")
+        elif L.ffn.kind != "none" or L.product_rule:
+            raise ValueError("dory 4b none layer product rule is set")
+    for L in stamped.loop_phys:
+        if L.ffn.kind == "dense" and L.product_rule != _RULE_DENSE:
+            raise ValueError("dory 4b dense layer product rule is not dense_silu_product")
+        if L.ffn.kind == "none" and L.product_rule:
+            raise ValueError("dory 4b none layer product rule is set")
+    note = (
+        "0.516: Dory1.0-4B MLP is down(silu(gate) * up). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "Only the 56 expanded dense FFN layers are billed. "
+        "The 56 attention layers have ffn kind none and do not bill mlp_mul. "
+        "Looped copies of a dense layer keep the rule. "
+        "Attention copies stay unbound. "
+        "The fused sigmoid output gate, nGPT qk-norm, justnorm, and slerp "
+        "stay on the existing ops. "
+        "q width is the fused output gate and is not hidden. "
+        "The row stays outside the front 60. "
+        "MXFP8 and NVFP4 same-width clones stay unbound."
+    )
+    return replace(stamped, notes=stamped.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -13102,6 +13382,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("lfm2 230m product rule is not dense_silu_product")
         return _bill_lfm2_230m_product(spec, c)
+    if spec.id == _DORY_4B:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("dory 4b product rule is not dense_silu_product")
+        return _bill_dory_4b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 

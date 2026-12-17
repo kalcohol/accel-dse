@@ -109,7 +109,7 @@ def _fpx(top):
 
 
 def test_version_allowlist_and_catalog():
-    assert __version__ == "0.515.0"
+    assert __version__ == "0.516.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -124,7 +124,7 @@ def test_version_allowlist_and_catalog():
     assert "qwen3.6-27b-fp8" not in vr.QWEN35_IDS
     assert "qwen4-35b-a3b" not in vr.QWEN35_IDS
     assert "qwen4-35b-a3b-fp8" not in vr.QWEN35_IDS
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 39
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert "qwen3.6-35b-a3b" not in vr.UNBOUND_PRODUCT_RULES
     assert "qwen3.6-35b-a3b-fp8" not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.RULES) == _RULES

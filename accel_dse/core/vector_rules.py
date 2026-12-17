@@ -554,6 +554,19 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # block__name_mlp, the false autocast flags, and the false quantized
     # param flags are published and do not change Lfm2MLP.forward.
     "lfm2.5-230m": RULE_DENSE,
+    # 0.516: Dory1.0-4B dense MLP. vec_kind stays empty.
+    # DoryMLP is down(silu(gate) * up). hidden_act is silu.
+    # Each physical sublayer is attention or MLP, not both.
+    # 72 physical layers expand to 112: 16 input + 40 recurrent * 2
+    # loops + 16 output. 56 of those are dense gated SiLU
+    # (d_ff=7168). 56 * 7168 = 401,408. The other 56 are attention
+    # and ffn.kind is none, so they do not bill mlp_mul.
+    # The rule is stored on the physical dense layers. with_loops
+    # copies it onto later loop applications. Attention copies stay
+    # unbound. The row stays outside the front 60 (index 210).
+    # Same-width clones stay off this table: dory1.0-4b-mxfp8
+    # (index 211) and dory1.0-4b-nvfp4 (index 212).
+    "dory1.0-4b": RULE_DENSE,
 }
 
 
