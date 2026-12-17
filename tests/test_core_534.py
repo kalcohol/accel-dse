@@ -13,8 +13,8 @@ UNBOUND_MULTI_PRODUCT_RULES grows from 23 to 25.
 
 Chat-FP8 and Thinking-FP8 are the same class with mixed bf16 blocks, so
 mlp_mul would not match the GEMM activation. Lite is longcat_flash_ngram.
-Thinking-2601, Prover, and Thinking-2601-FP8 are LongcatCausalLM. Omni
-is a separate tower family. Those rows stay unbound.
+Omni is a separate tower family. Those rows stay unbound. 0.538 bills
+LongcatCausalLM.
 """
 from __future__ import annotations
 
@@ -54,9 +54,6 @@ _EXCLUDED = (
     ("longcat-flash-thinking-fp8", 108, "LongcatFlashForCausalLM"),
     ("longcat-flash-lite", 109, "LongcatFlashNgramForCausalLM"),
     ("longcat-flash-lite-fp8", 110, "LongcatFlashNgramForCausalLM"),
-    ("longcat-flash-thinking-2601", 111, "LongcatCausalLM"),
-    ("longcat-flash-prover", 112, "LongcatCausalLM"),
-    ("longcat-flash-thinking-2601-fp8", 113, "LongcatCausalLM"),
     ("longcat-flash-omni", 114, "LongcatFlashOmniForCausalLM"),
     ("longcat-flash-omni-fp8", 115, "LongcatFlashOmniForCausalLM"),
 )
@@ -118,7 +115,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.537.0"
+    assert __version__ == "0.538.0"
     assert _HITS == 8
     assert _WIDTH == 802816
     ids = [e["id"] for e in entries()]
@@ -134,8 +131,11 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 25
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
+        "longcat-flash-thinking-2601", "longcat-flash-prover",
+        "longcat-flash-thinking-2601-fp8",
+    }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES
         assert mid not in vr.UNBOUND_PRODUCT_RULES
@@ -361,9 +361,12 @@ def test_excluded_longcat_rows_stay_unbound():
     assert lite.mtp_layers == () and lite.act_fmt == "bf16"
     assert "model_type" not in load_release(lite.hf_id)["config"]
     causal = get_model("longcat-flash-thinking-2601")
-    assert causal.mtp_layers and all(L.product_rules == () for L in causal.layers)
+    assert causal.mtp_layers
+    assert causal.layers[0].product_rules == (
+        "dense_silu_product", "routed_gated_silu_product")
     prover = get_model("longcat-flash-prover")
     assert prover.mtp_layers == ()
+    assert prover.layers[0].product_rules == causal.layers[0].product_rules
     omni = get_model("longcat-flash-omni")
     assert omni.vision is not None and omni.mtp_layers == ()
     assert bound.isdisjoint({mid for mid, *_rest in _EXCLUDED})

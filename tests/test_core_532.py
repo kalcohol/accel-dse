@@ -114,7 +114,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.537.0"
+    assert __version__ == "0.538.0"
     assert _WIDTH == 344064
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -126,9 +126,11 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 25
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
         "longcat-flash-chat", "longcat-flash-thinking",
+        "longcat-flash-thinking-2601", "longcat-flash-prover",
+        "longcat-flash-thinking-2601-fp8",
     }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES

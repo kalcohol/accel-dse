@@ -61,6 +61,8 @@ _PRIOR = {
     "ernie-4.5-21b-a3b-pt", "ernie-4.5-21b-a3b-base-pt",
     "ernie-4.5-21b-a3b-thinking",
     "longcat-flash-chat", "longcat-flash-thinking",
+    "longcat-flash-thinking-2601", "longcat-flash-prover",
+    "longcat-flash-thinking-2601-fp8",
 }
 _RELEASE_FILES = {
     "zai-org__GLM-4.5.json",
@@ -126,7 +128,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.537.0"
+    assert __version__ == "0.538.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -142,7 +144,7 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 25
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
     for mid, *_rest in _FRONT:
         assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES

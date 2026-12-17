@@ -6,6 +6,35 @@
 
 
 
+## [0.538.0] — 2026-12-17
+
+### LongCat `LongcatCausalLM` 按两条已有规则入账
+
+三条官方顶层 `LongcatCausalLM`（类 `model_type` 是 `longcat`）都在前 60 行之外。发布 JSON 没有 `model_type` 和 `hidden_act`。`auto_map` 指向 `configuration_longcat` / `modeling_longcat.LongcatForCausalLM`。类默认激活是 `silu`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `longcat-flash-thinking-2601`（下标 111，`meituan-longcat/LongCat-Flash-Thinking-2601`，官方 BF16，一层 MTP 不打标）
+- `longcat-flash-prover`（112，`meituan-longcat/LongCat-Flash-Prover`，官方 BF16，配置与 Thinking-2601 相同，没有 MTP）
+- `longcat-flash-thinking-2601-fp8`（113，`meituan-longcat/LongCat-Flash-Thinking-2601-FP8`，官方 FP8，一层 MTP 不打标）
+
+主栈和 0.534 的 Flash 相同。每个 block 是一层 MoE 子层加一层稠密 SwiGLU。28 个 block 共 56 层，交替为 MoE、稠密。稠密子层宽 `ffn_hidden_size` 12288。MoE 是 top-12，512 个有权重专家，专家宽 2048，另有 256 个恒等 zero-expert。没有共享专家，也没有分组路由。恒等 zero-expert 和 MoE 子层上的并行稠密宽度会让 `routed_plain_silu_product` 与 `routed_shared_one_silu_product` 失败，所以路由规则用 `routed_gated_silu_product`。每个 token 期望命中 `12 * 512 / 768 = 8` 个有权重专家。
+
+主栈相乘宽度三行相同：`28 * 12288 + 28 * 8 * 2048 = 802,816`。MoE 子层上的并行稠密 SiLU 仍是历史 `act`（`a_fmt` 缺省 bf16，宽度 `4 * 12288`），不插入 `mlp_mul`。恒等 zero-expert 是拷贝，不是相乘。`expert_act` 仍是 bf16。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 25 条到 28 条。这三行的值都是 `("dense_silu_product", "routed_gated_silu_product")`，和 0.534 的 `longcat-flash-chat`、`longcat-flash-thinking` 相同。`product_rule` 保持空。每个主栈层都存这个二元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密子层只计 `dense_silu_product`，MoE 子层只计路由专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。BF16 两行是 bf16。Thinking-2601-FP8 是 fp8。GEMM 的名字、形状、FLOPs 不变。`rope_scaling` 是 `deepseek_yarn`（`max_position_embeddings` 983040，`rope_theta` 1000000）。它不改变 GEMM，也不改变相乘宽度。改过的 yarn、上下文或 `rope_theta` 会在入账前被拒绝。
+
+Thinking-2601-FP8 入账，因为被忽略的名单里没有专家投影，也没有稠密 MLP 投影。`ignored_layers` 有 571 个名字，全是注意力投影、RMSNorm、router、embedding、`lm_head` 和 norm。专家角色和 `mlp` 角色都是纯 fp8，没有 `expert_bf16`、`mlp_bf16`、`act_expert_bf16`、`act_mlp_bf16`。`act_fmt` 是 fp8。专家 GEMM 和稠密 GEMM（含 MoE 子层上的 `moe.gate_up` / `moe.down`）的 `a_fmt` 都是 fp8，和 `act_fmt` 一致，所以 `mlp_mul` 跟得上。注意力 GEMM 经 `act_attn` 保持 bf16，不是相乘位点。router 权重是 fp32，激活仍是全局 fp8，也不是相乘位点。
+
+不绑的行：
+
+- `longcat-flash-chat`（105）和 `longcat-flash-thinking`（106）已在 0.534 入账，规则二元组不变，这一轮不改计费。
+- `longcat-flash-chat-fp8`（107）和 `longcat-flash-thinking-fp8`（108）仍是同一个 `LongcatFlashForCausalLM`。被忽略的专家块和稠密块保持 bf16，而 `mlp_mul` 会跟模型 `act_fmt`（fp8），和这些 GEMM 的激活对不上。
+- `longcat-flash-lite`（109）和 `longcat-flash-lite-fp8`（110）是 `LongcatFlashNgramForCausalLM`，类 `model_type` 是 `longcat_flash_ngram`。
+- `longcat-flash-omni`（114）和 `longcat-flash-omni-fp8`（115）是 `LongcatFlashOmniForCausalLM`，文本栈之外还有视觉塔和音频塔。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.537.0] — 2026-12-17
 
 ### 多芯片并行（TP / PP / EP）扩展与互联选型面板

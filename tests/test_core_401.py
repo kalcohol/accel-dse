@@ -70,15 +70,10 @@ def test_longcat_thinking_2601_matches_flash_and_runs_vllm_mtp():
     assert m.fmt("mtp").fmt == "bf16" and m.fmt("expert").fmt == "bf16"
     assert "expert_bf16" not in dict(m.formats) and "mtp_fp8" not in dict(m.formats)
     ph = Phase("decode", 1, 1, 64)
-    # 0.534 tags Chat product sites. Thinking-2601 stays unbound, so the
-    # main-stack op list diverges at mlp_mul. GEMM names and shapes stay.
-    def _gemms(ops):
-        return [
-            (op.name, op.k, op.n, op.w_fmt, op.w_bits)
-            for op in ops if op.kind == "gemm"
-        ]
-    assert _gemms(build_rank_ops(m, 0, ph, Shard())) == _gemms(build_rank_ops(chat, 0, ph, Shard()))
-    assert _gemms(build_rank_ops(m, 1, ph, Shard())) == _gemms(build_rank_ops(chat, 1, ph, Shard()))
+    # 0.538 tags Thinking-2601 with the same two rules as Chat. The
+    # main-stack op list matches, including mlp_mul. GEMM shapes stay.
+    assert _sig(build_rank_ops(m, 0, ph, Shard())) == _sig(build_rank_ops(chat, 0, ph, Shard()))
+    assert _sig(build_rank_ops(m, 1, ph, Shard())) == _sig(build_rank_ops(chat, 1, ph, Shard()))
     assert _sig(_mtp_ops(m, ph, Shard())) == _sig(_mtp_ops(chat, ph, Shard()))
     assert next(op for op in build_rank_ops(m, 0, ph, Shard()) if op.name == "pv").n == V
     assert next(op for op in _mtp_ops(m, ph, Shard()) if op.name == "pv").n == QK
@@ -173,15 +168,10 @@ def test_yarn_does_not_change_gemms_and_rejects_other_stacks():
     cfg["rope_scaling"]["mscale"] = 0.5
     cfg["max_position_embeddings"] = 4096
     cfg["rope_theta"] = 10000.0
-    alt = from_release(m.id, m.hf_id, rel, cfg)
-    assert alt.param_check()["rel_err"] == 0.0
-    assert alt.mtp_params() == MTP and alt.params() == PARAMS
-    assert alt.max_ctx == 4096
-    assert alt.layers[0].core.v_dim == V and alt.mtp_layers[0].core.v_dim == QK
-    ph = Phase("decode", 1, 1, 64)
-    assert _sig(build_rank_ops(m, 0, ph, Shard())) == _sig(build_rank_ops(alt, 0, ph, Shard()))
-    assert _sig(_mtp_ops(m, ph, Shard())) == _sig(_mtp_ops(alt, ph, Shard()))
-    assert "factor 8" in " ".join(alt.notes)
+    # 0.538 refuses a perturbed yarn before product rules can leak.
+    # max_position_embeddings is part of the published geometry.
+    _raises(lambda: from_release(m.id, m.hf_id, rel, cfg),
+            "geometry is not the published row")
 
     yarn = copy.deepcopy(rel["config"])
     yarn["rope_scaling"] = dict(yarn["rope_scaling"])
