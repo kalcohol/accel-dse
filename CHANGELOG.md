@@ -6,6 +6,20 @@
 
 
 
+## [0.523.0] — 2026-12-17
+
+### Hunyuan-A13B-Instruct 按两条已有规则入账
+
+`tencent/Hunyuan-A13B-Instruct`（目录下标 116，官方 BF16）。在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+架构是 `HunYuanMoEV1ForCausalLM`，`model_type` 是 `hunyuan_v1_moe`，`hidden_act` 是 `silu`，`torch_dtype` 是 `bfloat16`（配置里没有 `dtype`）。几何是 `hidden_size=4096`、`num_hidden_layers=32`、`intermediate_size=3072`、`num_experts=64`、`moe_topk=[8]*32`、`moe_intermediate_size=[3072]*32`、`num_shared_expert=[1]*32`。32 层都是 MoE（top-8，专家宽 3072，一个共享专家宽 3072）。共享专家的线性层是 `router` / `shared_gate_up` / `shared_down`，没有 `shared_expert_gate`。主栈相乘宽度 `32 * (8 + 1) * 3072 = 884,736`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 从 6 条到 7 条。这一行的值是 `("routed_shared_one_silu_product", "shared_one_silu_product")`。`vec_kind` 和 `product_rule` 保持空。32 个主栈层的 `product_rules` 都是这个二元组。`ir.py` 按这两条 MoE 规则计：路由 `tokens * 8 * 3072`，共享 `tokens * 3072`。没有稠密层，不打 `dense_silu_product`。没有 MTP。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`，不复用 `glm5_swiglu`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。这一行是 bf16，所以 `mlp_mul` 也是 bf16。`expert_act` 仍是 bf16。router 仍是 fp32。GEMM 的名字、形状、FLOPs 不变。`hunyuanvideo`（下标 63，视频 DiT）不是同一份 `hunyuan_v1_moe` 配置，保持未打标。
+
+门在建层之前核对发布配置，拒绝改过的 `model_type`、架构、`hidden_act`、`dtype` / `torch_dtype`、量化、clamp / swiglu、稠密层扰动（`moe_layer_num_skipped`、`dense_list`、`first_k_dense_replace`、`mlp_only_layers`）、MoE 几何、注意力、共享专家开关，以及路由字段。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.522.0] — 2026-12-17
 
 ### Qwen2.5-Omni 视觉塔与 Whisper-v3 一起入账

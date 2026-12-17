@@ -646,6 +646,18 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # glm-4.5 (index 16) and glm-4.6 (index 18) stay inside the front 60
     # and stay off. This does not extend glm5_swiglu.
     "glm-4.7-flash": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.523: Hunyuan-A13B-Instruct. Official BF16, model_type hunyuan_v1_moe.
+    # HunYuanMLP is down(silu(gate) * up) on the routed experts and on the
+    # one shared expert. MoE linears are router, shared_gate_up, shared_down.
+    # There is no shared_expert_gate. All 32 layers are MoE (top-8,
+    # d_expert=3072, one shared expert of width 3072).
+    # 32 * (8 + 1) * 3072 = 884,736.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills the two MoE rules. There is no dense layer and no MTP.
+    # The row stays outside the front 60 (index 116).
+    # hunyuanvideo (index 63) is a video DiT and stays off.
+    # This does not extend glm5_swiglu.
+    "hunyuan-a13b-instruct": (RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 

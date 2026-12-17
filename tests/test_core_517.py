@@ -88,7 +88,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.522.0"
+    assert __version__ == "0.523.0"
     assert WIDTH == 184_320
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -97,10 +97,10 @@ def test_version_catalog_and_tables():
     assert ids.index(_FP) == 378
     assert _BF not in ids[:60] and _FP not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 6
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 7
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
         _BF, _FP, "glm-4.7", "glm-4.7-fp8", "qwen3-coder-next-fp8",
-        "glm-4.7-flash",
+        "glm-4.7-flash", "hunyuan-a13b-instruct",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_BF] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_FP] == _RULES
