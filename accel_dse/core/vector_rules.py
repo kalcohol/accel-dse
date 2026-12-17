@@ -310,6 +310,10 @@ QWEN35_IDS = frozenset({
     "ornith-1.5-35b-a3b", "ornith-1.5-35b-a3b-fp8",
     "ornith-1.0-397b", "ornith-1.0-397b-fp8",
     "ornith-1.0-35b", "ornith-1.0-35b-fp8",
+    # 0.514: official Qwen3.6-35B-A3B bf16 and block-128 FP8. Text stack
+    # matches the billed 35B-A3B rows (qwen3_5_moe_text, silu, L=40,
+    # d_expert=512, top_k=8, d_shared=512). The 27B rows stay off.
+    "qwen3.6-35b-a3b", "qwen3.6-35b-a3b-fp8",
 })
 MUSE_IDS = frozenset({
     "muse-spark-open",

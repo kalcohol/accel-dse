@@ -577,8 +577,10 @@ EXTRA_TAIL = [
     # 0.500: official Qwen3.6. Same builders as the cataloged Qwen3.5 MoE and
     # Qwen3.5 dense rows. 35B-A3B (bf16) matches startlux-decision-v1-35b-a3b
     # header for header. 27B (bf16 and official FP8) matches Qwen3.8-27B.
-    # Not a new vec_kind. Same-width clones stay out of UNBOUND_PRODUCT_RULES
-    # and off the qwen35_moe allowlist. product_rule stays empty.
+    # Not a new vec_kind. 0.514 puts the two 35B-A3B ids on QWEN35_IDS
+    # (qwen35_moe: routed_gated_silu_product + shared_positive_silu_product).
+    # The 27B rows stay off that allowlist and out of UNBOUND_PRODUCT_RULES.
+    # product_rule stays empty; the 35B product comes from the kind binding.
     ("qwen3.6-35b-a3b", "Qwen/Qwen3.6-35B-A3B"),
     ("qwen3.6-35b-a3b-fp8", "Qwen/Qwen3.6-35B-A3B-FP8"),
     ("qwen3.6-27b", "Qwen/Qwen3.6-27B"),

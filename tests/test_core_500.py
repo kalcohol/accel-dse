@@ -4,9 +4,9 @@ Qwen3.6-35B-A3B is Qwen3_5MoeForConditionalGeneration (qwen3_5_moe /
 qwen3_5_moe_text). The bf16 header matches startlux-decision-v1-35b-a3b.
 Qwen3.6-27B is Qwen3_5ForConditionalGeneration (qwen3_5 / qwen3_5_text).
 The bf16 and official FP8 headers match Qwen3.8-27B except transformers_version.
-No new vec_kind and no product_rule. Same-width clones stay out of
-UNBOUND_PRODUCT_RULES and off the qwen35_moe allowlist. The four rows stay
-outside the front 60.
+No new vec_kind and no product_rule. 0.514 puts the two 35B-A3B ids on
+QWEN35_IDS. The 27B rows stay out of UNBOUND_PRODUCT_RULES and off the
+qwen35_moe allowlist. The four rows stay outside the front 60.
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def _drop_tv(cfg):
 
 
 def test_version():
-    assert __version__ == "0.513.0"
+    assert __version__ == "0.514.0"
 
 
 def test_catalog_tail_and_unbound_invariants():
@@ -64,7 +64,11 @@ def test_catalog_tail_and_unbound_invariants():
         assert row["hf_id"] == _HF[mid]
         assert row["family"] == "Qwen3.6" and row["provider"] == "alibaba" and row["domain"] == "vlm"
         assert row["param_err"] == 0.0
-        assert mid not in DECISION_IDS and mid not in UNBOUND_PRODUCT_RULES and mid not in QWEN35_IDS
+        assert mid not in DECISION_IDS and mid not in UNBOUND_PRODUCT_RULES
+    for mid in _MOE:
+        assert mid in QWEN35_IDS
+    for mid in _DENSE:
+        assert mid not in QWEN35_IDS
     assert "qwen3.6" not in FROZEN_PRODUCT_KINDS and "qwen3_5_moe" not in FROZEN_PRODUCT_KINDS
     assert "startlux-decision-v1-35b-a3b" in QWEN35_IDS
     assert "ornith-1.5-35b-a3b" in QWEN35_IDS and "ornith-1.5-35b-a3b-fp8" in QWEN35_IDS
@@ -139,7 +143,8 @@ def test_official_geometry_reuses_qwen35():
         assert sum(L.core.kind == "linear" for L in m.layers) == 30
         assert sum(L.core.kind == "gqa" for L in m.layers) == 10
         assert m.mtp_layers[0].core.kind == "gqa" and m.mtp_layers[0].ffn.kind == "moe"
-        assert m.vec_kind == "" and {L.vec_kind for L in m.layers} == {""}
+        assert m.vec_kind == "qwen35_moe" and {L.vec_kind for L in m.layers} == {"qwen35_moe"}
+        assert {L.vec_kind for L in m.mtp_layers} == {""}
         assert {L.product_rule for L in m.layers} == {""}
         assert {L.product_rule for L in m.mtp_layers} == {""}
         assert m.vision is not None and m.vision.params == 446_571_248 and m.vision.extra == 0
