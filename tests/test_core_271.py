@@ -34,13 +34,14 @@ def test_exact_params_vs_header():
     o = m.omni
     assert m.params() == REL["params_llm"] == 7_615_616_512          # Thinker = Qwen2.5-7B (q / k / v bias, untied)
     assert m.vision.audio.params == 639_647_232                       # audio tower (no stored positions) + bos/eos rows
-    assert m.vision.extra == 676_550_144 and m.vision.params == REL["params_vision"]   # ViT stored only
+    assert m.vision.extra == 0 and m.vision.params == REL["params_vision"]
+    assert m.vision.params - m.vision.audio.params == 676_550_144
     assert o.talker_params == REL["params_talker"] == 1_351_360_256
     assert o.dit_params == 333_607_792 and o.bigvgan_params == 115_443_504 and o.ecapa_params == 1_729_280
     assert o.t2w_params == REL["params_token2wav"]
     assert REL["params_llm"] + REL["params_vision"] + REL["params_talker"] + REL["params_token2wav"] == _header_total()
     assert REL["roles"]["token2wav"].keys() == {"fp32"} and REL["roles"]["talker"].keys() == {"bf16"}
-    assert m.coverage == "partial" and any("视觉塔" in r for r in m.coverage_reasons)
+    assert m.coverage == "full" and m.coverage_reasons == ()
 
 
 def test_audio_tower_tokens_and_ops():
@@ -112,7 +113,7 @@ def test_speech_kpis_omni():
 
 def test_catalog_api_ui():
     e = next(x for x in list_models() if x["id"] == OM)
-    assert e["domain"] == "omni" and e["family"] == "Qwen2.5-Omni" and e["coverage"] == "partial"
+    assert e["domain"] == "omni" and e["family"] == "Qwen2.5-Omni" and e["coverage"] == "full"
     o = api.api_eval({"scenario": {"model": OM, "serving": {"prompt": 32, "out_len": 20, "ctx": 42}},
                       "audio_out_s": 2, "sensitivity": False, "goodput": False})
     assert o["speech"]["kind"] == "omni" and o["speech"]["codec_tokens"] == 100

@@ -17,6 +17,13 @@ docs/MODEL.md §20):
          Qwen ViT type is still refused.  Qwen3-Omni (``qwen3_omni_moe``) is that same deepstack tower, read from
          ``thinker_config.vision_config`` and stored with the AuT encoder on one ``VisionSpec``.  The release JSON
          omits ``num_position_embeddings``; the weight is the config-class default 2304.
+         Qwen2.5-Omni (``qwen2_5_omni``) is the Qwen2.5-VL ViT (``Qwen2_5OmniVisionEncoder``), also read from
+         ``thinker_config.vision_config`` and stored with the Whisper-v3 encoder on one ``VisionSpec``.
+         The Conv3d patch embed has no bias and there is no learned position table. Each block is
+         ``Qwen2_5OmniRMSNorm``, separate q / k / v (one GEMM), proj, and SwiGLU (``hidden_act`` silu).
+         Layers outside ``fullatt_block_indexes`` attend inside ``window_size`` tiles. The merger is
+         RMSNorm(hidden), Linear(4h, 4h), ``nn.GELU()``, Linear(4h, out). 0.522 bills those RMSNorms,
+         the gate SiLU, the product, and the merger GELU. RoPE and the residual adds stay in the tail.
          0.419 bills those ``nn.LayerNorm`` calls (fp32 reduction) and ``nn.GELU()`` on each merger
          (the erf form, after fc1, on merged rows and width 4h). The block MLP stays
          ``ACT2FN[hidden_act]`` = ``gelu_pytorch_tanh`` and is not billed. RoPE and the full
@@ -249,6 +256,17 @@ first merger linear is the erf form, on merged rows at ``4 * hidden``. SiLU,
 the product and GELU stay at the vision-role dtype. RMSNorm and LayerNorm
 stay fp32. The rotary ``torch.outer``, cos/sin, the full residual adds, and
 the window mask are not ops.
+Qwen2.5-Omni (``ln_mode`` ``qwen25vl``, family stays ``qwen``) bills
+``Qwen2_5OmniRMSNorm`` before attention, before the SwiGLU, and on the patch
+rows before the merger view (one rsqrt per token, width hidden).
+``ACT2FN["silu"]`` is ``x * sigmoid(x)`` on the gate only. The product with
+``up`` is one multiply. ``nn.GELU()`` after the first merger linear is the
+erf form, on merged rows at ``4 * hidden``. Layers in ``fullatt_block_indexes``
+attend the whole frame. Other layers attend ``get_vision_window_index`` tiles
+(``window_size // merge // patch`` merged tokens on a side). The window
+reorder and its reverse gather are vector copies. SiLU, the product and GELU
+stay at the vision-role dtype. RMSNorm stays fp32. RoPE and the residual
+adds are not ops. q / k / v stay one GEMM.
 C-RADIO (family ``radio``) bills ``nn.LayerNorm`` before attention and before
 the MLP, ``ACT2FN["gelu"]`` (``nn.functional.gelu``, the erf form) on the MLP
 intermediate, and the projector ``NemotronH_Omni_RMSNorm`` on the shuffled
@@ -365,6 +383,14 @@ QWEN3_OMNI_REPOS = (
     "Qwen/Qwen3-Omni-30B-A3B-Thinking",
     "Qwen/Qwen3-Omni-30B-A3B-Captioner",
 )
+# 0.522 Qwen2.5-Omni Thinker. preprocessor_config.json is Qwen2VLImageProcessor
+# (min_pixels 3136, max_pixels 12845056, patch 14, merge 2, temporal 2). There is
+# no video_preprocessor_config.json. Qwen2_5OmniProcessor.videos_kwargs sets the
+# per-frame size to 128*28*28 .. 768*28*28 (28 = patch * merge). Both releases match.
+QWEN25_OMNI_REPOS = (
+    "Qwen/Qwen2.5-Omni-7B",
+    "Qwen/Qwen2.5-Omni-3B",
+)
 _QWEN3_OMNI_NPE = 2304
 
 # released image-processor settings (preprocessor_config.json / processor_config.json / inference/config.json)
@@ -452,6 +478,8 @@ _PREPROC = {
     **{k: {"min_px": 65536, "max_px": 16777216} for k in QWEN3_VL_REPOS},
     # 0.520 Qwen3-Omni image path: Qwen2VLImageProcessor, not the Qwen3-VL 65536 / 16777216 bounds.
     **{k: {"min_px": 3136, "max_px": 12845056} for k in QWEN3_OMNI_REPOS},
+    # 0.522 Qwen2.5-Omni image path: same pixel bounds, factor 28 (patch 14 * merge 2).
+    **{k: {"min_px": 3136, "max_px": 12845056} for k in QWEN25_OMNI_REPOS},
     # 0.388 WeVisOne: same pixel bounds (processor_config.json, both sizes)
     **{k: {"min_px": 65536, "max_px": 16777216} for k in WEVIS_REPOS},
 }
@@ -532,6 +560,10 @@ for _ev in (
 # the count is a multiple of temporal_patch_size. There is no clip-level pixel budget.
 _VIDEO.update({k: {"min_px": 128 * 32 * 32, "max_px": 768 * 32 * 32, "per_frame": 1}
                for k in QWEN3_OMNI_REPOS})
+# 0.522 Qwen2.5-Omni video. Qwen2_5OmniProcessor overrides the missing video
+# preprocessor to a per-frame Qwen2VLVideoProcessor size. Factor is 28.
+_VIDEO.update({k: {"min_px": 128 * 28 * 28, "max_px": 768 * 28 * 28, "per_frame": 1}
+               for k in QWEN25_OMNI_REPOS})
 # 「来源」 transformers qwen3_vl/video_processing_qwen3_vl.py: fps 2, min_frames 4, max_frames 768, max_video_tokens 768
 VIDEO_FPS, VIDEO_MIN_FRAMES, VIDEO_MAX_FRAMES, VIDEO_MAX_TOK = 2, 4, 768, 768
 
@@ -611,6 +643,8 @@ class VisionSpec:
     # linear_proj nn.GELU() (erf). The block MLP stays gelu_pytorch_tanh.
     # 0.435: "minicpm" bills MiniCPM-V-4.7 nn.LayerNorm calls and the final
     # merger nn.GELU() (erf). The block MLP and vit_merger stay gelu_pytorch_tanh.
+    # 0.522: "qwen25vl" bills Qwen2.5-Omni RMSNorm, gate SiLU, and merger nn.GELU().
+    # Window layers use get_vision_window_index tiles, not the MiMo band mask.
     ln_mode: str = ""
     # 0.419: deepstack block indexes, in merger order. Empty when deepstack is 0.
     ds_idx: tuple[int, ...] = ()
@@ -3711,6 +3745,34 @@ def _need_pos_int(value, what: str) -> int:
     return value
 
 
+def _qwen25_window_keys(ph: int, pw: int, merge: int, patch: int, window_px: int) -> int:
+    """Sum of squared window lengths in patch tokens for one temporal index.
+
+    ``get_vision_window_index``: ``vit_merger_window_size = window_size //
+    spatial_merge_size // patch_size``. Each window is that many merged tokens
+    on a side, and each merged token is ``merge * merge`` patches. A remainder
+    window is smaller. The pad of masked indexes is dropped before attention,
+    so it adds no keys. One image, or one video temporal slice, is one grid.
+    """
+    if merge < 1 or patch < 1 or ph % merge or pw % merge:
+        raise ValueError("qwen25vl patch grid is not divisible by the merge")
+    side = window_px // merge // patch
+    if side < 1:
+        raise ValueError("qwen25vl window does not cover one merged token")
+    unit = merge * merge
+    mh, mw = ph // merge, pw // merge
+    total = 0
+    nh = (mh + side - 1) // side
+    nw = (mw + side - 1) // side
+    for ih in range(nh):
+        height = min(side, mh - ih * side)
+        for iw in range(nw):
+            width = min(side, mw - iw * side)
+            n = height * width * unit
+            total += n * n
+    return total
+
+
 def _qwen3_omni_vision(cfg: dict, hf_id: str) -> VisionSpec | None:
     """Qwen3-Omni Thinker: the Qwen3-VL deepstack ViT plus the AuT encoder.
 
@@ -3774,6 +3836,80 @@ def _qwen3_omni_vision(cfg: dict, hf_id: str) -> VisionSpec | None:
                       deepstack=n_ds, ds_idx=tuple(raw), ln_mode="qwen3vl", audio=au)
 
 
+def _qwen25_index_list(raw, depth: int, what: str) -> tuple[int, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"{what} is empty")
+    if any(isinstance(i, bool) or not isinstance(i, int) for i in raw):
+        raise ValueError(f"{what} is not a list of ints")
+    if any(i < 0 or i >= depth for i in raw):
+        raise ValueError(f"{what} are outside the ViT")
+    if len(set(raw)) != len(raw):
+        raise ValueError(f"{what} are not unique")
+    return tuple(raw)
+
+
+def _qwen25_omni_vision(cfg: dict, hf_id: str) -> VisionSpec | None:
+    """Qwen2.5-Omni Thinker: the Qwen2.5-VL ViT plus the Whisper-v3 encoder.
+
+    ``thinker.visual`` is ``Qwen2_5OmniVisionEncoder``: Conv3d patch embed with
+    no bias, 32 RMSNorm blocks (separate q / k / v, proj, SwiGLU), and one
+    merger (RMSNorm on hidden, then Linear, GELU, Linear). There is no learned
+    position table. q / k / v are separate linears; the parameter count matches
+    one fused qkv. ``params`` is the ViT plus the audio encoder, which is
+    ``params_vision`` on both published releases, so ``from_release`` leaves
+    ``extra`` at 0. The audio weights are not added a second time.
+    """
+    au = audio_spec(cfg)
+    if au is None:
+        return None
+    if hf_id not in QWEN25_OMNI_REPOS:
+        raise ValueError(f"{hf_id}: qwen2_5_omni vision tower is not a published Qwen2.5-Omni release")
+    vc = (cfg.get("thinker_config") or {}).get("vision_config") or {}
+    if vc.get("model_type") != "qwen2_5_omni_vision_encoder":
+        raise ValueError("qwen2_5_omni vision model_type is not qwen2_5_omni_vision_encoder")
+    if vc.get("hidden_act") != "silu":
+        raise ValueError("qwen2_5_omni vision hidden_act is not silu")
+    if _need_pos_int(vc.get("in_channels"), "qwen2_5_omni vision in_channels") != 3:
+        raise ValueError("qwen2_5_omni vision in_channels is not 3")
+    if "in_chans" in vc and vc.get("in_chans") != 3:
+        raise ValueError("qwen2_5_omni vision in_chans is not 3")
+    need = ("depth", "hidden_size", "intermediate_size", "num_heads", "out_hidden_size",
+            "patch_size", "temporal_patch_size", "spatial_merge_size", "window_size")
+    missing = [k for k in need if k not in vc]
+    if missing:
+        raise ValueError("qwen2_5_omni vision_config is missing " + ", ".join(missing))
+    depth = _need_pos_int(vc["depth"], "qwen2_5_omni vision depth")
+    h = _need_pos_int(vc["hidden_size"], "qwen2_5_omni vision hidden_size")
+    inter = _need_pos_int(vc["intermediate_size"], "qwen2_5_omni vision intermediate_size")
+    heads = _need_pos_int(vc["num_heads"], "qwen2_5_omni vision num_heads")
+    out = _need_pos_int(vc["out_hidden_size"], "qwen2_5_omni vision out_hidden_size")
+    p = _need_pos_int(vc["patch_size"], "qwen2_5_omni vision patch_size")
+    t = _need_pos_int(vc["temporal_patch_size"], "qwen2_5_omni vision temporal_patch_size")
+    mk = _need_pos_int(vc["spatial_merge_size"], "qwen2_5_omni vision spatial_merge_size")
+    win = _need_pos_int(vc["window_size"], "qwen2_5_omni vision window_size")
+    if h % heads:
+        raise ValueError("qwen2_5_omni vision hidden_size is not divisible by num_heads")
+    if "embed_dim" in vc and vc.get("embed_dim") != h:
+        raise ValueError("qwen2_5_omni vision embed_dim is not hidden_size")
+    if "spatial_patch_size" in vc and vc.get("spatial_patch_size") != p:
+        raise ValueError("qwen2_5_omni vision spatial_patch_size is not patch_size")
+    if win // mk // p < 1:
+        raise ValueError("qwen2_5_omni vision window does not cover one merged token")
+    full = _qwen25_index_list(vc.get("fullatt_block_indexes"), depth, "qwen2_5_omni fullatt_block_indexes")
+    hm = h * mk * mk
+    # Conv3d bias is false. q, k, v and proj each have bias (same count as a fused qkv).
+    # Two RMSNorms per block. Merger ln_q is one RMSNorm on hidden, then two biased linears.
+    vit = (3 * t * p * p * h
+           + depth * (2 * h + _lin(h, 3 * h) + _lin(h, h) + 2 * _lin(h, inter) + _lin(inter, h))
+           + h + _lin(hm, hm) + _lin(hm, out))
+    pre = {"factor": p * mk, **_PREPROC[hf_id]}
+    post = ((hm, hm), (hm, out))
+    label = "Qwen2.5-VL ViT（窗口注意力）+ Whisper-v3 音频编码器（Qwen2.5-Omni thinker.visual + audio_tower）"
+    return VisionSpec("qwen", label, p, t, h, inter, depth, heads, h, True, mk, post,
+                      vit + au.params, tuple(sorted(pre.items())),
+                      win=win, full_idx=full, perm=1, ln_mode="qwen25vl", audio=au)
+
+
 def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
     """VisionSpec from the release's full config (``vision_config`` + text hidden size), or None."""
     vc = cfg.get("vision_config")
@@ -3781,15 +3917,8 @@ def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
     if "LongcatFlashOmniForCausalLM" in (cfg.get("architectures") or []) or cfg.get("model_type") == "longcat_flash_omni":
         return _longcat_omni_vision_spec(cfg)
     if cfg.get("model_type") == "qwen2_5_omni":
-        # 0.271 Qwen2.5-Omni: the audio tower is modelled; the Qwen2.5-VL ViT (thinker.visual) is stored only (the
-        # release params_vision surplus → VisionSpec.extra in from_release) — image / video prompts are not costed
-        au = audio_spec(cfg)
-        if au is not None:
-            return VisionSpec("audio", "Qwen2.5-Omni 音频编码器（Whisper-v3，200 帧分块、只跑有效帧）+ 平均池化 + 线性投影",
-                              0, 1, au.dims[0], int(au.mlp * au.dims[0]), au.depths[0], au.heads, au.dims[0], False, 1,
-                              (), au.params, (), audio=au,
-                              approx="视觉塔（Qwen2.5-VL ViT，thinker.visual）只计存储：图像 / 视频输入未建模")
-        return None
+        # 0.522: thinker.visual is the Qwen2.5-VL ViT. Whisper-v3 stays on VisionSpec.audio.
+        return _qwen25_omni_vision(cfg, hf_id)
     if cfg.get("model_type") == "qwen3_omni_moe":
         # 0.520: thinker.visual is the Qwen3-VL deepstack ViT. AuT stays on VisionSpec.audio.
         return _qwen3_omni_vision(cfg, hf_id)
@@ -4586,6 +4715,7 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
     ling = v.ln_mode == "ling"
     glm = v.family == "glm"
     mimo = v.ln_mode == "mimo"
+    q25 = v.ln_mode == "qwen25vl"
     radio = v.family == "radio"
     dseek = v.family == "ds"
     ernie = v.family == "ernievl"
@@ -4614,6 +4744,16 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
         if (not v.gated or v.kv_heads < 1 or len(v.post) != 2
                 or v.post[0] != (hm, hm) or v.post[1][0] != hm):
             raise ValueError("mimo vision block is not gqa swiglu plus a two-linear merger")
+    if q25:
+        # Qwen2_5OmniVisionBlock + Qwen2_5OmniPatchMerger. RMSNorm before attention
+        # and the SwiGLU, gate SiLU, ln_q on patch rows, nn.GELU() on merged rows.
+        # q/k/v stay one GEMM. RoPE and the residual adds are not ops.
+        if v.vec_fmt not in ("fp16", "bf16", "fp32"):
+            raise ValueError("qwen25vl vision activation dtype is not a vision float")
+        hm = h * v.merge * v.merge
+        if (not v.gated or v.kv_heads or v.qkv != h or v.deepstack or v.win < 1
+                or len(v.post) != 2 or v.post[0] != (hm, hm) or v.post[1][0] != hm):
+            raise ValueError("qwen25vl vision block is not mha swiglu plus a two-linear merger")
     if radio:
         # RadioLayer LayerNorms and RadioMLP ACT2FN["gelu"]. The projector RMSNorm
         # sits on the shuffled rows. relu2 and the identity LayerScale are not ops.
@@ -4808,6 +4948,10 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
             # norm1 is nn.RMSNorm(hidden) on patch tokens, before the fused qkv.
             # One rsqrt per token. q and k are not normalized.
             ops.append(_rms_vec(pfx + f"{li}.norm1", li, rows, h))
+        if q25:
+            # norm1 is Qwen2_5OmniRMSNorm(hidden) on patch tokens, before q/k/v.
+            # One rsqrt per token. q and k are not normalized.
+            ops.append(_rms_vec(pfx + f"{li}.norm1", li, rows, h))
         if radio:
             # norm1 is LayerNorm(hidden) on the billed patch rows, before fused qkv.
             # The ten cls / register tokens stay in the existing row approximation.
@@ -4886,6 +5030,9 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
             ops.append(_rms_vec(pfx + f"{li}.norm2", li, rows, h))
         if mimo:
             # norm2 is nn.RMSNorm(hidden) before the SwiGLU. The residual add is the full branch.
+            ops.append(_rms_vec(pfx + f"{li}.norm2", li, rows, h))
+        if q25:
+            # norm2 is Qwen2_5OmniRMSNorm(hidden) before the SwiGLU. The residual add is the full branch.
             ops.append(_rms_vec(pfx + f"{li}.norm2", li, rows, h))
         if radio:
             # norm2 is LayerNorm(hidden) before the MLP. The residual add is the full branch.
@@ -4969,6 +5116,11 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
             # not the fused 2x GEMM. The product with up is one multiply. Neither upcasts.
             ops.append(_silu_vec(pfx + f"{li}.silu", li, rows * v.inter, v.vec_fmt))
             ops.append(Op(pfx + f"{li}.mlp_mul", "vector", li, vec=rows * v.inter, a_fmt=v.vec_fmt))
+        if q25:
+            # Qwen2_5OmniMLP: down(act(gate) * up). ACT2FN["silu"] is x * sigmoid(x)
+            # on the gate only. The product with up is one multiply. Neither upcasts.
+            ops.append(_silu_vec(pfx + f"{li}.silu", li, rows * v.inter, v.vec_fmt))
+            ops.append(Op(pfx + f"{li}.mlp_mul", "vector", li, vec=rows * v.inter, a_fmt=v.vec_fmt))
         if dseek:
             # MLP.forward is w2(F.silu(gate) * up). F.silu is x * sigmoid(x) on the
             # gate only, so the width is intermediate, not the fused 2x GEMM. The
@@ -4981,11 +5133,22 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
             ops.append(Op(pfx + f"{li}.ls2", "vector", li, vec=rows * h * 2, a_fmt="bf16"))
         if pixtral:
             continue
-        if v.tile and grid is not None and li not in v.full_idx:
+        if q25:
+            # Full blocks use the frame cu_seqlens. Other blocks use window tiles.
+            # win is the pixel window, not a MiMo band radius.
+            if grid is None:
+                raise ValueError("qwen25vl window attention needs a patch grid")
+            if li in v.full_idx:
+                keys = N * N
+            else:
+                keys = _qwen25_window_keys(grid[0], grid[1], v.merge, v.patch, v.win)
+            ops += attn(str(li), li, N, keys, False)
+        elif v.tile and grid is not None and li not in v.full_idx:
             ops += attn(str(li), li, N, tile_keys(grid[0], grid[1], v.tile), False)
             continue
-        windowed = bool(v.win) and li not in v.full_idx
-        ops += attn(str(li), li, N, band_keys(N, v.win) if windowed else N * N, windowed and v.sink)
+        else:
+            windowed = bool(v.win) and li not in v.full_idx
+            ops += attn(str(li), li, N, band_keys(N, v.win) if windowed else N * N, windowed and v.sink)
         if minicpm and li == v.insert:
             # MiniCPMV4_7VisionModel runs this encoder layer, then vit_merger.
             # layer_norm1 is on the full patch rows. pre_norm is on the 2x2
@@ -5036,6 +5199,10 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
         # not 4 * hidden and not out_hidden_size. The released header stores
         # weight only; the class-default bias is not a tensor and is not an op.
         ops.append(_ln_vec(pfx + "ln_q", v.depth, images * N0, h))
+    if q25:
+        # ln_q is Qwen2_5OmniRMSNorm(context_dim) on the patch sequence, before the
+        # view to 4 * hidden. Rows are patches, not merged positions. Width is hidden.
+        ops.append(_rms_vec(pfx + "ln_q", v.depth, images * N0, h))
     if dseek:
         # ViT.norm is RMSNorm(hidden) on the patch rows, before the aligner pad
         # and unfold. Width is hidden, not the text hidden size. The row count
@@ -5132,6 +5299,10 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
             # nn.GELU() default approximate is 'none': the erf form. Width is fc1's
             # N (4 * hidden), not out_hidden_size. The second linear has no activation.
             ops.append(_gelu_erf_vec(pfx + "mgelu", v.depth, m_ * n, v.vec_fmt))
+        if q25 and i == 0:
+            # nn.GELU() default approximate is 'none': the erf form. Width is the
+            # first merger linear's N (4 * hidden), not out_hidden_size.
+            ops.append(_gelu_erf_vec(pfx + "mgelu", v.depth, m_ * n, v.vec_fmt))
         if q35 and i == 0:
             # nn.GELU() default approximate is 'none': the erf form. Width is fc1's
             # N (4 * hidden), not out_hidden_size. The second linear has no activation.
@@ -5188,6 +5359,13 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
         m_ = mrows if mrows is not None else images * (N0 // (v.merge * v.merge))
         ops.append(Op(pfx + "deepstack", "vector", 0, vec=v.deepstack * m_ * out_h,
                       act_bytes=v.deepstack * 3 * m_ * out_h * ab, stream=True))
+    if v.ln_mode == "qwen25vl" and v.post:
+        # merged_hidden_states[reverse_indices]: one gather of the merger output.
+        # The forward window reorder is win_perm, on the patch rows.
+        out_n = v.post[-1][1]
+        m_rev = mrows if mrows is not None else images * (N0 // (v.merge * v.merge))
+        ops.append(Op(pfx + "win_rev", "vector", v.depth, vec=m_rev * out_n,
+                      act_bytes=2 * m_rev * out_n * ab))
     return ops
 
 
@@ -5280,7 +5458,8 @@ def expand_images(scn, m):
 def video_pre(m) -> dict | None:
     """Video processor settings of a model with a modelled video path (Qwen3VLVideoProcessor; 0.166 Kimi chunks;
     0.255 MuseGlimmerVideoProcessor; 0.382 Gemma4VideoProcessor / Gemma4UnifiedVideoProcessor;
-    0.385 Ernie4_5_VLProcessor; 0.520 Qwen3-Omni per-frame Qwen2VLVideoProcessor)."""
+    0.385 Ernie4_5_VLProcessor; 0.520 Qwen3-Omni per-frame Qwen2VLVideoProcessor;
+    0.522 Qwen2.5-Omni per-frame Qwen2VLVideoProcessor)."""
     v = getattr(m, "vision", None)
     pre = _VIDEO.get(getattr(m, "hf_id", "")) if v is not None else None
     if pre is None:
@@ -5499,7 +5678,7 @@ def video_grid_of(m, sv) -> VideoGrid | None:
         raise ValueError("serving.videos：该模型没有已建模的视频处理器（Qwen3VLVideoProcessor 系：Qwen3.5-397B / "
                          "Qwen3.8 / Intern-S2；0.166 Kimi K2.5 / K2.7-Code 4 帧块；0.255 Muse Spark Open；"
                          "0.279 Nemotron-3.5-Super-VL RADIO tubelet；0.382 Gemma-4 逐帧 pad；"
-                         "0.385 ERNIE-4.5-VL 帧配对；0.520 Qwen3-Omni 逐帧）")
+                         "0.385 ERNIE-4.5-VL 帧配对；0.520 Qwen3-Omni 逐帧；0.522 Qwen2.5-Omni 逐帧）")
     return video_grid(m.vision, pre, sv.video_frames, sv.video_w, sv.video_h, sv.video_cap)
 
 

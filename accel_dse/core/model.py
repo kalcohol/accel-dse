@@ -4706,6 +4706,8 @@ def _whisper_vision_fmt(rel: dict, label: str = "whisper") -> str:
     uses it for gate SiLU, the SwiGLU product, and merger ``nn.GELU()``.
     MiMo-V2.6 uses it for gate SiLU, the SwiGLU product, and merger ``nn.GELU()``.
     MiMo RMSNorm and LayerNorm stay fp32.
+    Qwen2.5-Omni uses it for gate SiLU, the product, and merger ``nn.GELU()``.
+    Those RMSNorms stay fp32.
     DeepSeek-V4.1 vision ``F.silu``, the product, and ``F.gelu`` use it.
     DeepSeek RMSNorm stays fp32.
     Kimi projector ``nn.GELU()`` uses it. Kimi LayerNorm and RMSNorm stay fp32.
@@ -14783,6 +14785,12 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
             if rel is None:
                 raise ValueError("mimo vision role is missing")
             vs = replace(vs, vec_fmt=_whisper_vision_fmt(rel, "mimo"))
+        if vs is not None and vs.ln_mode == "qwen25vl":
+            # 0.522: gate SiLU, the product, and merger nn.GELU() follow the vision role.
+            # GEMM w_fmt stays bf16. RMSNorm stays fp32.
+            if rel is None:
+                raise ValueError("qwen25vl tower vision role is missing")
+            vs = replace(vs, vec_fmt=_whisper_vision_fmt(rel, "qwen25vl"))
         if vs is not None and vs.ln_mode == "qwen35":
             # 0.424: merger nn.GELU() follows the one vision-role float. LayerNorm
             # stays fp32. A tower stored as more than one vision dtype (the FP4-Local

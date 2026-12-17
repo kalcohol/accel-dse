@@ -6,6 +6,24 @@
 
 
 
+## [0.522.0] — 2026-12-17
+
+### Qwen2.5-Omni 视觉塔与 Whisper-v3 一起入账
+
+`qwen2.5-omni-7b`（目录下标 244，`Qwen/Qwen2.5-Omni-7B`）、`qwen2.5-omni-3b`（245，`Qwen/Qwen2.5-Omni-3B`）。两条都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。`domain` 仍是 `omni`。
+
+`thinker_config.vision_config` 的 `model_type` 是 `qwen2_5_omni_vision_encoder`。几何两边相同：depth 32，hidden 1280，intermediate 3420，num_heads 16，patch 14，temporal patch 2，spatial merge 2，window 112，`fullatt_block_indexes` 是 `[7, 15, 23, 31]`，`hidden_act` 是 `silu`，`in_channels` 是 3。`out_hidden_size` 是 3584（7B）和 2048（3B）。
+
+`thinker.visual` 是 `Qwen2_5OmniVisionEncoder`。Conv3d patch embed 没有 bias，也没有学习的位置表。32 个块是 `Qwen2_5OmniRMSNorm`、分开的 q / k / v（按一次 GEMM 计，参数与三条带 bias 的线性层相同）、proj，以及 SwiGLU。`fullatt` 层看整帧；其余层按 `get_vision_window_index` 的窗口计键，不走 MiMo 的带状掩码。merger 是 hidden 宽的 RMSNorm，然后 Linear(5120, 5120)、`nn.GELU()`、Linear(5120, out)。窗口重排和 merger 之后的逆 gather 各计一次向量拷贝。RoPE 和残差加仍在尾项里。
+
+7B 的 ViT 是 676,550,144，加上 Whisper-v3 的 639,647,232，等于发布的 `params_vision` 1,316,197,376。3B 的 ViT 是 668,684,288，加上 637,676,544，等于 1,306,360,832。`VisionSpec.extra` 降到 0。权重只存一份，不把音频塔再加一次。`approx` 清空，覆盖从 partial 变成 full。
+
+图像走 `preprocessor_config.json` 里的 `Qwen2VLImageProcessor`：min_pixels 3136，max_pixels 12,845,056，factor 28。仓库没有 `video_preprocessor_config.json`。`Qwen2_5OmniProcessor` 把视频 size 覆盖成逐帧 shortest 100,352、longest 602,112（128×28×28 .. 768×28×28）。末帧重复到 `temporal_patch_size` 的倍数。不使用 Qwen3-VL 的整段像素预算，也不使用 Qwen3-Omni 的 factor 32。
+
+只有音频时跑 Whisper，图像为 0 不跑 ViT，prefill / decode 时延与入账前相同。有图像、视频，或图像加音频时，算子相加，`weights_GB` 仍是整份 `params_vision`。改过的 `hidden_act`、`model_type`、`in_channels`、窗口和 full-attention 索引会被拒绝。Qwen3-Omni 的 deepstack 塔不改。
+
+`vec_kind`、`RULES`、`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 6 条。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.521.0] — 2026-12-17
 
 ### GLM-4.7-Flash 按三条已有规则入账
