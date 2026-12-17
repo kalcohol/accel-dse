@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -727,7 +727,8 @@ function invalidate() {
   // 0.285: speech / streams / dispatch insight panels keep their text and gain the stale tag once
   // 0.288: + the design-insight panels (insight / SLC size / sizing / upgrade path) — they kept old results untagged
   // 0.529: + the Vector ALU / SFU sizing panel
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.533: + the KV-cache / context panel
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -2676,6 +2677,246 @@ async function runInsightVec() {
   }
 }
 
+/* 0.533: KV-cache and context extension (/api/insight_kv, core/kv_insight.py). Text goes through h() / textContent. */
+const KV_DTYPES = ['bf16', 'fp16', 'fp8', 'int8', 'int4'];
+function kvInt(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return Math.round(Number(n)).toLocaleString('en-US');
+}
+function kvCrossText(n) {
+  if (n === null || n === undefined) return '未在 max_ctx 内交叉';
+  return kvInt(n);
+}
+function kvFitsText(ok) {
+  if (ok === true) return '放下';
+  if (ok === false) return '放不下';
+  return '—';
+}
+function kvLimitLabel(kind) {
+  const zh = { memory: '显存', model_max_ctx: '模型 max_ctx', search_cap: '搜索上限', serving_max: '服务上限' };
+  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(zh, kind)) return kind ? String(kind) : '—';
+  return zh[kind];
+}
+function kvStateNote(mem) {
+  const n = Number(mem.state_bytes_per_seq);
+  if (!(n > 0)) return '';
+  return '循环 / SSM ' + num(n) + ' B/序列';
+}
+function kvList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function kvDtypeTable(rows, base) {
+  const list = kvList(rows).slice().sort((a, b) => {
+    const ia = KV_DTYPES.indexOf(a && a.kv_dtype);
+    const ib = KV_DTYPES.indexOf(b && b.kv_dtype);
+    return (ia < 0 ? KV_DTYPES.length : ia) - (ib < 0 ? KV_DTYPES.length : ib);
+  });
+  const body = list.map((row) => {
+    const on = row.kv_dtype === base;
+    return h('tr', { class: on ? 'best' : null },
+      h('td', { class: 'l', title: on ? '当前场景的 KV 精度' : row.kv_dtype }, (row.kv_dtype || '—') + (on ? ' ←当前' : '')),
+      h('td', {}, num(row.kv_gb)),
+      h('td', {}, kvFitsText(row.fits)),
+      h('td', {}, num(row.step_ms)),
+      h('td', {}, num(row.tok_per_s)),
+      h('td', {}, row.speedup_vs_baseline == null ? '—' : (num(row.speedup_vs_baseline) + '×')),
+      h('td', {}, kvInt(row.max_ctx_at_batch)),
+      h('td', {}, kvInt(row.max_batch_at_ctx)),
+      h('td', {}, kvCrossText(row.kv_crossover_ctx)));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['KV 精度', 'KV GiB', '放下', 'decode 步 ms', 'tok/s', '相对基线', '该 batch 最大上下文', '该上下文最大 batch', 'KV 交叉']
+      .map((x, i) => h('th', { class: i ? '' : 'l' }, x)))),
+  h('tbody', {}, body)];
+}
+function kvPointClass(pt, cross) {
+  const bits = [];
+  if (cross != null && pt.ctx === cross) bits.push('cross');
+  if (pt.fits === false) bits.push('oom');
+  if (pt.exceeds_model_max_ctx) bits.push('over');
+  return bits.join(' ') || null;
+}
+function kvPointMarks(pt, cross) {
+  const marks = [];
+  if (cross != null && pt.ctx === cross) marks.push('交叉');
+  if (pt.fits === false) marks.push('放不下');
+  if (pt.exceeds_model_max_ctx) marks.push('超过 max_ctx');
+  return marks.join(' · ') || '—';
+}
+function kvCtxTable(rows, cross) {
+  const list = kvList(rows);
+  const body = list.map((pt) => h('tr', { class: kvPointClass(pt, cross) },
+    h('td', { class: 'l' }, kvInt(pt.ctx)),
+    h('td', {}, kvFitsText(pt.fits)),
+    h('td', {}, pt.exceeds_model_max_ctx ? '是' : '否'),
+    h('td', {}, num(pt.kv_gb)),
+    h('td', {}, num(pt.total_gb)),
+    h('td', {}, num(pt.step_ms)),
+    h('td', {}, num(pt.tok_per_s)),
+    h('td', {}, pt.bound || '—'),
+    h('td', {}, num(pt.kv_share_of_traffic_pct) + '%'),
+    h('td', { class: 'l' }, kvPointMarks(pt, cross))));
+  return [h('thead', {}, h('tr', {},
+    ['上下文', '放下', '超过 max_ctx', 'KV GiB', '合计 GiB', 'decode 步 ms', 'tok/s', '瓶颈', 'KV 流量占比', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 9 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function kvCtxChart(rows, cross) {
+  const pts = kvList(rows).filter((pt) => pt && isFinite(pt.ctx) && pt.ctx > 0 && isFinite(pt.step_ms));
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const ctxs = pts.map((pt) => pt.ctx);
+  const W = 760, H = 292, P = { l: 64, r: 52, t: 28, b: 46 };
+  let lo = Math.log2(Math.min.apply(null, ctxs));
+  let hi = Math.log2(Math.max.apply(null, ctxs));
+  if (cross > 0 && isFinite(cross)) {
+    const g = Math.log2(cross);
+    if (g > lo - 1 && g < hi + 1) { lo = Math.min(lo, g); hi = Math.max(hi, g); }
+  }
+  const span = (hi - lo) || 1;
+  const steps = pts.map((pt) => pt.step_ms).filter((v) => isFinite(v));
+  const shares = pts.map((pt) => pt.kv_share_of_traffic_pct).filter((v) => isFinite(v));
+  const yStep = (Math.max.apply(null, steps.concat([0])) * 1.12) || 1;
+  const yShare = Math.max(100, (Math.max.apply(null, shares.concat([0])) * 1.05) || 1);
+  const Xof = (ctx) => P.l + ((Math.log2(ctx) - lo) / span) * (W - P.l - P.r);
+  const Ys = (v) => H - P.b - (Math.max(0, Math.min(v, yStep)) / yStep) * (H - P.t - P.b);
+  const Yp = (v) => H - P.b - (Math.max(0, Math.min(v, yShare)) / yShare) * (H - P.t - P.b);
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, txt) => {
+    const node = document.createElementNS(ns, tag);
+    for (const k in attrs) node.setAttribute(k, attrs[k]);
+    if (txt !== undefined) node.textContent = txt;
+    return node;
+  };
+  const svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img' });
+  svg.append(el('title', {}, '上下文扩展：decode 步时延与 KV 流量占比'));
+  svg.append(el('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, '步时延 ms'));
+  svg.append(el('text', { x: P.l + 72, y: 14, fill: '#f59e0b', 'font-size': 11 }, 'KV 流量占比'));
+  svg.append(el('text', { x: P.l + 156, y: 14, fill: '#f87171', 'font-size': 11 }, '红圈 放不下'));
+  svg.append(el('text', { x: P.l + 236, y: 14, fill: '#8fa3b8', 'font-size': 11 }, '灰叉 超过 max_ctx'));
+  if (cross > 0 && isFinite(cross)) {
+    svg.append(el('text', { x: P.l + 348, y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄线 交叉'));
+  }
+  svg.append(el('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(el('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yStep * i) / 4;
+    const yp = (yShare * i) / 4;
+    svg.append(el('line', { x1: P.l, x2: W - P.r, y1: Ys(ys), y2: Ys(ys), stroke: '#1f2b3b' }));
+    svg.append(el('text', { x: P.l - 6, y: Ys(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+    svg.append(el('text', { x: W - P.r + 6, y: Yp(yp) + 4, fill: '#f59e0b', 'font-size': 11 }, num(yp)));
+  }
+  const ordered = pts.slice().sort((a, b) => a.ctx - b.ctx);
+  if (ordered.length > 1) {
+    svg.append(el('polyline', {
+      points: ordered.map((pt) => Xof(pt.ctx) + ',' + Ys(pt.step_ms)).join(' '),
+      fill: 'none', stroke: '#3d9cf0', 'stroke-width': 2,
+    }));
+    svg.append(el('polyline', {
+      points: ordered.map((pt) => Xof(pt.ctx) + ',' + Yp(pt.kv_share_of_traffic_pct)).join(' '),
+      fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+    }));
+  }
+  for (const pt of ordered) {
+    const x = Xof(pt.ctx);
+    const y = Ys(pt.step_ms);
+    const oom = pt.fits === false;
+    const over = !!pt.exceeds_model_max_ctx;
+    const tip = 'ctx ' + num(pt.ctx) + ' · 步 ' + num(pt.step_ms) + ' ms · KV 流量 ' + num(pt.kv_share_of_traffic_pct) + '%'
+      + (oom ? ' · 放不下' : '') + (over ? ' · 超过 max_ctx' : '');
+    let mark;
+    if (over) {
+      const d = 4.5;
+      mark = el('path', {
+        d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+          + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+        fill: 'none', stroke: oom ? '#f87171' : '#8fa3b8', 'stroke-width': 1.6,
+      });
+    } else if (oom) {
+      mark = el('circle', { cx: x, cy: y, r: 5, fill: 'none', stroke: '#f87171', 'stroke-width': 2 });
+    } else {
+      mark = el('circle', { cx: x, cy: y, r: 3.5, fill: '#3d9cf0' });
+    }
+    const share = el('circle', {
+      cx: x, cy: Yp(pt.kv_share_of_traffic_pct), r: 3,
+      fill: over || oom ? 'none' : '#f59e0b',
+      stroke: oom ? '#f87171' : (over ? '#8fa3b8' : 'none'),
+      'stroke-width': oom || over ? 1.5 : 0,
+    });
+    mark.append(el('title', {}, tip));
+    share.append(el('title', {}, tip));
+    svg.append(mark);
+    svg.append(share);
+  }
+  if (cross > 0 && isFinite(cross)) {
+    const t = (Math.log2(cross) - lo) / span;
+    if (t >= -0.02 && t <= 1.02) {
+      const x = P.l + t * (W - P.l - P.r);
+      svg.append(el('line', {
+        x1: x, x2: x, y1: P.t, y2: H - P.b,
+        stroke: '#fbbf24', 'stroke-dasharray': '4 3', 'stroke-width': 1.5,
+      }));
+      svg.append(el('text', {
+        x: x + 6, y: P.t + 12, 'text-anchor': 'start', fill: '#fbbf24', 'font-size': 10,
+      }, '交叉 ' + kvInt(cross)));
+    }
+  }
+  const seen = {};
+  for (const ctx of ctxs.slice().sort((a, b) => a - b)) {
+    if (seen[ctx]) continue;
+    seen[ctx] = true;
+    svg.append(el('text', {
+      x: Xof(ctx), y: H - P.b + 16, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 10,
+    }, kvInt(ctx)));
+  }
+  svg.append(el('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '上下文长度（对数；左轴步时延 ms，右轴 KV 占 DRAM 流量 %）'));
+  return svg;
+}
+async function runInsightKv() {
+  const v0 = S.ver;
+  $('ins-kv-status').textContent = '计算中（KV 与上下文扫描）…';
+  delete $('ins-kv-status').dataset.done;
+  try {
+    const r = await track(req('insight_kv', '/api/insight_kv', body()));
+    if (!r) return;
+    const mem = r.memory || {};
+    const dec = r.decode || {};
+    const stateNote = kvStateNote(mem);
+    const bits = [
+      (r.model || '—') + ' · ' + (r.phase || '—'),
+      '请求 ' + (r.requested_phase || '—'),
+      'batch ' + kvInt(r.batch) + ' · ctx ' + kvInt(r.ctx),
+      'KV ' + (r.kv_dtype || '—'),
+      '模型 max_ctx ' + kvInt(r.model_max_ctx),
+      '评估 ' + kvInt(r.evals) + ' 次',
+    ];
+    $('ins-kv-summary').textContent = bits.join(' · ');
+    put($('ins-kv-kpis'),
+      kpi('每 token KV', num(mem.kv_bytes_per_tok) + ' B', stateNote || 'B/token'),
+      kpi('显存', num(mem.total_gb) + ' / ' + num(mem.mem_cap_gb) + ' GiB',
+        '权重 ' + num(mem.weights_gb) + ' · KV ' + num(mem.kv_gb) + ' · 状态 ' + num(mem.state_gb)
+        + ' · 激活 ' + num(mem.act_gb) + ' · 预留 ' + num(mem.reserve_gb)
+        + ' · 余量 ' + num(mem.headroom_gb) + ' · KV 占 ' + num(mem.kv_share_of_mem_pct) + '%',
+        mem.fits ? '' : 'warn'),
+      kpi('decode 步', num(dec.step_ms) + ' ms', num(dec.tok_per_s) + ' tok/s · ' + (dec.bound || '—')),
+      kpi('KV 流量', num(dec.kv_share_of_traffic_pct) + '%',
+        'KV ' + num(dec.kv_traffic_gb) + ' · 权重 ' + num(dec.weight_traffic_gb) + ' · 状态 ' + num(dec.state_traffic_gb) + ' GiB'),
+      kpi('该 batch 最大上下文', kvInt(r.max_ctx_at_batch), kvLimitLabel(r.max_ctx_bounded_by)),
+      kpi('该上下文最大 batch', kvInt(r.max_batch_at_ctx), kvLimitLabel(r.max_batch_bounded_by)),
+      kpi('KV 交叉上下文', kvCrossText(r.kv_crossover_ctx),
+        r.kv_crossover_ctx == null ? 'decode KV 流量未赶上权重' : 'KV 流量赶上权重的最短上下文'));
+    put($('ins-kv-tbl'), kvDtypeTable(r.kv_dtype_sweep, r.kv_dtype));
+    put($('ins-kv-chart'), kvCtxChart(r.ctx_sweep, r.kv_crossover_ctx));
+    put($('ins-kv-sweep'), kvCtxTable(r.ctx_sweep, r.kv_crossover_ctx));
+    $('ins-kv-status').textContent = '完成 · ' + (r.model || '—') + ' · ' + (r.phase || '—') + staleTag(v0);
+    $('ins-kv-status').dataset.done = '1';
+  } catch (e) {
+    $('ins-kv-status').textContent = '错误：' + e.message;
+    $('ins-kv-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -3552,6 +3793,7 @@ async function init() {
   $('ins-sps-run').addEventListener('click', runInsightSpeechStreams);
   $('ins-dp-run').addEventListener('click', runInsightDispatch);
   $('ins-vec-run').addEventListener('click', runInsightVec);   // 0.529
+  $('ins-kv-run').addEventListener('click', runInsightKv);   // 0.533
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
