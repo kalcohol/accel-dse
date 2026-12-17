@@ -3,7 +3,8 @@
 Phase C leaves Layer.product_rule alone and adds product_rules. vec_kind
 still wins. The two Qwen4 rows stay outside UNBOUND_PRODUCT_RULES and
 outside every frozen kind. No new vec_kind and no new RULES id.
-glm-4.5 / glm-4.6 / glm-4.7 and qwen3.6-27b plus FP8 stay unbound.
+glm-4.5 / glm-4.6 and qwen3.6-27b plus FP8 stay unbound.
+0.518 bills glm-4.7 through the same table.
 """
 from __future__ import annotations
 
@@ -37,7 +38,7 @@ _TEXT = (
     "expert.down",
 )
 _PARKED = (
-    "glm-4.5", "glm-4.6", "glm-4.7", "glm-4.7-fp8",
+    "glm-4.5", "glm-4.6",
     "qwen3.6-27b", "qwen3.6-27b-fp8",
 )
 _ROWS = ((_BF, _HF), (_FP, _HF_FP))
@@ -84,7 +85,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.517.0"
+    assert __version__ == "0.518.0"
     assert WIDTH == 184_320
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -93,8 +94,10 @@ def test_version_catalog_and_tables():
     assert ids.index(_FP) == 378
     assert _BF not in ids[:60] and _FP not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 2
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {_BF, _FP}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 4
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
+        _BF, _FP, "glm-4.7", "glm-4.7-fp8",
+    }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_BF] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_FP] == _RULES
     assert _BF not in vr.UNBOUND_PRODUCT_RULES

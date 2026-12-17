@@ -6,6 +6,20 @@
 
 
 
+## [0.518.0] — 2026-12-17
+
+### GLM-4.7 按三条已有规则入账
+
+`zai-org/GLM-4.7`（目录下标 385，BF16）和 `zai-org/GLM-4.7-FP8`（下标 386，官方 compressed-tensors FP8）。两条都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+两条都是 `Glm4MoeForCausalLM`，`model_type` 是 `glm4_moe`，`hidden_act` 是 `silu`，`torch_dtype` 是 `bfloat16`。几何是 `hidden_size=5120`、`num_hidden_layers=92`、`first_k_dense_replace=3`、`intermediate_size=12288`、`moe_intermediate_size=1536`、`n_routed_experts=160`、`n_shared_experts=1`、`num_experts_per_tok=8`。前 3 层是稠密 SwiGLU（`d_ff=12288`），后 89 层是 MoE（top-8，专家宽 1536，一个共享专家宽 1536）。主栈相乘宽度 `3 * 12288 + 89 * (8 + 1) * 1536 = 1,267,200`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 从 2 条到 4 条。两条的值都是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。`vec_kind` 和 `product_rule` 保持空。92 个主栈层的 `product_rules` 都是这个三元组。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`（`tokens * 12288`），MoE 层只计路由 `tokens * 8 * 1536` 和共享 `tokens * 1536`。MTP 不打标。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`，不复用 `glm5_swiglu`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。bf16 行是 bf16。官方 FP8 的 `act_fmt` 是 fp8，所以 `mlp_mul` 也是 fp8；`expert_act` 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。`glm-4.5` / `glm-4.6` / `glm-4.7-flash` 与 `GLM5_IDS`（7 条）不动。
+
+门核对发布配置，拒绝改过的 `model_type`、架构、`hidden_act`、`dtype` / `torch_dtype`、量化、几何、`first_k_dense_replace`，以及 swiglu / clamp 键。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.517.0] — 2026-12-17
 
 ### Qwen4-35B-A3B 按两条已有规则入账

@@ -6,9 +6,10 @@ first_k_dense_replace=3, hidden=6144, intermediate=12288, d_expert=2048,
 256 experts, top-8, one shared expert. vec_kind stays glm5_swiglu. The
 three existing rules are dense_silu_product, routed_shared_one_silu_product,
 and shared_one_silu_product. No new vec_kind and no new product_rule.
-UNBOUND_PRODUCT_RULES stays at 40. glm-4.5 / glm-4.6 / glm-4.7 stay
-untagged. qwen4-35b-a3b plus its FP8 twin are outside GLM5_IDS. 0.517
-bills them through product_rules. Fingerprints and the
+UNBOUND_PRODUCT_RULES stays at 40. glm-4.5 / glm-4.6 stay untagged.
+0.518 bills glm-4.7 through product_rules. qwen4-35b-a3b plus its FP8
+twin are outside GLM5_IDS. 0.517 bills them through product_rules.
+Fingerprints and the
 388-row catalog stay put. The front 60 still ends at wan2.1-14b and
 wan2.1-1.3b.
 """
@@ -122,7 +123,7 @@ def _fpx(top):
 
 
 def test_version_allowlist_and_catalog():
-    assert __version__ == "0.517.0"
+    assert __version__ == "0.518.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -314,7 +315,7 @@ def test_perturbed_configs_are_refused():
         kept_q, _tc(load_release("zai-org/GLM-5.1-FP8")["config"])).vec_kind == ""
 
 
-def test_glm4_stays_unbound_and_qwen4_uses_product_rules():
+def test_glm45_stays_unbound_and_qwen4_glm47_use_product_rules():
     rules = ("routed_gated_silu_product", "shared_positive_silu_product")
     for mid in ("qwen4-35b-a3b", "qwen4-35b-a3b-fp8"):
         m = get_model(mid)
@@ -328,7 +329,7 @@ def test_glm4_stays_unbound_and_qwen4_uses_product_rules():
         assert {L.product_rules for L in m.mtp_layers} == {()}
         names = _names(build_rank_ops(m, 0, Phase("prefill", 1, 16, 0), Shard()))
         assert names.count("mlp_mul") == 2, mid
-    for mid in ("glm-4.5", "glm-4.6", "glm-4.7", "glm-4.7-fp8"):
+    for mid in ("glm-4.5", "glm-4.6"):
         m = get_model(mid)
         assert m.vec_kind == ""
         assert mid not in vr.GLM5_IDS
@@ -343,6 +344,23 @@ def test_glm4_stays_unbound_and_qwen4_uses_product_rules():
         li = next((i for i, L in enumerate(m.layers) if L.ffn.kind == "moe"), 0)
         names = _names(build_rank_ops(m, li, Phase("prefill", 1, 16, 0), Shard()))
         assert "mlp_mul" not in names, mid
+    glm_rules = (
+        "dense_silu_product",
+        "routed_shared_one_silu_product",
+        "shared_one_silu_product",
+    )
+    for mid in ("glm-4.7", "glm-4.7-fp8"):
+        m = get_model(mid)
+        assert m.vec_kind == ""
+        assert mid not in vr.GLM5_IDS
+        assert mid not in vr.UNBOUND_PRODUCT_RULES
+        assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == glm_rules
+        assert {L.product_rule for L in m.layers} == {""}
+        assert {L.product_rules for L in m.layers} == {glm_rules}
+        assert {L.product_rules for L in m.mtp_layers} == {()}
+        assert _names(build_rank_ops(m, 0, Phase("prefill", 1, 16, 0), Shard())).count("mlp_mul") == 1
+        li = next(i for i, L in enumerate(m.layers) if L.ffn.kind == "moe")
+        assert _names(build_rank_ops(m, li, Phase("prefill", 1, 16, 0), Shard())).count("mlp_mul") == 2
     assert get_model("glm-5").vec_kind == "glm5_swiglu"
     assert get_model("glm-5.1").vec_kind == "glm5_swiglu"
     assert get_model("glm-5.1-fp8").vec_kind == "glm5_swiglu"

@@ -46,6 +46,8 @@ from .vector_rules import (
     RULE_DENSE as _RULE_DENSE,
     RULE_ROUTED_GATED as _RULE_ROUTED_GATED,
     RULE_ROUTED_PLAIN as _RULE_ROUTED_PLAIN,
+    RULE_ROUTED_SHARED_ONE as _RULE_ROUTED_SHARED_ONE,
+    RULE_SHARED_ONE as _RULE_SHARED_ONE,
     RULE_SHARED_POSITIVE as _RULE_SHARED_POSITIVE,
     SEED_IDS as _SEED_SWIGLU,
     TAG_ORDER as _PRODUCT_TAG_ORDER,
@@ -509,6 +511,10 @@ class Layer:
     # 0.517: product_rules is the multi-rule field. It stays empty on
     # every single-rule row. product_rule stays empty when product_rules
     # is set. vec_kind still wins when it has a binding.
+    # 0.518: GLM-4.7 main layers store dense_silu_product together with
+    # routed_shared_one_silu_product and shared_one_silu_product.
+    # ir.py bills the dense rule on dense layers and the MoE rules on
+    # MoE layers. MTP stays empty.
     vec_kind: str = ""
     product_rule: str = ""
     product_rules: tuple[str, ...] = ()
@@ -13414,6 +13420,64 @@ _QWEN4_FP8_QKEYS = frozenset({
 })
 _QWEN4_FP8_IGNORE_SHA = "d2eeae1c7bb44798b33c67f70a625ea46a391515824fc6488011adea5af5fed3"
 
+# 0.518: GLM-4.7 and the official compressed-tensors FP8 twin. Both rows
+# stay outside the front 60. Three dense SwiGLU layers plus 89 MoE
+# layers need dense_silu_product and the two shared-one MoE rules.
+# ir.py dispatches by ffn.kind, so every main layer stores the tuple.
+_GLM47_IDS = frozenset({
+    "glm-4.7",
+    "glm-4.7-fp8",
+})
+_GLM47_FP8 = "glm-4.7-fp8"
+_GLM47_RULES = (_RULE_DENSE, _RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_GLM47_H = 5120
+_GLM47_DEPTH = 92
+_GLM47_DENSE_N = 3
+_GLM47_INNER = 12288
+_GLM47_DE = 1536
+_GLM47_EXP = 160
+_GLM47_TOPK = 8
+_GLM47_HEADS = 96
+_GLM47_KV = 8
+_GLM47_HD = 128
+_GLM47_FP8_QKEYS = frozenset({
+    "config_groups", "format", "ignore", "quant_method", "quantization_status",
+})
+_GLM47_FP8_GROUP_KEYS = frozenset({
+    "input_activations", "output_activations", "targets", "weights",
+})
+_GLM47_FP8_ACT = {
+    "actorder": None,
+    "block_structure": None,
+    "dynamic": True,
+    "group_size": None,
+    "num_bits": 8,
+    "observer": None,
+    "observer_kwargs": {},
+    "strategy": "token",
+    "symmetric": True,
+    "type": "float",
+}
+_GLM47_FP8_W = {
+    "actorder": None,
+    "block_structure": None,
+    "dynamic": False,
+    "group_size": None,
+    "num_bits": 8,
+    "observer": "minmax",
+    "observer_kwargs": {},
+    "strategy": "channel",
+    "symmetric": True,
+    "type": "float",
+}
+_GLM47_FP8_IGNORE_SHA = "05435b7c7cabf631af636593b5badff5df2a6466bdf26fbe55f020c9b39dde0b"
+
+
+def _glm47_ignore_sha(names: object) -> str:
+    if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+        return ""
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()
+
 
 def _qwen4_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13436,6 +13500,10 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
         if rules != _QWEN4_35B_RULES:
             raise RuntimeError("qwen4 35b multi product rules are not routed and shared silu")
         return _bill_qwen4_35b_product(spec, c)
+    if spec.id in _GLM47_IDS:
+        if rules != _GLM47_RULES:
+            raise RuntimeError("glm 4.7 multi product rules are not dense routed and shared silu")
+        return _bill_glm47_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -13536,6 +13604,164 @@ def _bill_qwen4_35b_product(spec: ModelSpec, c: dict) -> ModelSpec:
         "Both rows stay outside the front 60."
     )
     layers = tuple(replace(L, product_rules=_QWEN4_35B_RULES) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
+def _glm47_fp8_quant_ok(qcfg: object) -> bool:
+    """True when qcfg is the published GLM-4.7 compressed-tensors W8A8 block."""
+    if not isinstance(qcfg, dict) or set(qcfg) != _GLM47_FP8_QKEYS:
+        return False
+    if (qcfg.get("quant_method") != "compressed-tensors"
+            or qcfg.get("format") != "float-quantized"
+            or qcfg.get("quantization_status") != "compressed"):
+        return False
+    groups = qcfg.get("config_groups")
+    if not isinstance(groups, dict) or set(groups) != {"group_0"}:
+        return False
+    group = groups["group_0"]
+    if not isinstance(group, dict) or set(group) != _GLM47_FP8_GROUP_KEYS:
+        return False
+    if group.get("targets") != ["Linear"] or group.get("output_activations") is not None:
+        return False
+    if group.get("input_activations") != _GLM47_FP8_ACT or group.get("weights") != _GLM47_FP8_W:
+        return False
+    return _glm47_ignore_sha(qcfg.get("ignore")) == _GLM47_FP8_IGNORE_SHA
+
+
+def _bill_glm47_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.518: bill published GLM-4.7 silu(gate)*up on dense and MoE sites.
+
+    Glm4MoeMLP and the routed experts are down(silu(gate) * up). The
+    shared expert is one SwiGLU of width moe_intermediate_size.
+    hidden_act is silu. The class does not upcast the product. Dense
+    SiLU stays act. Routed SiLU stays expert_act and moves before
+    expert.down. Shared SiLU stays unbilled. Each billed site inserts
+    mlp_mul. Dense width is tokens * 12288. Routed width is
+    tokens * 8 * 1536. Shared width is tokens * 1536. The main stack
+    is 3 * 12288 + 89 * (8 + 1) * 1536 = 1,267,200 elements per token.
+
+    vec_kind stays empty. product_rule stays empty. Every main layer
+    stores product_rules (dense_silu_product, routed_shared_one_silu_product,
+    shared_one_silu_product). ir.py applies the dense rule only when
+    ffn.kind is dense and the two MoE rules only when ffn.kind is moe.
+    MTP layers stay untagged. The official FP8 row is compressed-tensors
+    W8A8, so act_fmt is fp8 and mlp_mul follows it. expert_act stays
+    bf16. GEMM names, shapes, and FLOPs stay as released. Both rows
+    stay outside the front 60. glm-4.5, glm-4.6, and glm-4.7-flash are
+    not these ids and are not tagged.
+    """
+    if spec.id not in _GLM47_IDS:
+        raise ValueError("glm 4.7 id is not the published row")
+    if c.get("model_type") != "glm4_moe":
+        raise ValueError("glm 4.7 model_type is not glm4_moe")
+    if c.get("architectures") != ["Glm4MoeForCausalLM"]:
+        raise ValueError("glm 4.7 architecture is not Glm4MoeForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("glm 4.7 hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("glm 4.7 swiglu_limit is set")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError("glm 4.7 dtype is not bfloat16")
+    if c.get("first_k_dense_replace") != _GLM47_DENSE_N:
+        raise ValueError("glm 4.7 first_k_dense_replace is not 3")
+    if (c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+            c.get("moe_intermediate_size"), c.get("n_routed_experts"),
+            c.get("num_experts_per_tok"), c.get("n_shared_experts"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads"),
+            c.get("head_dim"), c.get("n_group"), c.get("topk_group")) != (
+                _GLM47_H, _GLM47_DEPTH, _GLM47_INNER, _GLM47_DE, _GLM47_EXP,
+                _GLM47_TOPK, 1, _GLM47_HEADS, _GLM47_KV, _GLM47_HD, 1, 1):
+        raise ValueError("glm 4.7 moe geometry is not the published row")
+    if c.get("mlp_only_layers") not in (None, []):
+        raise ValueError("glm 4.7 mlp_only_layers is not empty")
+    if c.get("norm_topk_prob") is not True or c.get("routed_scaling_factor") != 2.5:
+        raise ValueError("glm 4.7 router is not the published row")
+    fp8 = spec.id == _GLM47_FP8
+    if fp8:
+        if c.get("scoring_func") != "sigmoid" or c.get("topk_method") != "noaux_tc":
+            raise ValueError("glm 4.7 router is not the published row")
+        if c.get("moe_router_dtype") != "float32":
+            raise ValueError("glm 4.7 moe_router_dtype is not float32")
+    elif any(k in c for k in ("scoring_func", "topk_method", "moe_router_dtype")):
+        raise ValueError("glm 4.7 router is not the published row")
+    qcfg = c.get("quantization_config")
+    if fp8:
+        if not _glm47_fp8_quant_ok(qcfg):
+            raise ValueError("glm 4.7 quantization_config is not fp8")
+        if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16"
+                or spec.fmt("expert").fmt != "fp8" or spec.fmt("shared_expert").fmt != "fp8"
+                or spec.fmt("mlp").fmt != "fp8" or spec.fmt("attn").fmt != "fp8"
+                or spec.fmt("router").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+                or spec.fmt("lm_head").fmt != "bf16"):
+            raise ValueError("glm 4.7 quantization_config is not fp8")
+    else:
+        if qcfg is not None or spec.quantized_release:
+            raise ValueError("glm 4.7 quantization_config is set")
+        if (spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+                or spec.fmt("mlp").fmt != "bf16" or spec.fmt("expert").fmt != "bf16"
+                or spec.fmt("shared_expert").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+                or spec.fmt("router").fmt != "bf16"):
+            raise ValueError("glm 4.7 dtype is not bfloat16")
+    if len(spec.layers) != _GLM47_DEPTH or spec.hidden != _GLM47_H:
+        raise ValueError("glm 4.7 moe geometry is not the published row")
+    if spec.vec_kind or any(L.vec_kind or L.product_rule or L.product_rules for L in spec.layers):
+        raise ValueError("glm 4.7 vec_kind is already set")
+    if len(spec.mtp_layers) != 1:
+        raise ValueError("glm 4.7 mtp is not one layer")
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError("glm 4.7 mtp product rule is set")
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != _GLM47_EXP
+                or f.top_k != _GLM47_TOPK or f.d_expert != _GLM47_DE
+                or f.n_shared != 1 or f.d_shared != _GLM47_DE):
+            raise ValueError("glm 4.7 mtp is not one layer")
+    for i, L in enumerate(spec.layers):
+        if (L.core.kind != "gqa" or L.core.n_q != _GLM47_HEADS or L.core.n_kv != _GLM47_KV
+                or L.core.qk_dim != _GLM47_HD or L.core.v_dim != _GLM47_HD):
+            raise ValueError("glm 4.7 attention is not gqa")
+        f = L.ffn
+        if i < _GLM47_DENSE_N:
+            if (f.kind != "dense" or not f.gated or f.d_ff != _GLM47_INNER
+                    or f.n_experts or f.n_shared or f.d_shared or f.latent
+                    or f.n_experts_b or f.d_expert_b or f.zero_experts or f.groups
+                    or f.expert_role):
+                raise ValueError("glm 4.7 dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError("glm 4.7 dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != _GLM47_H or up.n != 2 * _GLM47_INNER or up.split != "col"
+                    or down.k != _GLM47_INNER or down.n != _GLM47_H or down.split != "row"):
+                raise ValueError("glm 4.7 dense mlp is not swiglu")
+        else:
+            if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != _GLM47_EXP
+                    or f.top_k != _GLM47_TOPK or f.d_expert != _GLM47_DE
+                    or f.n_shared != 1 or f.d_shared != _GLM47_DE or f.latent
+                    or f.n_experts_b or f.d_expert_b or f.zero_experts or f.groups
+                    or f.expert_role):
+                raise ValueError("glm 4.7 expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError("glm 4.7 expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != _GLM47_H or router.n != _GLM47_EXP or router.split != "rep"
+                    or shared_up.k != _GLM47_H or shared_up.n != 2 * _GLM47_DE
+                    or shared_up.split != "col"
+                    or shared_down.k != _GLM47_DE or shared_down.n != _GLM47_H
+                    or shared_down.split != "row"):
+                raise ValueError("glm 4.7 expert is not swiglu")
+    note = (
+        "0.518: GLM-4.7 is down(silu(gate) * up) on the dense MLP, the "
+        "routed experts, and the one shared expert. Dense SiLU stays act. "
+        "Routed SiLU stays expert_act. Shared SiLU stays unbilled. "
+        "Each billed site inserts mlp_mul. a_fmt follows act_fmt. "
+        "The official FP8 row is compressed-tensors W8A8, so act_fmt is fp8. "
+        "expert_act stays bf16. vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product, routed_shared_one_silu_product, "
+        "and shared_one_silu_product on every main layer. ir.py bills the "
+        "dense rule on dense layers and the two MoE rules on MoE layers. "
+        "MTP layers stay untagged. Both rows stay outside the front 60."
+    )
+    layers = tuple(replace(L, product_rules=_GLM47_RULES) for L in spec.layers)
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
