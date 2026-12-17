@@ -6,7 +6,8 @@ width 56 * 7168) and 56 attention layers whose ffn.kind is none.
 dense_silu_product bills mlp_mul only on the dense layers. Loop copies of
 a dense layer keep the rule. Attention copies stay unbound. vec_kind stays
 empty. Same-width MXFP8 and NVFP4 clones stay out of the table.
-glm-4.5 / glm-4.6 / glm-4.7 and qwen4-35b-a3b plus FP8 stay unbound.
+glm-4.5 / glm-4.6 / glm-4.7 stay unbound. qwen4-35b-a3b plus FP8 are
+outside this table. 0.517 bills them through product_rules.
 No new vec_kind and no new product_rule.
 """
 from __future__ import annotations
@@ -61,8 +62,8 @@ _ROPE = {
 }
 _PARKED = (
     "glm-4.5", "glm-4.6", "glm-4.7", "glm-4.7-fp8",
-    "qwen4-35b-a3b", "qwen4-35b-a3b-fp8",
 )
+_QWEN4_RULES = ("routed_gated_silu_product", "shared_positive_silu_product")
 
 
 def _gemm_sig(ops):
@@ -133,7 +134,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.516.0"
+    assert __version__ == "0.517.0"
     assert WIDTH == 401_408
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -455,7 +456,10 @@ def test_same_width_clone_and_glm_stay_unbound():
     assert "glm-4.7" not in vr.GLM5_IDS
     qwen = get_model("qwen4-35b-a3b")
     assert qwen.layers[0].product_rule == ""
+    assert qwen.layers[0].product_rules == _QWEN4_RULES
+    assert qwen.mtp_layers[0].product_rules == ()
     assert "qwen4-35b-a3b" not in vr.UNBOUND_PRODUCT_RULES
+    assert vr.UNBOUND_MULTI_PRODUCT_RULES["qwen4-35b-a3b"] == _QWEN4_RULES
     assert get_model("lfm2.5-230m").layers[0].product_rule == vr.RULE_DENSE
 
 
