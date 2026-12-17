@@ -7,6 +7,7 @@ MoE layers. There is no MTP. No new vec_kind and no new RULES id.
 UNBOUND_PRODUCT_RULES stays at 40. UNBOUND_MULTI_PRODUCT_RULES grows
 from 4 to 5. qwen3-next-80b-a3b, qwen3.8-flash-next, and
 qwen3.8-flash-next-fp4-local stay unbound.
+0.521 adds glm-4.7-flash, so the live table is 6.
 """
 from __future__ import annotations
 
@@ -87,7 +88,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.520.0"
+    assert __version__ == "0.521.0"
     assert WIDTH == 270_336
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -95,9 +96,10 @@ def test_version_catalog_and_tables():
     assert ids.index(_MID) == 324
     assert _MID not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 5
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 6
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
         _MID, "qwen4-35b-a3b", "qwen4-35b-a3b-fp8", "glm-4.7", "glm-4.7-fp8",
+        "glm-4.7-flash",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["qwen4-35b-a3b"] == _RULES

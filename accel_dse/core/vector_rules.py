@@ -618,8 +618,8 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # ir.py bills dense_silu_product only when ffn.kind is dense, and
     # the two MoE rules only when ffn.kind is moe. MTP stays untagged.
     # Both rows stay outside the front 60 (indices 385 and 386).
-    # glm-4.5, glm-4.6, and glm-4.7-flash stay off. This does not
-    # extend glm5_swiglu.
+    # glm-4.5 and glm-4.6 stay off. glm-4.7-flash is glm4_moe_lite
+    # and is billed below. This does not extend glm5_swiglu.
     "glm-4.7": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "glm-4.7-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     # 0.519: Qwen3-Coder-Next-FP8 routed experts and the shared expert.
@@ -632,6 +632,20 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # qwen3.8-flash-next (index 8), and qwen3.8-flash-next-fp4-local
     # (index 279) stay off. This does not extend qwen35_moe.
     "qwen3-coder-next-fp8": (RULE_ROUTED_GATED, RULE_SHARED_POSITIVE),
+    # 0.521: GLM-4.7-Flash. Official BF16, model_type glm4_moe_lite.
+    # Glm4MoeLiteMLP and the routed experts are down(silu(gate) * up).
+    # The shared expert is one SwiGLU of width moe_intermediate_size.
+    # MoE linears are router, shared_gate_up, shared_down. There is no
+    # shared_expert_gate. One dense layer (d_ff=10240) and 46 MoE layers
+    # (top-4, d_expert=1536, one shared expert of width 1536).
+    # 1 * 10240 + 46 * (4 + 1) * 1536 = 363,520.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and
+    # the two MoE rules only when ffn.kind is moe. MTP stays untagged.
+    # The row stays outside the front 60 (index 330).
+    # glm-4.5 (index 16) and glm-4.6 (index 18) stay inside the front 60
+    # and stay off. This does not extend glm5_swiglu.
+    "glm-4.7-flash": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 
