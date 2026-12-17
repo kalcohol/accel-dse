@@ -33,15 +33,20 @@ _ROWS = {
     "glm-5.3": "zai-org/GLM-5.3",
     "atria-dawn": "internlm/Atria-Dawn",
     "atria-dawn-fp8": "internlm/Atria-Dawn-FP8",
+    # 0.515: official GLM-5.1 bf16 and block-128 FP8. Same glm_moe_dsa shape.
+    "glm-5.1": "zai-org/GLM-5.1",
+    "glm-5.1-fp8": "zai-org/GLM-5.1-FP8",
 }
-_BF16 = ("glm-5", "glm-5.2", "atria-dawn")
-_FP8 = ("glm-5.3", "atria-dawn-fp8")
+_BF16 = ("glm-5", "glm-5.2", "atria-dawn", "glm-5.1")
+_FP8 = ("glm-5.3", "atria-dawn-fp8", "glm-5.1-fp8")
 _PARAMS = {
     "glm-5": 743_911_218_432,
     "glm-5.2": 743_377_019_904,
     "glm-5.3": 743_377_019_904,
     "atria-dawn": 743_377_019_904,
     "atria-dawn-fp8": 743_377_019_904,
+    "glm-5.1": 743_911_218_432,
+    "glm-5.1-fp8": 743_911_218_432,
 }
 _H = 6144
 _INNER = 12288
@@ -112,10 +117,10 @@ def _ffn(ops):
 
 
 def test_version_is_479():
-    assert __version__ == "0.514.0"
+    assert __version__ == "0.515.0"
 
 
-def test_five_rows_bill_the_shared_product():
+def test_glm5_rows_bill_the_shared_product():
     ids = [e["id"] for e in entries()]
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert ids.index("glm-5.3") == 0
@@ -123,6 +128,9 @@ def test_five_rows_bill_the_shared_product():
     assert ids.index("glm-5.2") == 15
     assert ids.index("atria-dawn") == 170
     assert ids.index("atria-dawn-fp8") == 171
+    assert len(_GLM5_SWIGLU) == 7
+    assert len(_GLM5_SWIGLU_BF16) == 4
+    assert len(_GLM5_SWIGLU_FP8) == 3
     assert _GLM5_SWIGLU == frozenset(_ROWS)
     assert _GLM5_SWIGLU_BF16 == frozenset(_BF16)
     assert _GLM5_SWIGLU_FP8 == frozenset(_FP8)

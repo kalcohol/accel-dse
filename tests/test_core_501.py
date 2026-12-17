@@ -7,9 +7,8 @@ GLM-4.7 and GLM-4.7-FP8 are Glm4MoeForCausalLM (glm4_moe). The bf16 config
 matches GLM-4.6. The language param residual matches GLM-4.5 and GLM-4.6.
 The FP8 twin is official compressed-tensors W8A8.
 
-No new vec_kind and no product_rule. GLM-5.1 is a same-width clone of the
-billed glm-5 row, so both 5.1 ids stay out of GLM5_IDS and off
-UNBOUND_PRODUCT_RULES. GLM-4.7 is catalog-only and does not reuse
+No new vec_kind and no product_rule. 0.515 puts the two GLM-5.1 ids on
+GLM5_IDS (glm5_swiglu). GLM-4.7 stays catalog-only and does not reuse
 glm5_swiglu. The four rows stay outside the front 60.
 """
 from __future__ import annotations
@@ -33,6 +32,7 @@ _HF = {
 }
 _GLM5_SET = frozenset({
     "glm-5", "glm-5.2", "glm-5.3", "atria-dawn", "atria-dawn-fp8",
+    "glm-5.1", "glm-5.1-fp8",
 })
 _BLOCK = 8.0 + 1.0 / 512.0
 _GAP = 92 * 2 * 128 + 89 * 160
@@ -71,7 +71,7 @@ def _shape(layer):
 
 
 def test_version():
-    assert __version__ == "0.514.0"
+    assert __version__ == "0.515.0"
 
 
 def test_catalog_tail_and_billing_invariants():
@@ -93,6 +93,9 @@ def test_catalog_tail_and_billing_invariants():
         assert row["hf_id"] == _HF[mid]
         assert row["provider"] == "zhipu" and row["domain"] == "llm"
         assert mid not in DECISION_IDS and mid not in UNBOUND_PRODUCT_RULES
+    for mid in ("glm-5.1", "glm-5.1-fp8"):
+        assert mid in GLM5_IDS and mid in _GLM5_SWIGLU
+    for mid in ("glm-4.7", "glm-4.7-fp8"):
         assert mid not in GLM5_IDS and mid not in _GLM5_SWIGLU
     assert rows["glm-5.1"]["family"] == "GLM-5"
     assert rows["glm-5.1-fp8"]["family"] == "GLM-5"
@@ -103,11 +106,17 @@ def test_catalog_tail_and_billing_invariants():
     assert rows["glm-4.7"]["param_err"] == rows["glm-4.6"]["param_err"]
     assert rows["glm-4.7-fp8"]["param_err"] == rows["glm-4.6"]["param_err"]
     assert GLM5_IDS == _GLM5_SET and _GLM5_SWIGLU == _GLM5_SET
-    for parked in ("glm-4.5", "glm-4.6", "glm-4.7", "glm-4.7-fp8", "glm-5.1", "glm-5.1-fp8"):
+    for parked in ("glm-4.5", "glm-4.6", "glm-4.7", "glm-4.7-fp8"):
         spec = get_model(parked)
         assert spec.vec_kind == "" and parked not in UNBOUND_PRODUCT_RULES
         assert {L.product_rule for L in spec.layers} == {""}
         assert {L.vec_kind for L in spec.layers} == {""}
+        assert spec.mtp_layers[0].vec_kind == "" and spec.mtp_layers[0].product_rule == ""
+    for mid in ("glm-5.1", "glm-5.1-fp8"):
+        spec = get_model(mid)
+        assert spec.vec_kind == "glm5_swiglu" and mid not in UNBOUND_PRODUCT_RULES
+        assert {L.product_rule for L in spec.layers} == {""}
+        assert {L.vec_kind for L in spec.layers} == {"glm5_swiglu"}
         assert spec.mtp_layers[0].vec_kind == "" and spec.mtp_layers[0].product_rule == ""
     assert "glm-5.1" not in FROZEN_PRODUCT_KINDS and "glm-4.7" not in FROZEN_PRODUCT_KINDS
     assert get_model("glm-5").vec_kind == "glm5_swiglu"
@@ -154,7 +163,10 @@ def test_glm51_matches_glm5_geometry():
     assert tagged.vec_kind == "glm5_swiglu"
     assert all(L.vec_kind == "glm5_swiglu" for L in tagged.layers)
     assert tagged.mtp_layers[0].vec_kind == ""
-    assert _tag_glm5_swiglu_vectors(_bare(m, "glm-5.1"), _tc(cfg)).vec_kind == ""
+    own = _tag_glm5_swiglu_vectors(_bare(m, "glm-5.1"), _tc(cfg))
+    assert own.vec_kind == "glm5_swiglu"
+    assert all(L.vec_kind == "glm5_swiglu" for L in own.layers)
+    assert own.mtp_layers[0].vec_kind == ""
 
 
 def test_glm51_fp8_roles_and_ir():
@@ -186,7 +198,8 @@ def test_glm51_fp8_roles_and_ir():
     assert m.fmt("router").fmt == "bf16" and m.fmt("router").bits == get_model("glm-5").fmt("router").bits
     assert m.fmt("embed").fmt == "bf16" and m.fmt("lm_head").fmt == "bf16"
     assert m.fmt("mtp").fmt == "fp8" and m.fmt("mtp").bits == _bits(rel["roles"]["mtp"])
-    assert m.vec_kind == "" and m.layers[3].product_rule == ""
+    assert m.vec_kind == "glm5_swiglu" and m.layers[3].vec_kind == "glm5_swiglu"
+    assert m.layers[3].product_rule == "" and m.mtp_layers[0].vec_kind == ""
     ops = _gemms(build_rank_ops(m, 3, Phase("prefill", batch=1, q=8, ctx=0)))
     attn_bits = m.fmt("attn").bits
     for name, op in ops.items():
@@ -197,10 +210,13 @@ def test_glm51_fp8_roles_and_ir():
     for name in ("expert.gate_up", "expert.down", "moe.shared_gate_up", "moe.shared_down"):
         assert ops[name].w_fmt == "fp8" and ops[name].a_fmt == "fp8"
         assert ops[name].w_bits == _BLOCK
-    vectors = {o.name: o for o in build_rank_ops(m, 3, Phase("prefill", batch=1, q=8, ctx=0))
-               if o.kind == "vector"}
+    layer_ops = build_rank_ops(m, 3, Phase("prefill", batch=1, q=8, ctx=0))
+    vectors = {o.name: o for o in layer_ops if o.kind == "vector"}
     assert vectors["expert_act"].a_fmt == "bf16"
-    assert "mlp_mul" not in vectors
+    muls = [o for o in layer_ops if o.name == "mlp_mul"]
+    assert len(muls) == 2
+    assert muls[0].vec == float(8 * 2048) and muls[0].a_fmt == "fp8" and muls[0].sfu == 0.0
+    assert muls[1].vec == float(8 * 8 * 2048) and muls[1].a_fmt == "fp8" and muls[1].flops == 0
     mo = _gemms(mtp_ops(m, Phase("decode", 1, 1, 1000)))
     assert mo["mtp.eh_proj"].w_fmt == "fp8" and mo["mtp.eh_proj"].a_fmt == "fp8"
     assert mo["mtp.eh_proj"].w_bits == m.fmt("mtp").bits
@@ -208,7 +224,7 @@ def test_glm51_fp8_roles_and_ir():
     assert mo["mtp.head"].a_fmt == "fp8"
     tagged = _tag_glm5_swiglu_vectors(_bare(m, "glm-5.3"), _tc(cfg))
     assert tagged.vec_kind == "glm5_swiglu"
-    assert _tag_glm5_swiglu_vectors(_bare(m, "glm-5.1-fp8"), _tc(cfg)).vec_kind == ""
+    assert _tag_glm5_swiglu_vectors(_bare(m, "glm-5.1-fp8"), _tc(cfg)).vec_kind == "glm5_swiglu"
 
 
 def test_glm47_matches_glm46_language_and_glm45_mtp():

@@ -6,6 +6,30 @@
 
 
 
+## [0.515.0] — 2026-12-17
+
+### GLM-5.1 复用已有的 glm5_swiglu 入账
+
+`zai-org/GLM-5.1`（目录第 384 行，`entries()` 下标 383）和 `zai-org/GLM-5.1-FP8`（第 385 行，下标 384）。两条都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+#### 核对
+
+两条都是 `GlmMoeDsaForCausalLM`，`model_type` 是 `glm_moe_dsa`，`hidden_act` 是 `silu`，`dtype` 是 `bfloat16`。几何是 `hidden_size=6144`、`num_hidden_layers=78`、`first_k_dense_replace=3`、`intermediate_size=12288`、`moe_intermediate_size=2048`、`n_routed_experts=256`、`n_shared_experts=1`、`num_experts_per_tok=8`。与已经入账的 `glm-5` / `glm-5.2`（bf16）和 `glm-5.3`（官方 FP8）同族同宽。主栈相乘宽度 `3 * 12288 + 75 * (8 + 1) * 2048 = 1,419,264`。bf16 行的发布配置除了 `transformers_version`，与 `glm-5` 相同。官方 FP8 是块 128 的动态 e4m3（`quant_method=fp8`，`activation_scheme=dynamic`，`weight_block_size=[128, 128]`）。专家、共享专家和注意力权重是 fp8，激活是 fp8，路由权重仍是 bf16。`_pred_glm5_swiglu` 对两份发布配置通过。`hidden_act`、`model_type`、架构、swiglu / clamp 键会拒绝。离开这份几何的 `hidden_size`、`intermediate_size`、`moe_intermediate_size`、`first_k_dense_replace`、`n_routed_experts`、`num_experts_per_tok`、`n_shared_experts` 保持未打标。
+
+`glm-4.5` / `glm-4.6` / `glm-4.7` / `glm-4.7-fp8` 不加入名单，也不复用 `glm5_swiglu`。`qwen4-35b-a3b` / `qwen4-35b-a3b-fp8` 不动。
+
+#### 入账
+
+`GLM5_BF16_IDS` 从 3 条到 4 条，加入 `glm-5.1`。`GLM5_FP8_IDS` 从 2 条到 3 条，加入 `glm-5.1-fp8`。`GLM5_IDS` 从 5 条到 7 条。`vec_kind` 仍是已有的 `glm5_swiglu`。绑定仍是 `dense_silu_product` + `routed_shared_one_silu_product` + `shared_one_silu_product`。不新增 `vec_kind`，不新增 `product_rule`。`UNBOUND_PRODUCT_RULES` 仍是 39 条。层上的 `product_rule` 仍是空，入账走 kind 绑定。MTP 层不打标。
+
+稠密层的 `mlp_mul.vec` 是 `tokens * 12288`。MoE 层有两个 `mlp_mul`：共享专家 `tokens * 2048`，路由专家 `tokens * 8 * 2048`。`a_fmt` 跟 `act_fmt`（bf16 行是 bf16，FP8 行是 fp8），`sfu` 是 0，FLOPs 是 0。稠密 SiLU 仍叫 `act`，路由 SiLU 仍叫 `expert_act` 且 `a_fmt` 仍是 bf16。共享 SiLU 和路由权重乘不在这次账单里。GEMM 的名字、形状、FLOPs 不变。
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。prompt 4096、batch 1 的元素时间是 `4096 * 1419264 / (3584 * 1e9) = 0.001622016` 秒。两条都在前 60 行之外。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
+#### 不改
+
+不新增 `vec_kind`。不新增 `product_rule`。不改 `UNBOUND_PRODUCT_RULES`。不改 `glm-4.5` / `glm-4.6` / `glm-4.7`。不改 `qwen4-35b-a3b`。不改 `README.md` / `README.en.md`。
+
 ## [0.514.0] — 2026-12-17
 
 ### Qwen3.6-35B-A3B 复用已有的 qwen35_moe 入账
