@@ -47,14 +47,17 @@ def _families_ok(bd: dict) -> None:
 
 
 def test_version_catalog_rules():
-    assert __version__ == "0.527.0"
+    assert __version__ == "0.528.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 14
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 17
     assert "lfm2.5-24b-a2b" in vr.UNBOUND_MULTI_PRODUCT_RULES
     assert "glm-4.7" in vr.UNBOUND_MULTI_PRODUCT_RULES
+    assert "hy-memory-30b-a3b" in vr.UNBOUND_MULTI_PRODUCT_RULES
+    assert "hy-memory-30b-a3b-fp8" in vr.UNBOUND_MULTI_PRODUCT_RULES
+    assert "hy3" in vr.UNBOUND_MULTI_PRODUCT_RULES
 
 
 def test_families_dense_and_phase_c():

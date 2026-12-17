@@ -521,6 +521,9 @@ class Layer:
     # 0.526: official LFM2 MoE main layers store dense_silu_product and
     # routed_plain_silu_product. Dense layers bill only the dense rule.
     # MoE layers bill only the plain routed rule. There is no shared expert.
+    # 0.528: official hy_v3 main layers store dense_silu_product,
+    # routed_shared_one_silu_product, and shared_one_silu_product.
+    # The shared expert has no shared_expert_gate. Hy3 MTP stays empty.
     vec_kind: str = ""
     product_rule: str = ""
     product_rules: tuple[str, ...] = ()
@@ -13713,6 +13716,86 @@ _LFM2_MOE_FP8_IGNORE = (
     "re:.*\\.(?:conv|short_conv)\\..*",
 )
 
+# 0.528: the three official Tencent hy_v3 rows. vec_kind stays empty.
+# Every main layer stores dense_silu_product and the two shared-one MoE
+# rules. The shared expert has no shared_expert_gate. ir.py bills the
+# dense rule on the one dense layer and the two MoE rules on MoE layers.
+# Hy3 MTP stays untagged. hunyuan-a13b-instruct keeps its 0.523 binding.
+_HY_MEM = "hy-memory-30b-a3b"
+_HY_MEM_FP8 = "hy-memory-30b-a3b-fp8"
+_HY3 = "hy3"
+_HY_V3_IDS = frozenset({_HY_MEM, _HY_MEM_FP8, _HY3})
+_HY_V3_RULES = (_RULE_DENSE, _RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_HY_V3_TOPK = 8
+_HY_V3_HD = 128
+_HY_V3_DENSE_N = 1
+_HY_V3_MOE_INTER = 1536
+_HY_V3_VOCAB = 120832
+_HY_V3_CTX = 262144
+_HY_V3_SCALE = 2.826
+_HY_V3_ROPE_THETA = 11158840.0
+_HY_MEM_H = 2048
+_HY_MEM_DEPTH = 48
+_HY_MEM_INNER = 6912
+_HY_MEM_DE = 768
+_HY_MEM_EXP = 128
+_HY_MEM_HEADS = 32
+_HY_MEM_KV = 4
+_HY_MEM_TF = "5.6.0.dev0"
+_HY3_H = 4096
+_HY3_DEPTH = 80
+_HY3_INNER = 13312
+_HY3_DE = 1536
+_HY3_EXP = 192
+_HY3_HEADS = 64
+_HY3_KV = 8
+_HY3_TF = "5.6.0"
+_HY_MEM_TYPES = ("dense",) + ("sparse",) * (_HY_MEM_DEPTH - 1)
+_HY_MEM_KEYS = frozenset({
+    "architectures", "attention_bias", "attention_dropout", "attn_impl",
+    "bos_token_id", "enable_lm_head_fp32", "enable_moe_fp32_combine",
+    "eod_token_id", "eos_token_id", "expert_hidden_dim", "first_k_dense_replace",
+    "head_dim", "hidden_act", "hidden_size", "initializer_range", "intermediate_size",
+    "max_position_embeddings", "mlp_bias", "mlp_layer_types", "model_type",
+    "moe_intermediate_size", "moe_router_enable_expert_bias", "moe_router_use_sigmoid",
+    "num_attention_heads", "num_experts", "num_experts_per_tok", "num_hidden_layers",
+    "num_key_value_heads", "num_nextn_predict_layers", "num_shared_experts",
+    "output_router_logits", "pad_token_id", "qk_norm", "rms_norm_eps",
+    "rope_parameters", "route_norm", "router_scaling_factor", "sep_token_id",
+    "tie_word_embeddings", "transformers_version", "use_cache", "use_grouped_mm",
+    "vocab_size",
+})
+_HY_MEM_FP8_KEYS = _HY_MEM_KEYS | {"attn_quant_config", "quantization_config"}
+_HY3_KEYS = frozenset({
+    "architectures", "bos_token_id", "dtype", "enable_attention_fp32_softmax",
+    "enable_lm_head_fp32", "enable_moe_fp32_combine", "eod_token_id", "eos_token_id",
+    "expert_hidden_dim", "first_k_dense_replace", "head_dim", "hidden_act",
+    "hidden_size", "initializer_range", "intermediate_size", "max_position_embeddings",
+    "model_type", "moe_intermediate_size", "moe_router_enable_expert_bias",
+    "moe_router_use_sigmoid", "num_attention_heads", "num_experts", "num_experts_per_tok",
+    "num_hidden_layers", "num_key_value_heads", "num_nextn_predict_layers",
+    "num_shared_experts", "output_router_logits", "pad_token_id", "qk_norm",
+    "rms_norm_eps", "rope_parameters", "route_norm", "router_scaling_factor",
+    "sep_token_id", "tie_word_embeddings", "transformers_version", "use_cache",
+    "use_grouped_mm", "vocab_size",
+})
+_HY_MEM_FP8_QKEYS = frozenset({
+    "activation_scheme", "ignored_layers", "kv_cache_scheme", "quant_method",
+})
+_HY_MEM_FP8_IGNORE = ("lm_head", "model.embed_tokens")
+_HY_MEM_ATTN_Q = {
+    "kv_cache_quant": {
+        "dtype": "fp8_e4m3",
+        "k_quant": {"granularity": "per_tensor", "scheme": "static"},
+        "v_quant": {"granularity": "per_tensor", "scheme": "static"},
+    },
+    "q_quant": {
+        "dtype": "fp8_e4m3",
+        "granularity": "per_token_per_head",
+        "scheme": "dynamic",
+    },
+}
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13776,6 +13859,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "lfm2 moe multi product rules are not dense and routed plain silu")
         return _bill_lfm2_moe_product(spec, c)
+    if spec.id in _HY_V3_IDS:
+        if rules != _HY_V3_RULES:
+            raise RuntimeError(
+                "hy v3 multi product rules are not dense routed and shared silu")
+        return _bill_hy_v3_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -15039,6 +15127,292 @@ def _bill_lfm2_moe_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+def _hy_v3_profile(model_id: str) -> tuple | None:
+    """Published hy_v3 row, or None when the id is not one of the three."""
+    if model_id in (_HY_MEM, _HY_MEM_FP8):
+        return (
+            model_id == _HY_MEM_FP8, True, 0, _HY_MEM_H, _HY_MEM_DEPTH, _HY_MEM_INNER,
+            _HY_MEM_DE, _HY_MEM_EXP, _HY_MEM_HEADS, _HY_MEM_KV, _HY_MEM_TF, True,
+        )
+    if model_id == _HY3:
+        return (
+            False, False, 1, _HY3_H, _HY3_DEPTH, _HY3_INNER, _HY3_DE, _HY3_EXP,
+            _HY3_HEADS, _HY3_KV, _HY3_TF, False,
+        )
+    return None
+
+
+def _hy_mem_fp8_quant_ok(q: object) -> bool:
+    """True when q is the published Hy-Memory-30B-A3B-FP8 static W8A8 block."""
+    if not isinstance(q, dict) or set(q) != _HY_MEM_FP8_QKEYS:
+        return False
+    return (
+        q.get("quant_method") == "fp8"
+        and q.get("activation_scheme") == "static"
+        and q.get("kv_cache_scheme") == "static"
+        and q.get("ignored_layers") == list(_HY_MEM_FP8_IGNORE)
+    )
+
+
+def _hy_v3_rope_ok(got: object) -> bool:
+    return (
+        isinstance(got, dict)
+        and set(got) == {"rope_theta", "rope_type"}
+        and got.get("rope_type") == "default"
+        and type(got.get("rope_theta")) is float
+        and got.get("rope_theta") == _HY_V3_ROPE_THETA
+    )
+
+
+def _hy_v3_release_config(model_id: str, c: dict) -> tuple:
+    """Refuse any hy_v3 config that is not one published official row.
+
+    The shared expert is un-gated: the published files have no
+    shared_expert_intermediate_size, so the builder does not emit
+    shared_expert_gate. expert_hidden_dim is the expert width.
+    moe_intermediate_size stays the published 1536 on every row.
+    """
+    tag = "hy v3"
+    row = _hy_v3_profile(model_id)
+    if row is None:
+        raise ValueError(f"{tag} id is not the published row")
+    fp8, memory, n_mtp, h, depth, inner, de, n_exp, heads, kv, tf, combine = row
+    if c.get("model_type") != "hy_v3":
+        raise ValueError(f"{tag} model_type is not hy_v3")
+    if c.get("architectures") != ["HYV3ForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not HYV3ForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any(("swiglu" in k or "clamp" in k) for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if memory:
+        if "dtype" in c or "torch_dtype" in c:
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    elif c.get("dtype") != "bfloat16" or "torch_dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    quant = c.get("quantization_config")
+    if fp8:
+        if not _hy_mem_fp8_quant_ok(quant):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    elif "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    got = (
+        c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+        c.get("expert_hidden_dim"), c.get("moe_intermediate_size"),
+        c.get("num_experts"), c.get("num_experts_per_tok"),
+        c.get("num_attention_heads"), c.get("num_key_value_heads"), c.get("head_dim"),
+    )
+    if got != (
+        h, depth, inner, de, _HY_V3_MOE_INTER, n_exp, _HY_V3_TOPK, heads, kv, _HY_V3_HD,
+    ):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if c.get("num_shared_experts") != 1:
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if any(k in c for k in (
+            "shared_expert_intermediate_size", "n_shared_experts", "n_routed_experts",
+            "num_local_experts")):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if c.get("first_k_dense_replace") != _HY_V3_DENSE_N:
+        raise ValueError(f"{tag} dense layer is not the published row")
+    if "mlp_only_layers" in c or "decoder_sparse_step" in c:
+        raise ValueError(f"{tag} dense layer is not the published row")
+    types = c.get("mlp_layer_types")
+    if memory:
+        if not isinstance(types, list) or tuple(types) != _HY_MEM_TYPES:
+            raise ValueError(f"{tag} dense layer is not the published row")
+    elif "mlp_layer_types" in c:
+        raise ValueError(f"{tag} dense layer is not the published row")
+    if c.get("num_nextn_predict_layers") != n_mtp:
+        if memory:
+            raise ValueError(f"{tag} mtp is set")
+        raise ValueError(f"{tag} mtp is not one layer")
+    scale = c.get("router_scaling_factor")
+    if (c.get("moe_router_enable_expert_bias") is not True
+            or c.get("moe_router_use_sigmoid") is not True
+            or c.get("route_norm") is not True
+            or c.get("output_router_logits") is not True
+            or type(scale) is not float or scale != _HY_V3_SCALE):
+        raise ValueError(f"{tag} router is not the published row")
+    if c.get("qk_norm") is not True:
+        raise ValueError(f"{tag} attention is not the published row")
+    expect = set(_HY_MEM_FP8_KEYS if fp8 else _HY_MEM_KEYS if memory else _HY3_KEYS)
+    attn_q = c.get("attn_quant_config")
+    if fp8:
+        if attn_q != _HY_MEM_ATTN_Q:
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    elif "attn_quant_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if (set(c) != expect or not _hy_v3_rope_ok(c.get("rope_parameters"))
+            or c.get("tie_word_embeddings") is not False or c.get("use_cache") is not True
+            or c.get("use_grouped_mm") is not False or c.get("vocab_size") != _HY_V3_VOCAB
+            or c.get("bos_token_id") != 120000 or c.get("eos_token_id") != 120025
+            or c.get("eod_token_id") != 120026 or c.get("pad_token_id") != 120002
+            or c.get("sep_token_id") != 120007
+            or c.get("max_position_embeddings") != _HY_V3_CTX
+            or c.get("initializer_range") != 0.006 or c.get("rms_norm_eps") != 1e-5
+            or c.get("enable_lm_head_fp32") is not True
+            or c.get("enable_moe_fp32_combine") is not combine
+            or c.get("transformers_version") != tf):
+        raise ValueError(f"{tag} config is not the published row")
+    if memory:
+        if (c.get("attention_bias") is not False or c.get("mlp_bias") is not False
+                or c.get("attn_impl") != "eager"
+                or type(c.get("attention_dropout")) is not float
+                or c.get("attention_dropout") != 0.0):
+            raise ValueError(f"{tag} config is not the published row")
+    elif c.get("enable_attention_fp32_softmax") is not False:
+        raise ValueError(f"{tag} config is not the published row")
+    return row
+
+
+def _hy_v3_attn_ok(L: Layer, h: int, heads: int, kv: int) -> bool:
+    core = L.core
+    if (core is None or core.kind != "gqa" or core.lin or core.n_q != heads
+            or core.n_kv != kv or core.qk_dim != _HY_V3_HD or core.v_dim != _HY_V3_HD
+            or core.window is not None or core.kv_lora or core.rope_dim
+            or core.out_gate_fn or core.no_rope or not core.qk_norm
+            or core.causal is not True or core.sink or core.v_experts):
+        return False
+    if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+        return False
+    q, k, v, o = L.attn_linears
+    q_n = heads * _HY_V3_HD
+    kv_n = kv * _HY_V3_HD
+    return (
+        q.k == h and q.n == q_n and q.split == "col"
+        and k.k == h and k.n == kv_n and k.split == "head" and k.unit == _HY_V3_HD
+        and v.k == h and v.n == kv_n and v.split == "head" and v.unit == _HY_V3_HD
+        and o.k == q_n and o.n == h and o.split == "row"
+    )
+
+
+def _bill_hy_v3_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.528: bill published HYV3 silu(gate)*up on the dense layer and both MoE sites.
+
+    The dense MLP and the routed experts are down(silu(gate) * up). The
+    shared expert is one SwiGLU of width expert_hidden_dim. MoE linears are
+    router, shared_gate_up, and shared_down. There is no shared_expert_gate.
+    hidden_act is silu. Dense SiLU stays act. Routed SiLU stays expert_act
+    and moves before expert.down. Shared SiLU stays unbilled. Each billed
+    site inserts mlp_mul. a_fmt follows act_fmt. expert_act stays bf16.
+
+    Hy-Memory is 1 * 6912 + 47 * (8 + 1) * 768 = 331,776 elements per token.
+    Hy3 is 1 * 13312 + 79 * (8 + 1) * 1536 = 1,105,408. Every main layer
+    stores the three-rule tuple. ir.py bills the dense rule only when
+    ffn.kind is dense and the two MoE rules only when ffn.kind is moe.
+    Hy3 ships one MTP layer and it stays untagged. Hy-Memory ships none.
+    vec_kind stays empty. product_rule stays empty. The rows stay outside
+    the front 60. hunyuan-a13b-instruct keeps its 0.523 binding.
+    """
+    row = _hy_v3_release_config(spec.id, c)
+    fp8, memory, n_mtp, h, depth, inner, de, n_exp, heads, kv, _tf, _combine = row
+    tag = "hy v3"
+    if fp8:
+        if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "fp8"
+                or spec.fmt("expert").fmt != "fp8" or spec.fmt("mlp").fmt != "fp8"
+                or spec.fmt("attn").fmt != "fp8" or spec.fmt("router").fmt != "bf16"
+                or spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16"):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    else:
+        if (spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+                or spec.fmt("expert").fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+                or spec.fmt("attn").fmt != "bf16" or spec.fmt("router").fmt != "bf16"
+                or spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16"):
+            raise ValueError(f"{tag} activation is not bf16")
+        if memory:
+            if "mtp" in dict(spec.formats):
+                raise ValueError(f"{tag} activation is not bf16")
+        elif spec.fmt("mtp").fmt != "bf16":
+            raise ValueError(f"{tag} activation is not bf16")
+    if (spec.vec_kind or spec.hidden != h or spec.n_layers != depth
+            or len(spec.layers) != depth or spec.max_ctx != _HY_V3_CTX
+            or spec.vocab != _HY_V3_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None):
+        raise ValueError(f"{tag} id is not the published row")
+    if len(spec.mtp_layers) != n_mtp:
+        if memory:
+            raise ValueError(f"{tag} mtp is set")
+        raise ValueError(f"{tag} mtp is not one layer")
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} mtp product rule is set")
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != n_exp
+                or f.top_k != _HY_V3_TOPK or f.d_expert != de or f.n_shared != 1
+                or f.d_shared != de or f.latent or f.n_experts_b or f.d_expert_b
+                or f.zero_experts or f.groups or f.expert_role):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+            raise ValueError(f"{tag} mtp is not one layer")
+        router, shared_up, shared_down = L.ffn_linears
+        if (router.k != h or router.n != n_exp or shared_up.n != 2 * de
+                or shared_down.k != de or L.misc_params != 2 * h):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if not _hy_v3_attn_ok(L, h, heads, kv):
+            raise ValueError(f"{tag} mtp is not one layer")
+    norm_misc = 2 * h + 2 * _HY_V3_HD
+    out: list[Layer] = []
+    n_dense = 0
+    n_moe = 0
+    for i, L in enumerate(spec.layers):
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} vec_kind is already set")
+        if not _hy_v3_attn_ok(L, h, heads, kv):
+            raise ValueError(f"{tag} attention is not the published row")
+        f = L.ffn
+        if i < _HY_V3_DENSE_N:
+            n_dense += 1
+            if (f.kind != "dense" or not f.gated or f.d_ff != inner
+                    or f.n_experts or f.top_k or f.d_expert or f.n_shared or f.d_shared
+                    or f.latent or f.n_experts_b or f.d_expert_b or f.zero_experts
+                    or f.groups or f.expert_role):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != h or up.n != 2 * inner or up.split != "col"
+                    or down.k != inner or down.n != h or down.split != "row"):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if L.misc_params != norm_misc:
+                raise ValueError(f"{tag} attention is not the published row")
+        else:
+            n_moe += 1
+            if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != n_exp
+                    or f.top_k != _HY_V3_TOPK or f.d_expert != de or f.n_shared != 1
+                    or f.d_shared != de or f.latent or f.n_experts_b or f.d_expert_b
+                    or f.zero_experts or f.groups or f.expert_role):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != h or router.n != n_exp or router.split != "rep"
+                    or shared_up.k != h or shared_up.n != 2 * de or shared_up.split != "col"
+                    or shared_down.k != de or shared_down.n != h or shared_down.split != "row"):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if L.misc_params != norm_misc + n_exp:
+                raise ValueError(f"{tag} attention is not the published row")
+        out.append(replace(L, product_rules=_HY_V3_RULES))
+    if n_dense != _HY_V3_DENSE_N or n_moe != depth - _HY_V3_DENSE_N:
+        raise ValueError(f"{tag} geometry is not the published row")
+    mtp_note = "MTP stays untagged. " if n_mtp else "There is no MTP. "
+    note = (
+        "0.528: HYV3 is down(silu(gate) * up) on the one dense MLP, the "
+        "routed experts, and the one shared expert. The shared expert has no "
+        "shared_expert_gate. Dense SiLU stays act. Routed SiLU stays expert_act. "
+        "Shared SiLU stays unbilled. Each billed site inserts mlp_mul. "
+        "a_fmt follows act_fmt. expert_act stays bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product, routed_shared_one_silu_product, "
+        "and shared_one_silu_product on every main layer. "
+        "ir.py bills the dense rule on the dense layer and the two MoE rules "
+        "on MoE layers. "
+        + mtp_note
+        + "The row stays outside the front 60. "
+        "hunyuan-a13b-instruct keeps its 0.523 binding. hunyuanvideo stays unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -15178,6 +15552,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # accepts a different dense/MoE split or an injected hidden_act.
     if model_id in _LFM2_MOE_IDS:
         _lfm2_moe_release_config(model_id, c)
+    # 0.528: refuse a perturbed hy_v3 release before the builder treats
+    # moe_intermediate_size as the expert width or adds a shared_expert_gate.
+    if model_id in _HY_V3_IDS:
+        _hy_v3_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):
