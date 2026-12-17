@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv."""
 
 from __future__ import annotations
 
@@ -667,6 +667,39 @@ def cmd_d2d(a) -> dict:
     return {}
 
 
+def cmd_insight_kv(a) -> dict:
+    """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
+    body = _body(a)
+    if getattr(a, "ctx_points", None):
+        try:
+            body["ctx_points"] = [int(x) for x in a.ctx_points.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--ctx-points: expected comma-separated integers") from None
+    if getattr(a, "kv_dtypes", None):
+        body["kv_dtypes"] = [x.strip() for x in a.kv_dtypes.split(",") if x.strip()]
+    out = api.api_insight_kv(body)
+    if a.json:
+        return out
+    mem, dec = out["memory"], out["decode"]
+    cross = out["kv_crossover_ctx"]
+    print(f"{out['model']}  decode  batch {out['batch']}  ctx {out['ctx']}  KV {out['kv_dtype']}")
+    print(f"显存 {mem['total_gb']:.4g} / {mem['mem_cap_gb']:.4g} GiB  "
+          f"权重 {mem['weights_gb']:.4g}  KV {mem['kv_gb']:.4g}  激活 {mem['act_gb']:.4g}  "
+          f"余量 {mem['headroom_gb']:.4g}  fits {mem['fits']}  KV占比 {mem['kv_share_of_mem_pct']:.3g}%")
+    print(f"每 token KV {mem['kv_bytes_per_tok']:.6g} B  每序列状态 {mem['state_bytes_per_seq']:.6g} B")
+    print(f"步时延 {dec['step_ms']:.4g} ms  {dec['tok_per_s']:.4g} tok/s  bound {dec['bound']}  "
+          f"KV流量 {dec['kv_traffic_gb']:.4g} GiB  权重流量 {dec['weight_traffic_gb']:.4g} GiB  "
+          f"KV流量占比 {dec['kv_share_of_traffic_pct']:.3g}%")
+    print(f"容量  max_ctx {out['max_ctx_at_batch']} ({out['max_ctx_bounded_by']})  "
+          f"max_batch {out['max_batch_at_ctx']} ({out['max_batch_bounded_by']})  "
+          f"KV交叉 ctx {cross if cross is not None else 'none'}")
+    for row in out["kv_dtype_sweep"]:
+        print(f"  {row['kv_dtype']:<6} KV {row['kv_gb']:.4g} GiB  step {row['step_ms']:.4g} ms  "
+              f"加速 {row['speedup_vs_baseline']:.3g}x  max_ctx {row['max_ctx_at_batch']}  "
+              f"max_batch {row['max_batch_at_ctx']}")
+    return {}
+
+
 def cmd_insight_vec(a) -> dict:
     """Vector ALU and SFU sizing for one scenario (same numbers as /api/insight_vec)."""
     body = _body(a)
@@ -1073,6 +1106,12 @@ def main(argv: list[str] | None = None) -> int:
     _scenario_args(iv)
     iv.add_argument("--no-phases", dest="no_phases", action="store_true",
                     help="skip the other phase (prefill or decode) floor summary")
+    ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
+    _scenario_args(ik)
+    ik.add_argument("--ctx-points", default=None,
+                    help="comma-separated decode context lengths (default 512 .. 131072)")
+    ik.add_argument("--kv-dtypes", default=None,
+                    help="comma-separated KV dtypes (default bf16,fp16,fp8,int8,int4)")
     v = sub.add_parser("validate", help="V2 trend bands + V3 GenZ comparison + V4 serving (closed form vs DES)")
     v.add_argument("--no-v4", dest="no_v4", action="store_true", help="skip the V4 serving DES subset (≈ 15 s)")
     v.add_argument("--json", action="store_true")
@@ -1083,7 +1122,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     fn = {"models": cmd_models, "eval": cmd_eval, "search": cmd_search, "compare": cmd_compare,
           "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
-          "insight-vec": cmd_insight_vec}[a.cmd]
+          "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

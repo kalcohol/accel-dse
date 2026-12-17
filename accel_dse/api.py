@@ -152,6 +152,7 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_dispatch": {"models", "batches", "ctx"},
                "insight_noc": {"topologies", "phases", "prompt", "noc_link_Bpc", "noc_routing"},
                "insight_vec": {"phases"},
+               "insight_kv": {"ctx_points", "kv_dtypes"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1800,6 +1801,27 @@ def api_insight_vec(body: dict) -> dict:
         raise ApiError("phases must be true or false")
     try:
         return {**vec_insight(scn, phases=phases), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_kv(body: dict) -> dict:
+    """0.531: KV-cache and context-length scaling (core/kv_insight.kv_insight)."""
+    from .core.kv_insight import kv_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_kv")
+    scn = scenario_from_body(body)
+    pts = body.get("ctx_points")
+    if pts is not None and (not isinstance(pts, list) or len(pts) > 64 or not all(
+            isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= SERVING_MAX for x in pts)):
+        raise ApiError(f"ctx_points must be a list of at most 64 integers in [0, {SERVING_MAX}]")
+    dts = body.get("kv_dtypes")
+    if dts is not None and (not isinstance(dts, list) or not dts or len(dts) > 8
+                            or not all(isinstance(x, str) for x in dts)):
+        raise ApiError("kv_dtypes must be a list of 1 to 8 format names")
+    try:
+        return {**kv_insight(scn, ctx_points=None if pts is None else tuple(pts),
+                             kv_dtypes=None if dts is None else tuple(dts)), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 

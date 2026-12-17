@@ -6,6 +6,20 @@
 
 
 
+## [0.531.0] — 2026-12-17
+
+### KV cache 与上下文长度
+
+新增 `accel_dse/core/kv_insight.py`。`kv_insight` 的每一步容量和时延都是一次真实 `evaluate()`，不拟合。
+
+- 当前 decode 步的显存：权重、KV、激活、总占用、容量、余量、是否放下、KV 占比。每 token KV 字节是相邻两次 `evaluate()` 的 KV 差；循环状态按每序列字节另报。
+- 在模型 `max_ctx`（未知时 2^20）内二分：该 batch 能放下的最大上下文、该上下文能放下的最大 batch，以及 decode 的 KV 流量赶上权重流量的上下文。滑窗、纯 SSM 或压缩 MLA 在 `max_ctx` 内追不上时为 null。
+- 上下文扫描默认 512、1024、2048、4096、8192、16384、32768、65536、131072。超过发布 `max_ctx` 的点仍评估，并标 `exceeds_model_max_ctx`。
+- KV dtype 扫描走 `formats_override` 的 `kv`：bf16、fp16、fp8、int8、int4。每种给出 KV 字节、步时延、相对基线的加速比，以及上面三个容量界限。
+- `POST /api/insight_kv` 与 CLI `insight-kv`。已有 `/api/eval`、`/api/insight_vec` 和其他 insight 的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 20。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.530.0] — 2026-12-17
 
 ### Ling-3 `bailing_hybrid` 按三条已有规则入账
