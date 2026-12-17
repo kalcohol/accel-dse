@@ -39,6 +39,9 @@ _ROWS = (
     ("ornith-1.0-397b-fp8", "ornith-ai/Ornith-1.0-397B-FP8", 4096, 60, 512, 10, 1024, 1024, "fp8", "fp8"),
     ("ornith-1.0-35b", "ornith-ai/Ornith-1.0-35B", 2048, 40, 256, 8, 512, 512, "bf16", "bf16"),
     ("ornith-1.0-35b-fp8", "ornith-ai/Ornith-1.0-35B-FP8", 2048, 40, 256, 8, 512, 512, "fp8", "fp8"),
+    # 0.514: official Qwen3.6-35B-A3B bf16 and block-128 FP8.
+    ("qwen3.6-35b-a3b", "Qwen/Qwen3.6-35B-A3B", 2048, 40, 256, 8, 512, 512, "bf16", "bf16"),
+    ("qwen3.6-35b-a3b-fp8", "Qwen/Qwen3.6-35B-A3B-FP8", 2048, 40, 256, 8, 512, 512, "fp8", "fp8"),
 )
 _FRONT = ("qwen3.8-2.4t", "qwen3.5-397b-a17b")
 _BANNED = ("gelu", "silu", "relu", "sigmoid", "softplus", "clamp", "quick_gelu",
@@ -103,13 +106,14 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_468():
-    assert __version__ == "0.513.0"
+    assert __version__ == "0.514.0"
 
 
-def test_fifteen_rows_bill_the_published_product():
+def test_qwen35_rows_bill_the_published_product():
     ids = [e["id"] for e in entries()]
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert [ids.index(mid) for mid in _FRONT] == [6, 25]
+    assert len(_QWEN35_MOE) == 17
     assert _QWEN35_MOE == frozenset(row[0] for row in _ROWS)
     assert _QWEN35_MOE.isdisjoint(_QWEN3_449)
     assert _QWEN35_MOE.isdisjoint(_QWEN3_453)

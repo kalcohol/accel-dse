@@ -6,6 +6,34 @@
 
 
 
+## [0.514.0] — 2026-12-17
+
+### Qwen3.6-35B-A3B 复用已有的 qwen35_moe 入账
+
+`Qwen/Qwen3.6-35B-A3B`（目录第 380 行，`entries()` 下标 379）和 `Qwen/Qwen3.6-35B-A3B-FP8`（第 381 行，下标 380）。两条都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+#### 核对
+
+两条的外层架构都是 `Qwen3_5MoeForConditionalGeneration`，外层 `model_type` 是 `qwen3_5_moe`，`text_config.model_type` 是 `qwen3_5_moe_text`，`hidden_act` 是 `silu`。文本几何是 `hidden=2048`、`L=40`、`num_experts=256`、`top_k=8`、`moe_intermediate_size=512`、`shared_expert_intermediate_size=512`。没有 `mlp_only_layers`，没有 `first_k_dense_replace`，文本配置里没有 swiglu / clamp 键。层型是 `(linear_attention * 3 + full_attention) * 10`。视觉塔 depth 27、hidden 1152、out 2048、`hidden_act` 是 `gelu_pytorch_tanh`，`model_type` 是 `qwen3_5_moe`。
+
+bf16 行的发布摘要除了 `repo` 和 `fetched`，与已经在 `QWEN35_IDS` 里的 `startlux-decision-v1-35b-a3b` 相同。主栈层图（专家种类、宽度、线性层形状、注意力种类）与已经入账的 `ornith-1.5-35b-a3b` 相同。Ornith 的视觉 `model_type` 是 `qwen3_5_moe_vision`，文本上还差 `pad_token_id`、`router_aux_loss_coef`、`use_cache`。这些键不进入 `_pred_qwen35_moe`，也不改变专家前向 `down(silu(gate) * up)`。官方 FP8 是块 128 的动态 e4m3（`quant_method=fp8`，`activation_scheme=dynamic`，`weight_block_size=[128, 128]`），不是 Ornith FP8 的 compressed-tensors。文本几何与 bf16 行相同，专家和共享专家的激活格式是 fp8。`_pred_qwen35_moe` 对两份发布配置通过。`hidden_act`、`model_type`（含 `qwen4_moe_text`）、swiglu / clamp 键、非空 `mlp_only_layers`、非正的专家宽、`first_k_dense_replace`、以及和发布几何不一致的 `top_k` / 非门控专家，都会拒绝。
+
+`qwen4-35b-a3b` / `qwen4-35b-a3b-fp8` 的文本 `model_type` 是 `qwen4_moe_text`，本版不加入名单，保持未打标。`qwen3.6-27b` / `qwen3.6-27b-fp8` 仍不在名单里。`glm-4.5` / `glm-4.6` 与 `glm5_swiglu` 不动。
+
+#### 入账
+
+`QWEN35_IDS` 从 15 条到 17 条。`vec_kind` 仍是已有的 `qwen35_moe`。绑定仍是 `routed_gated_silu_product` + `shared_positive_silu_product`。不新增 `vec_kind`，不新增 `product_rule`。`UNBOUND_PRODUCT_RULES` 仍是 39 条。层上的 `product_rule` 仍是空，入账走 kind 绑定。MTP 层不打标。
+
+主栈 40 层各发出两个 `mlp_mul`。共享专家的 `vec` 是 `tokens * 512`，路由专家的 `vec` 是 `tokens * 8 * 512`。每 token 合计 `40 * (8 * 512 + 512) = 184,320`。顺序是 `moe.shared_gate_up`、`mlp_mul`、`moe.shared_down`、`moe.shared_expert_gate`、`expert.gate_up`、`expert_act`、`mlp_mul`、`expert.down`。`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（bf16 行是 bf16，FP8 行是 fp8），`sfu` 是 0，FLOPs 是 0。`expert_act` 仍是历史 SiLU，`a_fmt` 仍是 bf16。共享 SiLU、sigmoid `shared_expert_gate`、路由权重乘不在这次账单里。GEMM 的名字、形状、FLOPs 不变。
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。prompt 4096、batch 1 的元素时间是 `4096 * 184320 / (3584 * 1e9) = 0.000210651429` 秒。实测 `t_vector` 的增量与这个数一致：bf16 从 0.008344345000 到 0.008554996429，FP8 从 0.008859271857 到 0.009069923286。`exec_overlap=stage` 的预填充 tick 不变，因为这一步仍是 DRAM：bf16 是 0.399020558169，FP8 是 0.193541875408。HBM3E `os` 预填充是 MAC，tick 也不变（bf16 0.267146304000，FP8 0.150021184000），`t_mac` 仍大于 `t_vector`。`exec_overlap=pipe` 的预填充 makespan 会变，因为 `expert_act` 挪到 `expert.down` 前面：bf16 从 0.497662169465 到 0.496955316893，FP8 从 0.267437599432 到 0.266730746860，两条都少 0.000706852572 秒。`round(tick, 1)` 不变。解码 tick 不变。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
+#### 不改
+
+不新增 `vec_kind`。不新增 `product_rule`。不改 `UNBOUND_PRODUCT_RULES`。不改 `glm-4.5` / `glm-4.6`。不改 `glm5_swiglu`。不改 `README.md` / `README.en.md`。
+
 ## [0.513.0] — 2026-12-17
 
 ### LFM2.5-230M 按发布的稠密 SwiGLU 相乘入账
