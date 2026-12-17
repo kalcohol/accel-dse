@@ -6,6 +6,20 @@
 
 
 
+## [0.529.0] — 2026-12-17
+
+### 向量 ALU 与 SFU 选型诊断面板
+
+Insight 页新增「向量 ALU 与 SFU 选型」。按钮「运行向量 / SFU 选型」调用 0.527 的 `POST /api/insight_vec`。默认勾选「prefill 与 decode 地板」（`phases: true`），标出哪个阶段决定向量 ALU 地板和 SFU 地板。
+
+- 摘要条：当前步时延、瓶颈、主导算子族、向量 ALU 开销、SFU 开销、+5% / +10% 拐点（lane 或 SFU/周期、GOPS、相对基线的倍数）、地板阶段。
+- 算子族表：`norm`、`mlp_mul`、`act`、`softmax`、`rope`、`quant_cast`、`other` 的 op 数、元素、向量周期、SFU 周期和占比。
+- 吞吐扫描：1/16× 到 4× 的步时延曲线，标出基线芯片和 +5% / +10% 拐点，并附扫描表。
+
+静态构建把 `/api/insight_vec` 放进慢车道，与 `insight_dispatch`、`insight_noc`、`insight_slc` 一样。已有面板和这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 17。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.528.0] — 2026-12-17
 
 ### Hy3 按三条已有规则入账

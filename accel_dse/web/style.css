@@ -314,3 +314,8 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 .toolbar > label:has(> input[type=checkbox]) { width: auto; }
 /* empty result tables: do not reserve scrollbar padding height between unrun sections */
 .scroll:has(> table:empty) { padding-bottom: 0; }
+
+/* 0.529: Vector ALU / SFU sizing strip and highlighted sweep rows */
+#ins-vec-kpis { margin: 8px 0; }
+#ins-vec-tbl tr.dom td { background: rgba(61, 156, 240, .10); }
+#ins-vec-sweep tr.knee td { background: rgba(245, 158, 11, .14); }
