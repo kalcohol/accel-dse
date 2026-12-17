@@ -23,7 +23,9 @@ HEADS = 16
 INTER = 5120
 SHUF = 5120
 PROJ = 20480
-GFLOP = 8297.339944960
+GFLOP = 8323.361013760
+WIDE_GFLOP = 5730.274508800
+PREFIX = 10
 CASES = (
     ("nemotron-3.5-super-vl-120b-a12b-bf16", True, 4096),
     ("nemotron-3.5-super-vl-120b-a12b-nvfp4", True, 4096),
@@ -87,27 +89,29 @@ def test_radio_bills_layernorm_erf_gelu_and_projector_rmsnorm():
         assert (g.ph, g.pw, g.merged) == (64, 64, 1024), mid
         ops = vision_ops(vs, g, 1, "bf16")
         by = _by(ops)
-        rows = 64 * 64
-        _ln(by["vis.0.attn_ln"], rows, H, 0)
-        _ln(by["vis.0.mlp_ln"], rows, H, 0)
-        _ln(by[f"vis.{DEPTH - 1}.attn_ln"], rows, H, DEPTH - 1)
-        _gelu(by["vis.0.gelu"], rows, INTER, 0)
-        _gelu(by[f"vis.{DEPTH - 1}.gelu"], rows, INTER, DEPTH - 1)
+        patches = 64 * 64
+        seq = patches + PREFIX
+        _ln(by["vis.0.attn_ln"], seq, H, 0)
+        _ln(by["vis.0.mlp_ln"], seq, H, 0)
+        _ln(by[f"vis.{DEPTH - 1}.attn_ln"], seq, H, DEPTH - 1)
+        _gelu(by["vis.0.gelu"], seq, INTER, 0)
+        _gelu(by[f"vis.{DEPTH - 1}.gelu"], seq, INTER, DEPTH - 1)
         _rms(by["vis.proj_rms"], 1024, SHUF, DEPTH)
         if final:
-            _ln(by["vis.final_ln"], rows, H, DEPTH)
+            _ln(by["vis.final_ln"], patches, H, DEPTH)
         else:
             assert "vis.final_ln" not in by, mid
-        assert by["vis.0.qkv"].n == 3 * H and by["vis.0.qkv"].vec == rows * (3 * H) * 3, mid
+        assert by["vis.patch_embed"].m == patches and by["vis.patch_embed"].k == 3 * 16 * 16, mid
+        assert by["vis.0.qkv"].m == seq and by["vis.0.qkv"].n == 3 * H and by["vis.0.qkv"].vec == seq * (3 * H) * 3, mid
         assert by["vis.0.qkv"].w_fmt == "bf16" and by["vis.0.qkv"].w_bits == 16.0, mid
         assert by["vis.0.qkv"].a_fmt == "bf16", mid
-        assert by["vis.0.mlp_in"].n == INTER and by["vis.0.mlp_in"].vec == rows * INTER * 3, mid
+        assert by["vis.0.mlp_in"].m == seq and by["vis.0.mlp_in"].n == INTER and by["vis.0.mlp_in"].vec == seq * INTER * 3, mid
         assert by["vis.0.mlp_out"].k == INTER and by["vis.0.mlp_out"].n == H, mid
         assert by["vis.merger.0"].m == 1024 and by["vis.merger.0"].k == SHUF, mid
         assert by["vis.merger.0"].n == PROJ and by["vis.merger.0"].vec == 1024 * PROJ * 3, mid
         assert by["vis.merger.1"].k == PROJ and by["vis.merger.1"].n == text_n, mid
-        assert by["vis.0.qk"].m == rows and by["vis.0.qk"].count == HEADS, mid
-        assert by["vis.0.softmax"].sfu == 0.0 and by["vis.0.softmax"].vec == HEADS * rows * rows * 5, mid
+        assert by["vis.0.qk"].m == seq and by["vis.0.qk"].count == HEADS, mid
+        assert by["vis.0.softmax"].sfu == 0.0 and by["vis.0.softmax"].vec == HEADS * seq * seq * 5, mid
         names = [op.name for op in ops]
         assert names.index("vis.0.attn_ln") < names.index("vis.0.qkv") < names.index("vis.0.o")
         assert names.index("vis.0.o") < names.index("vis.0.mlp_ln") < names.index("vis.0.mlp_in")
@@ -128,18 +132,19 @@ def test_radio_bills_layernorm_erf_gelu_and_projector_rmsnorm():
         wide = image_grid(vs, 1024, 768)
         assert (wide.ph, wide.pw, wide.merged) == (48, 64, 768), mid
         wb = _by(vision_ops(vs, wide, 1, "bf16"))
-        _ln(wb["vis.0.attn_ln"], 48 * 64, H, 0)
-        _gelu(wb["vis.0.gelu"], 48 * 64, INTER, 0)
+        wide_seq = 48 * 64 + PREFIX
+        _ln(wb["vis.0.attn_ln"], wide_seq, H, 0)
+        _gelu(wb["vis.0.gelu"], wide_seq, INTER, 0)
         _rms(wb["vis.proj_rms"], 768, SHUF, DEPTH)
         if final:
             _ln(wb["vis.final_ln"], 48 * 64, H, DEPTH)
-        assert abs(vision_flops(vs, wide, 1) / 1e9 - 5707.608883200) < 1e-6, mid
+        assert abs(vision_flops(vs, wide, 1) / 1e9 - WIDE_GFLOP) < 1e-6, mid
 
         two = _by(vision_ops(vs, g, 2, "bf16"))
-        _ln(two["vis.0.attn_ln"], 2 * rows, H, 0)
-        _gelu(two["vis.0.gelu"], 2 * rows, INTER, 0)
+        _ln(two["vis.0.attn_ln"], 2 * seq, H, 0)
+        _gelu(two["vis.0.gelu"], 2 * seq, INTER, 0)
         _rms(two["vis.proj_rms"], 2048, SHUF, DEPTH)
-        assert two["vis.0.qk"].m == rows and two["vis.0.qk"].count == 2 * HEADS, mid
+        assert two["vis.0.qk"].m == seq and two["vis.0.qk"].count == 2 * HEADS, mid
         assert two["vis.merger.0"].m == 2048, mid
 
         forced = _by(vision_ops(vs, g, 1, "fp8"))
@@ -155,17 +160,20 @@ def test_radio_video_slice_uses_the_same_counts():
     sv = Scenario(model=m.id).replace("serving.videos", 1).serving
     vg = video_grid_of(m, sv)
     assert (vg.slice.ph, vg.slice.pw, vg.slice.merged, vg.t) == (24, 42, 252, 16)
-    rows = 24 * 42
+    patches = 24 * 42
+    seq = patches + PREFIX
     by = _by(vision_ops(m.vision, vg.slice, 1, "bf16"))
-    _ln(by["vis.final_ln"], rows, H, DEPTH)
-    _gelu(by["vis.0.gelu"], rows, INTER, 0)
+    _ln(by["vis.final_ln"], patches, H, DEPTH)
+    _gelu(by["vis.0.gelu"], seq, INTER, 0)
     _rms(by["vis.proj_rms"], 252, SHUF, DEPTH)
-    assert by["vis.merger.1"].n == 4096 and by["vis.0.qk"].count == HEADS
+    assert by["vis.patch_embed"].m == patches and by["vis.patch_embed"].k == 2 * 3 * 16 * 16
+    assert by["vis.0.qk"].m == seq and by["vis.merger.1"].n == 4096 and by["vis.0.qk"].count == HEADS
     bolt = get_model("nemotron-3.5-bolt-74b-a9b-bf16")
     bb = _by(vision_ops(bolt.vision, vg.slice, 1, "bf16"))
     assert "vis.final_ln" not in bb
     _rms(bb["vis.proj_rms"], 252, SHUF, DEPTH)
-    _gelu(bb["vis.0.gelu"], rows, INTER, 0)
+    _gelu(bb["vis.0.gelu"], seq, INTER, 0)
+    assert bb["vis.patch_embed"].k == 2 * 3 * 16 * 16 and bb["vis.0.qk"].m == seq
 
 
 def test_radio_refuses_a_different_activation_or_role():

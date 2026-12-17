@@ -270,14 +270,17 @@ adds are not ops. q / k / v stay one GEMM.
 C-RADIO (family ``radio``) bills ``nn.LayerNorm`` before attention and before
 the MLP, ``ACT2FN["gelu"]`` (``nn.functional.gelu``, the erf form) on the MLP
 intermediate, and the projector ``NemotronH_Omni_RMSNorm`` on the shuffled
-rows. Super-VL also bills ``vision_final_layernorm`` on the patch features
+rows. The block sequence is the spatial patches plus the 10 cls / register
+tokens. The patch embed and the projector do not see those 10 tokens.
+Super-VL also bills ``vision_final_layernorm`` on the patch features
 when the language model has MTP. Bolt ships ``vision_final_layernorm`` false,
-so that norm is absent. GELU stays at the bf16 tower dtype. The six fp32
-conditioner values are buffers, not a second weight dtype. LayerNorm and
-RMSNorm stay fp32. ``ACT2FN["relu2"]``, the identity LayerScale, the input
-conditioner, and the position interpolation are not ops. The ten cls /
-register tokens stay outside the tower row count. The shared GEMM tail is
-unchanged.
+so that norm is absent. An image uses ``patch_projection`` (3·16² → hidden,
+no bias). A video tubelet uses ``video_patch_projection`` (2·3·16² → hidden,
+no bias). GELU stays at the bf16 tower dtype. The six fp32 conditioner
+values are buffers, not a second weight dtype, and stay in ``extra``.
+LayerNorm and RMSNorm stay fp32. ``ACT2FN["relu2"]``, the identity LayerScale,
+the input conditioner, and the position interpolation are not ops. The
+shared GEMM tail is unchanged.
 DeepSeek-V4.1-Flash (family ``ds``) bills ``RMSNorm`` before attention, before
 the SwiGLU, and once after the last block on the patch rows. ``F.silu`` is
 ``x * sigmoid(x)`` on the gate only. The product with ``up`` is one multiply.
@@ -655,6 +658,9 @@ class VisionSpec:
     # 0.430 Step-5: nn.LayerNorm before the blocks when use_ln_pre is true.
     # The JSON omits the key; Step5VisionConfig's default is True.
     ln_pre: bool = False
+    # 0.525: C-RADIO cls + register tokens prepended to every block. The patch
+    # embed and the post-ViT projector stay on the spatial patches. 0 elsewhere.
+    prefix: int = 0
 
     @property
     def head_dim(self) -> int:
@@ -3727,6 +3733,103 @@ def _longcat_omni_vision_spec(cfg: dict) -> VisionSpec:
         counts["towers"], tuple(sorted(pre.items())), False, audio=au)
 
 
+_RADIO_MEAN = (0.48145466, 0.4578275, 0.40821073)
+_RADIO_STD = (0.26862954, 0.26130258, 0.27577711)
+_RADIO_TEACHERS = (
+    {"name": 0, "use_summary": True},
+    {"name": 1, "use_summary": True},
+    {"name": 2, "use_summary": False},
+)
+
+
+def _radio_int(value, expect: int, what: str) -> int:
+    if type(value) is not int or value != expect:
+        raise ValueError(f"radio {what} is not {expect}")
+    return value
+
+
+def _radio_triple(value, expect: tuple, what: str) -> None:
+    if not isinstance(value, (list, tuple)) or tuple(value) != expect:
+        raise ValueError(f"radio {what} is not the published triple")
+
+
+def _radio_published(vc: dict, cfg: dict) -> None:
+    """Refuse a C-RADIO config that is not the published ViT-H/16 tower.
+
+    The four Nemotron-3.5 VLM releases share this geometry. ``num_summary_tokens``
+    is ``num_cls_tokens + num_registers`` (3 + 7). ``register_multiple`` is a
+    separate published key and is not the sequence length.
+    """
+    if vc.get("hidden_act") != "gelu":
+        raise ValueError("radio hidden_act is not gelu")
+    if vc.get("use_swiglu_ffn") is not False:
+        raise ValueError("radio use_swiglu_ffn is not false")
+    if vc.get("layerscale_value") != 1.0:
+        raise ValueError("radio layerscale_value is not 1")
+    if vc.get("drop_path_rate") not in (0, 0.0) or vc.get("hidden_dropout_prob") not in (0, 0.0):
+        raise ValueError("radio dropout is not 0")
+    if vc.get("attention_probs_dropout_prob") not in (0, 0.0):
+        raise ValueError("radio attention dropout is not 0")
+    if vc.get("qkv_bias") is not True:
+        raise ValueError("radio qkv_bias is not true")
+    if vc.get("dtype") != "bfloat16":
+        raise ValueError("radio dtype is not bfloat16")
+    ratio = vc.get("mlp_ratio")
+    if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or float(ratio) != 4.0:
+        raise ValueError("radio mlp_ratio is not 4")
+    eps = vc.get("layer_norm_eps")
+    if isinstance(eps, bool) or not isinstance(eps, (int, float)) or float(eps) != 1e-6:
+        raise ValueError("radio layer_norm_eps is not 1e-6")
+    _radio_int(vc.get("hidden_size"), 1280, "hidden_size")
+    _radio_int(vc.get("num_hidden_layers"), 32, "num_hidden_layers")
+    _radio_int(vc.get("num_attention_heads"), 16, "num_attention_heads")
+    _radio_int(vc.get("patch_size"), 16, "patch_size")
+    _radio_int(vc.get("num_channels"), 3, "num_channels")
+    _radio_int(vc.get("image_size"), 224, "image_size")
+    _radio_int(vc.get("max_img_size"), 2048, "max_img_size")
+    _radio_int(vc.get("num_cls_tokens"), 3, "num_cls_tokens")
+    _radio_int(vc.get("num_registers"), 7, "num_registers")
+    _radio_int(vc.get("video_temporal_patch_size"), 2, "video_temporal_patch_size")
+    _radio_int(vc.get("max_num_patches"), 13312, "max_num_patches")
+    _radio_int(vc.get("min_num_patches"), 1024, "min_num_patches")
+    if list(vc.get("summary_idxs") or []) != [0, 1]:
+        raise ValueError("radio summary_idxs is not [0, 1]")
+    _radio_triple(vc.get("norm_mean"), _RADIO_MEAN, "norm_mean")
+    _radio_triple(vc.get("norm_std"), _RADIO_STD, "norm_std")
+    _radio_triple(cfg.get("norm_mean"), _RADIO_MEAN, "norm_mean")
+    _radio_triple(cfg.get("norm_std"), _RADIO_STD, "norm_std")
+    args = vc.get("args")
+    if not isinstance(args, dict):
+        raise ValueError("radio args is missing")
+    if args.get("cls_token_per_teacher") is not True:
+        raise ValueError("radio cls_token_per_teacher is not true")
+    if args.get("model") != "vit_huge_patch16_224":
+        raise ValueError("radio args.model is not vit_huge_patch16_224")
+    _radio_int(args.get("cpe_max_size"), 2048, "cpe_max_size")
+    _radio_int(args.get("register_multiple"), 10, "register_multiple")
+    _radio_int(args.get("max_num_patches"), 13312, "args.max_num_patches")
+    _radio_int(args.get("min_num_patches"), 1024, "args.min_num_patches")
+    if args.get("teachers") != [dict(t) for t in _RADIO_TEACHERS]:
+        raise ValueError("radio teachers are not the published three")
+    if cfg.get("downsample_ratio") != 0.5:
+        raise ValueError("radio downsample_ratio is not 0.5")
+    if cfg.get("ps_version") != "v2":
+        raise ValueError("radio ps_version is not v2")
+    _radio_int(cfg.get("projector_hidden_size"), 20480, "projector_hidden_size")
+    _radio_int(cfg.get("vit_hidden_size"), 1280, "vit_hidden_size")
+    _radio_int(cfg.get("patch_size"), 16, "patch_size")
+    _radio_int(cfg.get("video_temporal_patch_size"), 2, "video_temporal_patch_size")
+    if cfg.get("video_pruning_rate") != 0.7:
+        raise ValueError("radio video_pruning_rate is not 0.7")
+    if cfg.get("sound_config") is not None:
+        raise ValueError("radio sound_config is not null")
+    llm = cfg.get("llm_config") or {}
+    if llm.get("hidden_size") != 4096:
+        raise ValueError("radio projector text width is not 4096")
+    if "vision_final_layernorm" in cfg and type(cfg["vision_final_layernorm"]) is not bool:
+        raise ValueError("radio vision_final_layernorm is not a bool")
+
+
 def _radio_final_ln(cfg: dict) -> bool:
     """Whether the projector constructs ``vision_final_layernorm``.
 
@@ -4224,40 +4327,33 @@ def vision_spec(hf_id: str, cfg: dict) -> VisionSpec | None:
                                  "image_token_id 全同，inference/validate_vision.py 以 configuration_step3p7 加载参考编码器）",
                           ln_mode="step5", post_ln=ln_post, ln_pre=ln_pre)
     if mt == "radio" and cfg.get("model_type") == "nemotron_h_omni":
-        # 0.278 C-RADIO ViT-H/16 (modeling_radio.py): conv-free patch embedder (Linear 768 → h, no bias) + CPE
-        # position grid (16384 × h) + 10 cls / register tokens, 32 pre-LN blocks (biased qkv / proj, GELU MLP 4h); then
-        # (MTP releases) a final LayerNorm, 2×2 pixel shuffle (downsample_ratio 0.5) and mlp1 = RMSNorm(4h) → Linear
-        # 4h → projector_hidden_size → ReLU² → Linear → text h (no bias). modeling_nemotron_h_omni.py.
-        # 0.425: hidden_act is gelu (ACT2FN erf form). use_swiglu_ffn is false. layerscale_value 1.0 is the
-        # identity multiply and is not a released tensor. ReLU² is not the ReLU recipe.
-        if vc.get("hidden_act") != "gelu":
-            raise ValueError("radio hidden_act is not gelu")
-        if vc.get("use_swiglu_ffn"):
-            raise ValueError("radio use_swiglu_ffn is not false")
-        if vc.get("layerscale_value", 1.0) != 1.0:
-            raise ValueError("radio layerscale_value is not 1")
-        if vc.get("drop_path_rate", 0.0) not in (0, 0.0) or vc.get("hidden_dropout_prob", 0.0) not in (0, 0.0):
-            raise ValueError("radio dropout is not 0")
+        # 0.525 C-RADIO ViT-H/16 (modeling_radio.py): patch_projection Linear(3*16*16, h, bias=False),
+        # video_patch_projection Linear(2*3*16*16, h, bias=False), CPE grid (max_img_size/patch)^2 * h,
+        # cls_register_token (3+7, h). Blocks see prefix + patches. RadioModel.features drops the prefix.
+        # The projector (and Super's vision_final_layernorm) runs on those spatial features only.
+        # The 6 fp32 conditioner buffers are not in this count. from_release keeps them as extra.
+        # layerscale_value 1.0 is not a released tensor. ReLU^2 is not an op.
+        _radio_published(vc, cfg)
         h, L, nh, p = vc["hidden_size"], vc["num_hidden_layers"], vc["num_attention_heads"], vc["patch_size"]
-        inter = int(h * vc.get("mlp_ratio", 4.0))
+        ch, vt = vc["num_channels"], vc["video_temporal_patch_size"]
+        inter = int(h * vc["mlp_ratio"])
         r = int(round(1 / cfg["downsample_ratio"]))
         ph_ = cfg["projector_hidden_size"]
-        ncls = (vc.get("num_cls_tokens") or 0) + (vc.get("num_registers") or 0)
-        grid = (vc.get("cpe_max_size") or 2048) // p
+        ncls = vc["num_cls_tokens"] + vc["num_registers"]
+        grid = vc["max_img_size"] // p
         final_ln = _radio_final_ln(cfg)
         tc_ = cfg.get("llm_config") or {}
         fln = 2 * h if final_ln else 0
-        video = 3 * (vc.get("video_temporal_patch_size") or 1) * p * p * h
-        params = (3 * p * p * h + grid * grid * h + ncls * h
-                  + L * (4 * h + _lin(h, 3 * h) + _lin(h, h) + _lin(h, inter) + _lin(inter, h))
-                  + fln + r * r * h + _lin(r * r * h, ph_, False) + _lin(ph_, text_h or tc_.get("hidden_size"), False))
-        pre.update(patch=p, ratio=r)
         out = text_h or tc_.get("hidden_size")
+        if out != 4096 or ncls != 10 or r != 2:
+            raise ValueError("radio projector geometry is not the published ViT-H/16")
+        params = (ch * p * p * h + vt * ch * p * p * h + grid * grid * h + ncls * h
+                  + L * (4 * h + _lin(h, 3 * h) + _lin(h, h) + _lin(h, inter) + _lin(inter, h))
+                  + fln + r * r * h + _lin(r * r * h, ph_, False) + _lin(ph_, out, False))
+        pre.update(patch=p, ratio=r)
         return VisionSpec("radio", "C-RADIO ViT-H/16（动态分辨率单图）+ 2×2 像素重排 + MLP 投影", p, 1, h, inter, L, nh, h,
-                          False, r, ((r * r * h, ph_), (ph_, out)), params, tuple(sorted(pre.items())), extra=video,
-                          approx="视觉：10 个 cls / register token 未计入注意力长度（≥ 1024 个 patch，< 1 %）「近似」；"
-                                 "视频 tubelet 的 video_embedder（2 帧 patch）按单帧 patch 嵌入计「近似」，EVS 剪枝按保留数公式计",
-                          post_ln=final_ln)
+                          False, r, ((r * r * h, ph_), (ph_, out)), params, tuple(sorted(pre.items())),
+                          post_ln=final_ln, prefix=ncls)
     if vc.get("model_type") == "minicpmv4_7_vision":          # 0.144 SigLIP + in-tower merger (insert_layer_id) + merger
         # 0.435: nn.LayerNorm and the final merger's nn.GELU() (erf). The block MLP
         # and vit_merger stay gelu_pytorch_tanh. Class defaults match
@@ -4493,6 +4589,7 @@ class ImageGrid:
     tframes: int = 1            # 0.166: frames attended jointly in one pass (Kimi video chunk: spatial-temporal
                                 # attention over tframes·ph·pw, temporal mean before the merger)
     pad_soft: int = 0           # 0.382: video max_soft_tokens when it differs from the image pad (0 = image pad)
+    embed_frames: int = 1       # 0.525: frames packed into one patch-embed GEMM (radio video tubelet is 2)
 
 
 def image_grid(v: VisionSpec, width: int, height: int) -> ImageGrid:
@@ -4670,12 +4767,13 @@ def vision_ops(v: VisionSpec, g: ImageGrid, images: int, af: str = "bf16") -> li
     ops: list[Op] = []
     for gi, (ph, pw, cnt) in enumerate(groups):
         mrows = images * g.merged if len(groups) == 1 else None
-        ops += _tower_ops(v, ph * pw, images * cnt, mrows, "vis." if gi == 0 else f"vis.v{gi}.", af, (ph, pw))
+        ops += _tower_ops(v, ph * pw, images * cnt, mrows, "vis." if gi == 0 else f"vis.v{gi}.", af, (ph, pw),
+                          g.embed_frames)
     return ops
 
 
 def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, af: str,
-               grid: tuple[int, int] | None = None) -> list[Op]:
+               grid: tuple[int, int] | None = None, embed_frames: int = 1) -> list[Op]:
     from .dtypes import fmt as _fmt
     ab = _fmt(af).bytes
     N0 = N
@@ -4701,7 +4799,15 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
                    orient=True),
                 Op(f"{pfx}{tag}.softmax", "vector", li, vec=cnt * keys * (5.0 + (1.0 if sink else 0.0)))]
 
-    ops.append(gemm("patch_embed", rows, 3 * v.tpatch * v.patch * v.patch, v.hidden))
+    kin = 3 * v.tpatch * v.patch * v.patch
+    if v.family == "radio":
+        # Image: patch_projection. Video tubelet: video_patch_projection packs 2 frames
+        # into the input channels. Cls / register tokens are parameters, not this GEMM.
+        if embed_frames not in (1, 2) or v.prefix != 10:
+            raise ValueError("radio tower sequence is not spatial patches plus 10 cls / register tokens")
+        if embed_frames == 2:
+            kin *= embed_frames
+    ops.append(gemm("patch_embed", rows, kin, v.hidden))
     if v.family == "minimax":
         # patch_embedding is Conv3d, stored fp32, no bias. Activations still follow the request.
         ops[-1] = replace(ops[-1], w_fmt="fp32", w_bits=32.0)
@@ -4918,6 +5024,13 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
         # The checkpoint spells it pre_layrnorm. Width is hidden, not the text width.
         ops.append(_ln_vec(pfx + "pre_ln", 0, rows, h))
 
+    if radio:
+        # RadioPatchEmbeddings concatenates cls_register_token in front of the patches.
+        # Every block, including attention, sees that longer sequence. N0 stays the
+        # spatial patch count for the projector.
+        N += v.prefix
+        rows = images * N
+
     def lc_rms(name: str, li: int, width: int, n_rows: int) -> Op:
         # RMSNorm.forward / the same 4-elem + 1 rsqrt recipe as attn_norm. fp32 upcast.
         # The weight is already in the tower parameter total.
@@ -4953,8 +5066,7 @@ def _tower_ops(v: VisionSpec, N: int, images: int, mrows: int | None, pfx: str, 
             # One rsqrt per token. q and k are not normalized.
             ops.append(_rms_vec(pfx + f"{li}.norm1", li, rows, h))
         if radio:
-            # norm1 is LayerNorm(hidden) on the billed patch rows, before fused qkv.
-            # The ten cls / register tokens stay in the existing row approximation.
+            # norm1 is LayerNorm(hidden) on prefix + patches, before fused qkv.
             ops.append(_ln_vec(pfx + f"{li}.attn_ln", li, rows, h))
         if dseek:
             # Block.norm1 is RMSNorm(hidden) on patch tokens, before the fused qkv.
@@ -5579,21 +5691,26 @@ def radio_video_patches(width: int, height: int, target: int, r: int) -> tuple[i
 
 
 def _radio_video(v: VisionSpec, pre: dict, frames: int, width: int, height: int) -> VideoGrid:
-    """0.279 Nemotron-3.5-Super-VL video (processing / modeling_nemotron_h_omni.py 「来源」): every frame resized to the
-    video rule (radio_video_patches, ≈ 1024 patches); frames grouped in tubelets of 2 (last padded by repeating the
-    final frame) — each tubelet is one tower pass (video_embedder over 2 frames' patches) → final LN, pixel shuffle,
-    mlp1; prompt: per tubelet a frame label + <img> + h·w/4 tokens + </img>; EVS keeps max(one tubelet, ⌊t · h·w/4 ·
-    (1 − q)⌋) of the video tokens (q = video_pruning_rate; the encoder still runs on all).  Frame-label text tokens are
-    not counted (as for Qwen video)."""
+    """Nemotron-3.5 VLM video (modeling_nemotron_h_omni.forward_video / compute_retention_mask).
+
+    Frames are grouped in tubelets of 2 (the last tubelet repeats the final frame). Each tubelet is one
+    tower pass: video_patch_projection over 2 frames of spatial patches, then the ViT on those patches
+    plus the 10 cls / register tokens, then the projector on the spatial patches only. EVS keeps
+    max(one tubelet, floor(t * merged * (1 - q))) tokens after the projector. The encoder still runs
+    on every tubelet. Frame-label text tokens are not counted.
+    """
     tp = pre["tp"]
+    if tp != 2:
+        raise ValueError("radio video tubelet is not 2 frames")
     if frames < 1:
-        raise ValueError("serving.video_frames must be ≥ 1")
+        raise ValueError("serving.video_frames must be >= 1")
     r = v.merge
     pw, ph = radio_video_patches(width, height, pre["radio_frame"], r)
     mg = ph * pw // (r * r)
     t = -(-frames // tp)
     keep = max(mg, int(t * mg * (1 - pre["evs"])))
-    return VideoGrid(frames, t, ImageGrid(ph, pw, mg, mg + 2, (pw * v.patch, ph * v.patch)), keep + 2 * t)
+    one = ImageGrid(ph, pw, mg, mg + 2, (pw * v.patch, ph * v.patch), embed_frames=tp)
+    return VideoGrid(frames, t, one, keep + 2 * t)
 
 
 def _kimi_video(v: VisionSpec, pre: dict, frames: int, width: int, height: int) -> VideoGrid:

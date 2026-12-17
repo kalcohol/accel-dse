@@ -15386,9 +15386,13 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
         if vs is not None and vs.family == "radio":
             # 0.425: MLP GELU follows the bf16 tower role. The six fp32 values are
             # the conditioner buffers. LayerNorm and RMSNorm stay fp32.
+            # 0.525: those six buffers are the only stored remainder. The video
+            # patch projection is in the tower formula.
             if rel is None:
                 raise ValueError("radio tower vision role is missing")
             vs = replace(vs, vec_fmt=_radio_vision_fmt(rel))
+            if vs.extra != 6 or vs.prefix != 10 or vs.approx:
+                raise ValueError("radio unmodeled vision remainder is not the 6 conditioner buffers")
         if vs is not None and vs.family == "ds":
             # 0.426: F.silu, the product, and F.gelu follow the one vision-role float.
             # GEMM w_fmt stays bf16. RMSNorm stays fp32.
@@ -15657,11 +15661,18 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                 "还有一次 LayerNorm(hidden)。Bolt 的 vision_final_layernorm 是 false，没有这一次。"
                 f"GELU 不升精度，a_fmt 是 vision 角色里塔权重的 {vs.vec_fmt}。"
                 "另外 6 个 fp32 是输入 conditioner 的 buffer，不是第二种权重 dtype。"
+                "VLM 把预处理器放到塔外，这 6 个只计存储。"
                 "不跟请求里的 GEMM 激活格式走。"
                 "LayerNorm 和 RMSNorm 在 fp32 归约。仿射已经在参数里。"
                 "ACT2FN['relu2']、layerscale_value 为 1 且检查点里没有的 LayerScale、"
                 "dropout 0、输入 conditioner、位置插值、整份残差加不单列。"
-                "10 个 cls / register token 仍不计入塔的行数。通用 GEMM 尾项不减。",))
+                "3 个 cls token 和 7 个 register token 拼在 patch 前面。"
+                "块内 LayerNorm、qkv、注意力、MLP 和 GELU 的行数是 N_patch + 10。"
+                "像素重排、最终 LayerNorm 和投影器只看去掉这 10 个 token 之后的空间 patch。"
+                "图像走 patch_projection，Linear(3*16*16, hidden)，没有 bias。"
+                "视频 tubelet 走 video_patch_projection，Linear(2*3*16*16, hidden)，没有 bias。"
+                "EVS 保留数是 compute_retention_mask 的公式，编码器仍跑完全部 tubelet。"
+                "通用 GEMM 尾项不减。",))
         if vs is not None and vs.family == "ds":
             spec = replace(spec, notes=spec.notes + (
                 "DeepSeek-V4.1 视觉塔：每一层 norm1 和 norm2 是带 weight 的 RMSNorm(hidden)。"

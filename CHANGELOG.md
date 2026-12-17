@@ -6,6 +6,23 @@
 
 
 
+## [0.525.0] — 2026-12-17
+
+### C-RADIO ViT-H/16 按发布前向精确计
+
+四条 Nemotron-3.5 VLM，都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。`vec_kind`、`RULES`、`FROZEN_PRODUCT_KINDS`、`UNBOUND_PRODUCT_RULES`（40）和 `UNBOUND_MULTI_PRODUCT_RULES`（11）不动。
+
+- `nemotron-3.5-super-vl-120b-a12b-nvfp4`（下标 276）
+- `nemotron-3.5-bolt-74b-a9b-24gb`（292）
+- `nemotron-3.5-bolt-74b-a9b-bf16`（293）
+- `nemotron-3.5-super-vl-120b-a12b-bf16`（297）
+
+块内 LayerNorm、融合 qkv、注意力、MLP 和 erf-GELU 的序列长度是 `N_patch + 10`（3 个 cls token 加 7 个 register token）。`patch_embed`、Super 的 `vision_final_layernorm`、像素重排和 MLP 投影器只看空间 patch。图像走 `patch_projection`，`Linear(3*16*16, 1280)`，没有 bias。视频 tubelet 走 `video_patch_projection`，`Linear(2*3*16*16, 1280)`，没有 bias。EVS 保留数本来就是 `compute_retention_mask` 的公式，编码器仍跑完全部 tubelet。改过的 C-RADIO / `nemotron_h_omni` 发布字段会被拒绝。
+
+`extra` 从 1,966,086 降到 6。少掉的 1,966,080 是无 bias 的双帧嵌入权重。剩下的 6 个是 fp32 conditioner buffer，VLM 把预处理器放到塔外，只计存储。视觉参数总数不变：Super 两条是 842,362,886，Bolt 两条是 842,360,326。1024² 单图从 8,297.339944960 GFLOP 到 8,323.361013760 GFLOP（+26,021,068,800，序列 4096 → 4106）。48×64 从 5,707.608883200 GFLOP 到 5,730.274508800 GFLOP（+22,665,625,600）。32 帧 1280×720 视频（16 个 tubelet，每个 1008 个 patch）从 24.51100925952 TFLOP 到 24.79715516416 TFLOP（+286,145,904,640：双帧嵌入 +31,708,938,240，16 个切片的 +10 序列 +254,436,966,400）。
+
+三条的 `coverage` 升到 `full`。`nemotron-3.5-bolt-74b-a9b-24gb` 的视觉近似已经清掉，仍是 `partial`：0.289 记下的 ggml 块格式（`iq2_xxs` / `q8_0`）还在，现在只剩这一条原因。目录里非 full 从 17 条到 14 条。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.524.0] — 2026-12-17
 
 ### Jais-3 375B 与 MoVA 按三条已有规则入账

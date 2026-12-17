@@ -28,9 +28,9 @@ def test_params_exact_against_release_headers():
     assert m.release_params == m.params() == rel["params_llm"]
     assert m.mtp_params() == rel["params_mtp"]
     assert m.vision is not None and m.vision_params == rel["params_vision"] == 842_362_886
-    # RADIO tower + projector modelled exactly; the stored-only remainder = video_embedder (3·2·16²·1280) + the 6 fp32
-    # input-normalizer buffers
-    assert m.vision.extra == 3 * 2 * 16 * 16 * 1280 + 6
+    # The 2-frame video embedder is in the tower total. The 6 fp32 conditioner
+    # buffers are stored and not run.
+    assert m.vision.extra == 6 and m.vision.approx == "" and m.vision.prefix == 10
     assert "other" not in rel["roles"]           # backbone.norm_f → norm
 
 
@@ -75,9 +75,10 @@ def test_evaluate_with_image():
     r0 = evaluate(s.replace("serving.phase", "prefill"))
     r1 = evaluate(s.replace("serving.phase", "prefill").replace("serving.images", 1))
     assert r1.fits and r1.ttft > r0.ttft and r1.vision["tokens_per_image"] == 1026
-    # tower FLOPs ≈ 32 · 2 · N · (4h² + 2·h·4h) + 32 · 4 · N² · h + projector, N = 4096
-    N, h = 4096, 1280
-    est = 32 * (2 * N * (4 * h * h + 8 * h * h) + 4 * N * N * h) + 2 * (N // 4) * (4 * h * 20480 + 20480 * 4096)
+    # Block sequence is the 4096 patches plus 10 cls / register tokens.
+    # The projector still sees the 1024 merged spatial positions.
+    N, h = 4096 + 10, 1280
+    est = 32 * (2 * N * (4 * h * h + 8 * h * h) + 4 * N * N * h) + 2 * ((N - 10) // 4) * (4 * h * 20480 + 20480 * 4096)
     assert abs(r1.vision["tflop_per_image"] * 1e12 / est - 1) < 0.05
 
 

@@ -94,7 +94,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.524.0"
+    assert __version__ == "0.525.0"
     assert _WIDTH["jais-3-375b-a23b"] == 984_576
     assert _WIDTH["jais-3-375b-a23b"] == 49_152 + 831_488 + 103_936
     assert _WIDTH["jais-3-mova-36b-a4b"] == 329_472
