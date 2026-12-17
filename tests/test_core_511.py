@@ -117,7 +117,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.511.0"
+    assert __version__ == "0.512.0"
     assert WIDTH == 131_072
     assert _lfm2_12_adjusted_ff(12288, 256, 1.0) == 8192
     assert int(2 * 12288 / 3) == 8192
@@ -145,7 +145,7 @@ def test_version_catalog_and_rule():
         "shared_one_silu_product",
     }
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_DENSE
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 37
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 38
     assert _BASE not in vr.UNBOUND_PRODUCT_RULES
     assert _VL not in vr.UNBOUND_PRODUCT_RULES
     assert _LLAMA not in vr.UNBOUND_PRODUCT_RULES
