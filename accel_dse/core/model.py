@@ -13508,7 +13508,8 @@ _QWEN3_CODER_NEXT_FP8_IGNORE_SHA = (
 # outside the front 60. One dense SwiGLU layer plus 46 MoE layers need
 # dense_silu_product and the two shared-one MoE rules. The shared expert
 # has no shared_expert_gate. ir.py dispatches by ffn.kind, so every main
-# layer stores the tuple. glm-4.5, glm-4.6, and GLM5_IDS stay off.
+# layer stores the tuple. glm-4.5, glm-4.5-air, glm-4.6, and GLM5_IDS
+# stay off. 0.536 left the three front-60 glm4_moe rows untagged.
 _GLM47_FLASH = "glm-4.7-flash"
 _GLM47_FLASH_H = 2048
 _GLM47_FLASH_DEPTH = 47
@@ -14183,7 +14184,8 @@ def _bill_glm47_product(spec: ModelSpec, c: dict) -> ModelSpec:
     MTP layers stay untagged. The official FP8 row is compressed-tensors
     W8A8, so act_fmt is fp8 and mlp_mul follows it. expert_act stays
     bf16. GEMM names, shapes, and FLOPs stay as released. Both rows
-    stay outside the front 60. glm-4.5 and glm-4.6 are not these ids.
+    stay outside the front 60. glm-4.5, glm-4.5-air, and glm-4.6 are
+    the same class but sit inside the front 60. 0.536 left them untagged.
     glm-4.7-flash is glm4_moe_lite and is not tagged here.
     """
     if spec.id not in _GLM47_IDS:

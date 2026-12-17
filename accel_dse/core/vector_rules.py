@@ -624,8 +624,14 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # ir.py bills dense_silu_product only when ffn.kind is dense, and
     # the two MoE rules only when ffn.kind is moe. MTP stays untagged.
     # Both rows stay outside the front 60 (indices 385 and 386).
-    # glm-4.5 and glm-4.6 stay off. glm-4.7-flash is glm4_moe_lite
-    # and is billed below. This does not extend glm5_swiglu.
+    # 0.536 re-audited every glm4_moe / Glm4Moe* catalog row. The only
+    # other top-level Glm4MoeForCausalLM rows are glm-4.5 (index 16),
+    # glm-4.5-air (index 17), and glm-4.6 (index 18). Their FFN matches
+    # this tuple (n_group 1, one shared SwiGLU, no shared_expert_gate,
+    # bf16 GEMMs, act_fmt bf16), but all three sit inside the front 60.
+    # Tagging them would move the stage and pipe fingerprints, so they
+    # stay off. glm-4.5 is also merged into glm-4.6. glm-4.7-flash is
+    # glm4_moe_lite and is billed below. This does not extend glm5_swiglu.
     "glm-4.7": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "glm-4.7-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     # 0.519: Qwen3-Coder-Next-FP8 routed experts and the shared expert.
@@ -649,8 +655,9 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # ir.py bills dense_silu_product only when ffn.kind is dense, and
     # the two MoE rules only when ffn.kind is moe. MTP stays untagged.
     # The row stays outside the front 60 (index 330).
-    # glm-4.5 (index 16) and glm-4.6 (index 18) stay inside the front 60
-    # and stay off. This does not extend glm5_swiglu.
+    # glm-4.5 (index 16), glm-4.5-air (index 17), and glm-4.6 (index 18)
+    # stay inside the front 60. 0.536 left them off. This does not extend
+    # glm5_swiglu.
     "glm-4.7-flash": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     # 0.523: Hunyuan-A13B-Instruct. Official BF16, model_type hunyuan_v1_moe.
     # HunYuanMLP is down(silu(gate) * up) on the routed experts and on the
