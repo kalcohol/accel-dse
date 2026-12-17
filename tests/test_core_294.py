@@ -2,6 +2,7 @@
 others' prefills / colocated vocoder windows stretching each decode round, co-batched prefill and the vocoder queue."""
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 from accel_dse.core import extspeech as XS
@@ -71,7 +72,13 @@ def test_lfm_dspark_structure_and_params():
     assert all(L.core.window is None for L in m.mtp_layers)
     pc = m.param_check()
     assert pc["rel_err"] == 0 and abs(pc["mtp_ours"] - 327707521) < 5   # safetensors header (floor of extra / layers)
-    assert m.layers == t.layers and m.vocab == t.vocab == 128000          # the FP8 target as released
+    # 0.526 bills the official FP8 target. The DSpark wrapper stays unbound.
+    bare = tuple(replace(L, product_rules=()) for L in t.layers)
+    assert bare == m.layers and m.vocab == t.vocab == 128000
+    assert all(L.product_rules == (
+        "dense_silu_product", "routed_plain_silu_product") for L in t.layers)
+    assert all(L.product_rules == () and L.product_rule == "" for L in m.layers)
+    assert all(L.product_rules == () and L.product_rule == "" for L in m.mtp_layers)
 
 
 def test_lfm_dspark_spec_eval():

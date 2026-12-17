@@ -518,6 +518,9 @@ class Layer:
     # 0.524: Jais-3 375B and MoVA main layers store the same three rules.
     # Dense layers bill only dense_silu_product. MoE layers bill the two
     # shared-one rules. There is no shared_expert_gate and no MTP.
+    # 0.526: official LFM2 MoE main layers store dense_silu_product and
+    # routed_plain_silu_product. Dense layers bill only the dense rule.
+    # MoE layers bill only the plain routed rule. There is no shared expert.
     vec_kind: str = ""
     product_rule: str = ""
     product_rules: tuple[str, ...] = ()
@@ -13611,6 +13614,105 @@ _JAIS_MOVA_FP8_QKEYS = frozenset({
 })
 _JAIS_MOVA_FP8_IGNORE_SHA = "c283147b3760b874cf08092dfeb64116d0761a6373fae6417e9d0addaf0fee02"
 
+# 0.526: the three official LiquidAI lfm2_moe rows. vec_kind stays empty.
+# Every main layer stores dense_silu_product and routed_plain_silu_product.
+# ir.py bills the dense rule on the first two dense layers and the plain
+# routed rule on the MoE layers. There is no shared expert and no MTP.
+# Dense LFM2 rows stay on their existing binding. The DSpark wrapper stays off.
+_LFM2_MOE_24 = "lfm2.5-24b-a2b"
+_LFM2_MOE_24_FP8 = "lfm2.5-24b-a2b-fp8"
+_LFM2_MOE_8 = "lfm2.5-8b-a1b"
+_LFM2_MOE_IDS = frozenset({_LFM2_MOE_24, _LFM2_MOE_24_FP8, _LFM2_MOE_8})
+_LFM2_MOE_RULES = (_RULE_DENSE, _RULE_ROUTED_PLAIN)
+_LFM2_MOE_H = 2048
+_LFM2_MOE_HEADS = 32
+_LFM2_MOE_KV = 8
+_LFM2_MOE_HD = 64
+_LFM2_MOE_DENSE_N = 2
+_LFM2_MOE_TOPK = 4
+_LFM2_MOE_KERN = 3
+_LFM2_24_DEPTH = 40
+_LFM2_24_INNER = 11776
+_LFM2_24_DE = 1536
+_LFM2_24_EXP = 64
+_LFM2_24_CONV = 30
+_LFM2_24_ATTN = 10
+_LFM2_24_CTX = 131072
+_LFM2_24_TF = "5.12.1"
+_LFM2_8_DEPTH = 24
+_LFM2_8_INNER = 7168
+_LFM2_8_DE = 1792
+_LFM2_8_EXP = 32
+_LFM2_8_CONV = 18
+_LFM2_8_ATTN = 6
+_LFM2_8_CTX = 128000
+_LFM2_8_TF = "5.9.0"
+_LFM2_24_ROPE = {"rope_theta": 10000000.0, "rope_type": "default"}
+_LFM2_8_ROPE = {"rope_theta": 5000000, "rope_type": "default"}
+_LFM2_24_TYPES = (
+    "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv",
+)
+_LFM2_8_TYPES = (
+    "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "full_attention",
+    "conv", "conv",
+)
+_LFM2_MOE_KEYS = frozenset({
+    "architectures", "bos_token_id", "conv_L_cache", "conv_bias", "dtype",
+    "eos_token_id", "hidden_size", "initializer_range", "intermediate_size",
+    "layer_types", "max_position_embeddings", "model_type", "moe_intermediate_size",
+    "norm_eps", "norm_topk_prob", "num_attention_heads", "num_dense_layers",
+    "num_experts", "num_experts_per_tok", "num_hidden_layers", "num_key_value_heads",
+    "pad_token_id", "rope_parameters", "routed_scaling_factor", "tie_word_embeddings",
+    "transformers_version", "use_cache", "use_expert_bias", "vocab_size",
+})
+_LFM2_MOE_FORBIDDEN = (
+    "head_dim", "num_shared_experts", "n_shared_experts", "n_routed_experts",
+    "num_local_experts", "shared_expert_intermediate_size", "first_k_dense_replace",
+    "mlp_only_layers", "decoder_sparse_step", "block_auto_adjust_ff_dim",
+    "block_ff_dim", "block_use_swiglu", "block_multiple_of", "block_ffn_dim_multiplier",
+    "num_nextn_predict_layers", "mtp_num_hidden_layers", "text_config", "vision_config",
+    "tie_embedding", "torch_dtype",
+)
+_LFM2_MOE_FP8_QKEYS = frozenset({
+    "config_groups", "format", "global_compression_ratio", "ignore",
+    "kv_cache_scheme", "quant_method", "quantization_status",
+    "transform_config", "version",
+})
+_LFM2_MOE_FP8_GROUP_KEYS = frozenset({
+    "format", "input_activations", "output_activations", "targets", "weights",
+})
+_LFM2_MOE_FP8_ACT = {
+    "actorder": None, "block_structure": None, "dynamic": True, "group_size": 128,
+    "num_bits": 8, "observer": None, "observer_kwargs": {}, "scale_dtype": None,
+    "strategy": "group", "symmetric": True, "type": "float", "zp_dtype": None,
+}
+_LFM2_MOE_FP8_W = {
+    "actorder": None, "block_structure": [128, 128], "dynamic": False, "group_size": None,
+    "num_bits": 8, "observer": None, "observer_kwargs": {}, "scale_dtype": None,
+    "strategy": "block", "symmetric": True, "type": "float", "zp_dtype": None,
+}
+_LFM2_MOE_FP8_IGNORE = (
+    "lm_head",
+    "model.embed_tokens",
+    "re:.*\\.gate$",
+    "re:.*\\.(?:conv|short_conv)\\..*",
+)
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13669,6 +13771,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "jais3 horizon multi product rules are not dense routed and shared silu")
         return _bill_jais3_horizon_product(spec, c)
+    if spec.id in _LFM2_MOE_IDS:
+        if rules != _LFM2_MOE_RULES:
+            raise RuntimeError(
+                "lfm2 moe multi product rules are not dense and routed plain silu")
+        return _bill_lfm2_moe_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -14679,6 +14786,259 @@ def _bill_jais3_horizon_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+def _lfm2_moe_row(model_id: str) -> tuple:
+    """Return the published LFM2 MoE row, or None when the id is not one."""
+    if model_id in (_LFM2_MOE_24, _LFM2_MOE_24_FP8):
+        return (
+            model_id == _LFM2_MOE_24_FP8, _LFM2_24_DEPTH, _LFM2_24_INNER,
+            _LFM2_24_DE, _LFM2_24_EXP, _LFM2_24_CONV, _LFM2_24_ATTN,
+            _LFM2_24_CTX, _LFM2_24_TF, _LFM2_24_ROPE, _LFM2_24_TYPES,
+        )
+    if model_id == _LFM2_MOE_8:
+        return (
+            False, _LFM2_8_DEPTH, _LFM2_8_INNER, _LFM2_8_DE, _LFM2_8_EXP,
+            _LFM2_8_CONV, _LFM2_8_ATTN, _LFM2_8_CTX, _LFM2_8_TF,
+            _LFM2_8_ROPE, _LFM2_8_TYPES,
+        )
+    return None
+
+
+def _lfm2_moe_fp8_quant_ok(q: object) -> bool:
+    """True when q is the published LFM2.5-24B-A2B-FP8 compressed-tensors scheme."""
+    if not isinstance(q, dict) or set(q) != _LFM2_MOE_FP8_QKEYS:
+        return False
+    groups = q.get("config_groups")
+    if (not isinstance(groups, dict) or set(groups) != {"FP8_BLOCK"}):
+        return False
+    group = groups["FP8_BLOCK"]
+    if not isinstance(group, dict) or set(group) != _LFM2_MOE_FP8_GROUP_KEYS:
+        return False
+    act = group.get("input_activations")
+    weights = group.get("weights")
+    if (not isinstance(act, dict) or act != _LFM2_MOE_FP8_ACT
+            or not isinstance(weights, dict) or weights != _LFM2_MOE_FP8_W):
+        return False
+    return (
+        group.get("output_activations") is None
+        and group.get("targets") == ["Linear"]
+        and group.get("format") == "float-quantized"
+        and q.get("format") == "float-quantized"
+        and q.get("global_compression_ratio") is None
+        and q.get("ignore") == list(_LFM2_MOE_FP8_IGNORE)
+        and q.get("kv_cache_scheme") is None
+        and q.get("quant_method") == "compressed-tensors"
+        and q.get("quantization_status") == "compressed"
+        and q.get("transform_config") == {}
+        and q.get("version") == "0.19.0"
+    )
+
+
+def _lfm2_moe_release_config(model_id: str, c: dict) -> tuple:
+    """Refuse any LFM2 MoE config that is not one published official row.
+
+    The class does not read hidden_act. A present key, including silu, is
+    not the published file. Dense width and the MoE split come from
+    num_dense_layers plus the published intermediate sizes.
+    """
+    tag = "lfm2 moe"
+    row = _lfm2_moe_row(model_id)
+    if row is None:
+        raise ValueError(f"{tag} id is not the published row")
+    fp8, depth, inner, de, n_exp, n_conv, n_attn, ctx, tf, rope, types = row
+    if c.get("model_type") != "lfm2_moe":
+        raise ValueError(f"{tag} model_type is not lfm2_moe")
+    if c.get("architectures") != ["Lfm2MoeForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not Lfm2MoeForCausalLM")
+    if "hidden_act" in c:
+        if c.get("hidden_act") != "silu":
+            raise ValueError(f"{tag} hidden_act is not silu")
+        raise ValueError(f"{tag} hidden_act is set")
+    if any(("swiglu" in k or "clamp" in k) for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if c.get("dtype") != "bfloat16" or "torch_dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    quant = c.get("quantization_config")
+    if fp8:
+        if not _lfm2_moe_fp8_quant_ok(quant):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    elif "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    got = (
+        c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+        c.get("moe_intermediate_size"), c.get("num_experts"), c.get("num_experts_per_tok"),
+        c.get("num_dense_layers"), c.get("num_attention_heads"), c.get("num_key_value_heads"),
+    )
+    if got != (
+        _LFM2_MOE_H, depth, inner, de, n_exp, _LFM2_MOE_TOPK, _LFM2_MOE_DENSE_N,
+        _LFM2_MOE_HEADS, _LFM2_MOE_KV,
+    ):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if any(k in c for k in _LFM2_MOE_FORBIDDEN):
+        raise ValueError(f"{tag} geometry is not the published row")
+    raw_types = c.get("layer_types")
+    if not isinstance(raw_types, list) or tuple(raw_types) != types:
+        raise ValueError(f"{tag} layer_types is not the published pattern")
+    if (raw_types.count("conv") != n_conv or raw_types.count("full_attention") != n_attn):
+        raise ValueError(f"{tag} layer_types is not the published pattern")
+    if (c.get("use_expert_bias") is not True or c.get("norm_topk_prob") is not True
+            or c.get("routed_scaling_factor") != 1.0):
+        raise ValueError(f"{tag} router is not the published row")
+    expect = set(_LFM2_MOE_KEYS)
+    if fp8:
+        expect.add("quantization_config")
+    got_rope = c.get("rope_parameters")
+    rope_ok = (
+        isinstance(got_rope, dict)
+        and set(got_rope) == {"rope_theta", "rope_type"}
+        and got_rope.get("rope_type") == "default"
+        and type(got_rope.get("rope_theta")) is type(rope["rope_theta"])
+        and got_rope.get("rope_theta") == rope["rope_theta"]
+    )
+    if (set(c) != expect or c.get("tie_word_embeddings") is not True
+            or c.get("use_cache") is not True or c.get("vocab_size") != 128000
+            or c.get("bos_token_id") != 124894 or c.get("eos_token_id") != 124900
+            or c.get("pad_token_id") != 124893 or c.get("initializer_range") != 0.02
+            or c.get("norm_eps") != 1e-5 or c.get("conv_bias") is not False
+            or c.get("conv_L_cache") != _LFM2_MOE_KERN
+            or c.get("max_position_embeddings") != ctx
+            or c.get("transformers_version") != tf or not rope_ok):
+        raise ValueError(f"{tag} config is not the published row")
+    return row
+
+
+def _lfm2_moe_conv_ok(core: AttnCore | None, h: int) -> bool:
+    return (
+        core is not None and core.kind == "linear" and core.lin == "conv"
+        and core.conv_channels == h and core.conv_kernel == _LFM2_MOE_KERN
+        and core.n_q == 0 and core.n_kv == 0 and core.window is None
+        and core.out_gate_fn == "" and core.causal is True
+    )
+
+
+def _lfm2_moe_attn_ok(L: Layer, h: int) -> bool:
+    core = L.core
+    lin = L.attn_linears
+    return (
+        core.kind == "gqa" and core.lin == ""
+        and core.n_q == _LFM2_MOE_HEADS and core.n_kv == _LFM2_MOE_KV
+        and core.qk_dim == _LFM2_MOE_HD and core.v_dim == _LFM2_MOE_HD
+        and core.window is None and core.rope_dim == 0
+        and core.out_gate_fn == "" and core.causal is True
+        and any(op.name == "q" and op.n == h and op.k == h for op in lin)
+        and any(op.name == "k" and op.n == _LFM2_MOE_KV * _LFM2_MOE_HD and op.k == h
+                for op in lin)
+        and any(op.name == "v" and op.n == _LFM2_MOE_KV * _LFM2_MOE_HD and op.k == h
+                for op in lin)
+        and any(op.name == "o" and op.n == h and op.k == h for op in lin)
+    )
+
+
+def _bill_lfm2_moe_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.526: bill published LFM2 MoE silu(gate)*up on dense layers and experts.
+
+    Lfm2MoeMLP and the routed experts are w2(silu(w1) * w3). The first two
+    layers are dense. The rest are plain routed MoE with n_shared=0 and
+    top-4. There is no shared expert. The published config omits hidden_act.
+    Dense SiLU stays ``act``. Routed SiLU stays ``expert_act``. Each billed
+    site inserts ``mlp_mul`` between the fused gate_up and the down projection.
+    ``a_fmt`` follows ``act_fmt``. ``expert_act`` stays bf16. ``vec_kind``
+    stays empty and ``product_rule`` stays empty. Every main layer stores
+    ``("dense_silu_product", "routed_plain_silu_product")``. ir.py bills the
+    dense rule only when ``ffn.kind`` is dense and the plain routed rule only
+    when ``ffn.kind`` is moe. There is no MTP. The row stays outside the
+    front 60. Dense LFM2 rows stay on their existing binding. The DSpark
+    wrapper stays unbound.
+    """
+    row = _lfm2_moe_release_config(spec.id, c)
+    fp8, depth, inner, de, n_exp, n_conv, n_attn, ctx, _tf, _rope, types = row
+    del n_conv, n_attn
+    h = _LFM2_MOE_H
+    tag = "lfm2 moe"
+    if fp8:
+        if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16"
+                or spec.fmt("expert").fmt != "fp8" or spec.fmt("mlp").fmt != "fp8"
+                or spec.fmt("router").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+                or spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16"):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    else:
+        if (spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+                or spec.fmt("expert").fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+                or spec.fmt("router").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+                or spec.fmt("embed").fmt != "bf16"):
+            raise ValueError(f"{tag} activation is not bf16")
+    if (spec.vec_kind or spec.hidden != h or spec.n_layers != depth
+            or len(spec.layers) != depth or spec.max_ctx != ctx
+            or spec.vocab != 128000 or spec.tie_embeddings is not True
+            or spec.vision is not None or spec.mtp_layers):
+        raise ValueError(f"{tag} id is not the published row")
+    conv_misc = h * _LFM2_MOE_KERN + 2 * h
+    attn_misc = 2 * _LFM2_MOE_HD + 2 * h
+    out: list[Layer] = []
+    n_dense = 0
+    n_moe = 0
+    for i, L in enumerate(spec.layers):
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} vec_kind is already set")
+        moe = i >= _LFM2_MOE_DENSE_N
+        attn = types[i] == "full_attention"
+        f = L.ffn
+        if moe:
+            n_moe += 1
+            if (f is None or f.kind != "moe" or not f.gated or f.d_ff
+                    or f.n_experts != n_exp or f.top_k != _LFM2_MOE_TOPK
+                    or f.d_expert != de or f.n_shared or f.d_shared or f.latent
+                    or f.n_experts_b or f.d_expert_b or f.zero_experts
+                    or f.groups or f.expert_role):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if tuple(op.name for op in L.ffn_linears) != ("router",):
+                raise ValueError(f"{tag} expert is not swiglu")
+            router = L.ffn_linears[0]
+            if router.n != n_exp or router.k != h:
+                raise ValueError(f"{tag} expert is not swiglu")
+        else:
+            n_dense += 1
+            if (f is None or f.kind != "dense" or not f.gated or f.d_ff != inner
+                    or f.n_experts or f.top_k or f.d_expert or f.n_shared or f.d_shared
+                    or f.latent or f.n_experts_b or f.d_expert_b or f.zero_experts
+                    or f.groups or f.expert_role):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            by_name = {op.name: op for op in L.ffn_linears}
+            gate = by_name.get("gate_up")
+            down = by_name.get("down")
+            if (set(by_name) != {"gate_up", "down"} or gate is None or down is None
+                    or gate.n != 2 * inner or gate.k != h or down.n != h or down.k != inner):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+        if attn:
+            if not _lfm2_moe_attn_ok(L, h):
+                raise ValueError(f"{tag} attention is not the published row")
+            expect_misc = attn_misc + (n_exp if moe else 0)
+        else:
+            if not _lfm2_moe_conv_ok(L.core, h):
+                raise ValueError(f"{tag} attention is not the published row")
+            expect_misc = conv_misc + (n_exp if moe else 0)
+        if L.misc_params != expect_misc:
+            raise ValueError(f"{tag} attention is not the published row")
+        out.append(replace(L, product_rules=_LFM2_MOE_RULES))
+    if n_dense != _LFM2_MOE_DENSE_N or n_moe != depth - _LFM2_MOE_DENSE_N:
+        raise ValueError(f"{tag} geometry is not the published row")
+    note = (
+        "0.526: LFM2 MoE is w2(silu(w1) * w3) on the two dense layers and "
+        "on the plain routed experts. There is no shared expert. "
+        "Dense SiLU stays act. Routed SiLU stays expert_act. "
+        "Each billed site inserts mlp_mul. a_fmt follows act_fmt. "
+        "expert_act stays bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product and routed_plain_silu_product "
+        "on every main layer. "
+        "ir.py bills the dense rule on the two dense layers and the routed "
+        "rule on the MoE layers. There is no MTP. "
+        "The row stays outside the front 60. "
+        "Dense LFM2 rows stay on their existing binding. "
+        "The DSpark wrapper stays unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -14814,6 +15174,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # and tags a row that is not the published config.
     if model_id in _JAIS3_HORIZON_IDS:
         _jais3_horizon_release_config(model_id, c)
+    # 0.526: refuse a perturbed LFM2 MoE release before the builder
+    # accepts a different dense/MoE split or an injected hidden_act.
+    if model_id in _LFM2_MOE_IDS:
+        _lfm2_moe_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

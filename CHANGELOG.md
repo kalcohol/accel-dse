@@ -6,6 +6,30 @@
 
 
 
+## [0.526.0] — 2026-12-17
+
+### LFM2 MoE 按两条已有规则入账
+
+三条官方 `lfm2_moe` 权重，都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `lfm2.5-24b-a2b`（下标 94，`LiquidAI/LFM2.5-24B-A2B`，官方 BF16）
+- `lfm2.5-24b-a2b-fp8`（95，`LiquidAI/LFM2.5-24B-A2B-FP8`，官方 FP8）
+- `lfm2.5-8b-a1b`（128，`LiquidAI/LFM2.5-8B-A1B`，官方 BF16）
+
+`model_type` 是 `lfm2_moe`，架构是 `Lfm2MoeForCausalLM`。发布配置没有 `hidden_act`。稠密层和路由专家都是 SwiGLU：`w2(silu(w1) * w3)`。前 2 层是稠密（`num_dense_layers=2`），后面是没有共享专家的路由 MoE（`n_shared=0`，`top_k=4`）。
+
+24B 是 hidden 2048、40 层、稠密宽 11776、64 个专家、专家宽 1536。主栈相乘宽度 `2 * 11776 + 38 * 4 * 1536 = 257,024`。8B 是 hidden 2048、24 层、稠密宽 7168、32 个专家、专家宽 1792。主栈相乘宽度 `2 * 7168 + 22 * 4 * 1792 = 172,032`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 从 11 条到 14 条。这三行的值都是 `("dense_silu_product", "routed_plain_silu_product")`。`vec_kind` 和 `product_rule` 保持空。每个主栈层都存这个二元组。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计 `routed_plain_silu_product`。没有 MTP。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。两条 BF16 行是 bf16。24B-FP8 是 compressed-tensors：激活 group-128 float8，权重 block-128。ignore 名单让 lm_head、embedding、router（`gate`）和短卷积留在 bf16。稠密 MLP 和路由专家权重是 fp8。输入激活是 float 8-bit，所以 `act_fmt` 是 fp8，`mlp_mul` 也是 fp8。`expert_act` 仍是 bf16。注意力角色仍按参数量记为 bf16（短卷积权重大于全注意力的 fp8 权重）。GEMM 的名字、形状、FLOPs 不变。
+
+`lfm2.5-24b-a2b-fp8-dspark`（下标 182）是官方 FP8 目标加上 DSpark 草稿头，不是一份官方基座发布，保持未打标。稠密 LFM2 行保持原有绑定。改过的 `model_type`、架构、激活、dtype、量化方案、稠密/MoE 切分、专家数、`top_k`、中间宽度，都会被拒绝，不会打上这两条规则。
+
+`ext_validation.json` 只更新 `spec.default`。草稿封装仍未打标，官方 FP8 基线多了 `mlp_mul`，预测加速比的几何平均从 1.179 到 1.21（c=1 从 2.592 到 2.727，仍落在 2 到 3 之间）。`spec.catalog`、speech、kernels 和 LLM 行不动。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.525.0] — 2026-12-17
 
 ### C-RADIO ViT-H/16 按发布前向精确计
