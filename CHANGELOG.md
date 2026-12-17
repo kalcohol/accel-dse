@@ -6,6 +6,16 @@
 
 
 
+## [0.516.0] — 2026-12-17
+
+### Dory1.0-4B 按发布的稠密 SwiGLU 相乘入账
+
+`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`（目录下标 210，前 60 行之外）。`model_type` 是 `dory`，`architectures` 是 `DoryForCausalLM`，`hidden_act` 是 `silu`，`dtype` 是 `bfloat16`。每个物理子层只做注意力或 MLP。72 个物理层按 `n_input_layers=16`、`n_recurrent_layers=40`、`n_recurrent_loops=2`、`n_output_layers=16` 展开成 112 层。其中 56 层是稠密门控 SiLU（`d_ff=7168`），宽度 `56 * 7168 = 401,408`。另外 56 层是注意力，`ffn.kind` 是 `none`，不计 `mlp_mul`。`dense_silu_product` 只在 `ffn.kind == "dense"` 时插入 `act` 和 `mlp_mul`。规则写在物理稠密层上，`with_loops` 把它复制到后续循环；注意力副本保持未打标。
+
+`vec_kind` 保持空。`UNBOUND_PRODUCT_RULES["dory1.0-4b"]` 是已有的 `dense_silu_product`。表从 39 条到 40 条。不新增 `vec_kind`，也不新增 `product_rule`。同宽克隆 `dory1.0-4b-mxfp8`（下标 211）和 `dory1.0-4b-nvfp4`（下标 212）不进这张表。`glm-4.5` / `glm-4.6` / `glm-4.7` 与 `qwen4-35b-a3b` / `qwen4-35b-a3b-fp8` 不动。
+
+门拒绝改过的 `model_type`、架构、`hidden_act`、`dtype`、`intermediate_size`、`head_dim`、几何、`layer_types`、循环计数、`rope_parameters`、量化，以及键集合之外的字段。nGPT justnorm、slerp、qk-norm 和融合进 q 的 sigmoid 输出门仍走原来的算子。目录仍是 388 行，前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.515.0] — 2026-12-17
 
 ### GLM-5.1 复用已有的 glm5_swiglu 入账

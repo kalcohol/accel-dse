@@ -121,7 +121,7 @@ def _fpx(top):
 
 
 def test_version_allowlist_and_catalog():
-    assert __version__ == "0.515.0"
+    assert __version__ == "0.516.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -140,7 +140,7 @@ def test_version_allowlist_and_catalog():
     assert "glm-4.7" not in vr.GLM5_IDS and "glm-4.7-fp8" not in vr.GLM5_IDS
     assert "qwen4-35b-a3b" not in vr.GLM5_IDS
     assert "qwen4-35b-a3b-fp8" not in vr.GLM5_IDS
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 39
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert "glm-5.1" not in vr.UNBOUND_PRODUCT_RULES
     assert "glm-5.1-fp8" not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.RULES) == _RULES
