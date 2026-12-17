@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -581,6 +581,7 @@ function cardsNote() {
     : `PP${L.pp} × TP${L.tp} × DP${L.dp}${isFull(m) ? ` × SP${L.sp || 1}` : ''}${(L.cp || 1) > 1 ? ` × CP${L.cp}` : ''} = ${cards()} 卡；改卡数会重新填充布局（≤ 64 卡全 TP；更大时 TP ≤ 每节点卡数，其余 MoE 用 DP、dense 用 PP）`;
   const c = $('l-cards');
   if (c._sync && document.activeElement !== c) c._sync();
+  syncParChips();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -728,7 +729,8 @@ function invalidate() {
   // 0.288: + the design-insight panels (insight / SLC size / sizing / upgrade path) — they kept old results untagged
   // 0.529: + the Vector ALU / SFU sizing panel
   // 0.533: + the KV-cache / context panel
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.537: + the TP/PP/EP panel (channel insight_parallel is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -2917,6 +2919,503 @@ async function runInsightKv() {
   }
 }
 
+/* 0.537: TP/PP/EP scaling and scale-up bandwidth (/api/insight_parallel, core/parallel_insight.py).
+   Text goes through h() / textContent. The insight_parallel channel aborts the previous run. */
+function parIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function parList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function parJoin(xs) {
+  const list = parList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function parScaleText(scale) {
+  const zh = { 0.25: '0.25×', 0.5: '0.5×', 1: '1×', 2: '2×', 4: '4×' };
+  if (Object.prototype.hasOwnProperty.call(zh, scale)) return zh[scale];
+  return num(scale) + '×';
+}
+function parBound(name) {
+  if (!name) return '—';
+  if (Object.prototype.hasOwnProperty.call(BOUND_ZH, name)) return boundTag(name);
+  return String(name);
+}
+function parSameTopo(a, b) {
+  return !!(a && b && a.tp === b.tp && a.pp === b.pp && a.ep === b.ep);
+}
+function parRowClass(row, onTpot, onThr, onFront) {
+  const bits = [];
+  if (row.error) bits.push('err');
+  else if (row.oom || row.feasible === false) bits.push('oom');
+  if (onFront) bits.push('pareto');
+  if (onTpot || onThr) bits.push('best');
+  return bits.join(' ') || null;
+}
+function parMarks(row, onTpot, onThr, onFront) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else if (row.error) marks.push('错误');
+  else if (row.oom) marks.push('放不下');
+  else marks.push('不可行');
+  if (row.reason) marks.push(String(row.reason));
+  if (onTpot) marks.push('最优 TPOT');
+  if (onThr) marks.push('最优吞吐');
+  if (onFront) marks.push('Pareto');
+  return marks;
+}
+function parSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function parCross(x, y, color) {
+  const d = 4.5;
+  return parSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function parTopoTable(rows, front, tpot, thr) {
+  const body = parList(rows).map((row) => {
+    const onTpot = parSameTopo(tpot, row);
+    const onThr = parSameTopo(thr, row);
+    const onFront = parList(front).some((mark) => parSameTopo(mark, row));
+    const label = 'TP' + row.tp + '×PP' + row.pp + '×EP' + row.ep;
+    const tip = (row.layout || label) + ' · ' + row.n_chips + ' 芯片 · DP' + row.dp + ' · ETP' + row.etp
+      + ' · 扩展效率 ' + (row.scaling_efficiency == null ? '—' : num(row.scaling_efficiency))
+      + (row.bottleneck_prefill ? (' · prefill ' + row.bottleneck_prefill) : '');
+    return h('tr', { class: parRowClass(row, onTpot, onThr, onFront) },
+      h('td', { class: 'l', title: tip }, label),
+      h('td', {}, num(row.ttft_ms)),
+      h('td', {}, num(row.tpot_ms)),
+      h('td', {}, num(row.throughput_tok_s)),
+      h('td', {}, num(row.tok_s_per_chip)),
+      h('td', { title: '已用 / 余量（GB）' }, num(row.hbm_used_GB) + ' / ' + num(row.hbm_headroom_GB)),
+      h('td', { title: 'decode / prefill' }, pct(row.comm_share) + ' / ' + pct(row.comm_share_prefill)),
+      h('td', {}, parBound(row.bottleneck)),
+      h('td', { class: 'l' }, parMarks(row, onTpot, onThr, onFront).map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['拓扑', 'TTFT ms', 'TPOT ms', '吞吐 tok/s', 'tok/s/芯片', 'HBM 已用 / 余量', 'Decode / Prefill 链路', '瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function parTopoChart(rows, front, tpot, thr) {
+  const pts = parList(rows).filter((row) => row && row.feasible && isFinite(row.tpot_ms) && isFinite(row.throughput_tok_s));
+  if (!pts.length) return h('div', { class: 'empty' }, '没有可行拓扑');
+  const W = 760, H = 300, P = { l: 72, r: 20, t: 28, b: 46 };
+  let x0 = Math.min.apply(null, pts.map((row) => row.tpot_ms));
+  let x1 = Math.max.apply(null, pts.map((row) => row.tpot_ms));
+  let y0 = Math.min.apply(null, pts.map((row) => row.throughput_tok_s));
+  let y1 = Math.max.apply(null, pts.map((row) => row.throughput_tok_s));
+  const px = (x1 - x0) * 0.14 || Math.max(Math.abs(x1) * 0.08, 1e-6);
+  const py = (y1 - y0) * 0.22 || Math.max(Math.abs(y1) * 0.08, 1e-6);
+  x0 -= px;
+  x1 += px;
+  y0 = Math.max(0, y0 - py);
+  y1 += py;
+  const X = (v) => P.l + ((v - x0) / (x1 - x0 || 1)) * (W - P.l - P.r);
+  const Y = (v) => H - P.b - ((v - y0) / (y1 - y0 || 1)) * (H - P.t - P.b);
+  const svg = parSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(parSvg('title', {}, '该芯片数的拓扑：TPOT 与吞吐，绿线为 Pareto'));
+  svg.append(parSvg('text', { x: P.l, y: 14, fill: '#34d399', 'font-size': 11 }, '绿线 / 绿点 Pareto'));
+  svg.append(parSvg('text', { x: P.l + 118, y: 14, fill: '#93c5fd', 'font-size': 11 }, '蓝圈 最优 TPOT'));
+  svg.append(parSvg('text', { x: P.l + 214, y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄圈 最优吞吐'));
+  svg.append(parSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(parSvg('line', { x1: P.l, y1: P.t, x2: P.l, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const xv = x0 + ((x1 - x0) * i) / 4;
+    const yv = y0 + ((y1 - y0) * i) / 4;
+    svg.append(parSvg('line', { x1: P.l, x2: W - P.r, y1: Y(yv), y2: Y(yv), stroke: '#1f2b3b' }));
+    svg.append(parSvg('text', { x: P.l - 6, y: Y(yv) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yv)));
+    svg.append(parSvg('text', { x: X(xv), y: H - P.b + 16, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11 }, num(xv)));
+  }
+  const frontPts = pts.filter((row) => parList(front).some((mark) => parSameTopo(mark, row)))
+    .slice().sort((a, b) => a.tpot_ms - b.tpot_ms || b.throughput_tok_s - a.throughput_tok_s);
+  if (frontPts.length > 1) {
+    svg.append(parSvg('polyline', {
+      points: frontPts.map((row) => X(row.tpot_ms) + ',' + Y(row.throughput_tok_s)).join(' '),
+      fill: 'none', stroke: '#34d399', 'stroke-width': 2,
+    }));
+  }
+  pts.forEach((row, i) => {
+    const onFront = parList(front).some((mark) => parSameTopo(mark, row));
+    const onTpot = parSameTopo(tpot, row);
+    const onThr = parSameTopo(thr, row);
+    const x = X(row.tpot_ms);
+    const y = Y(row.throughput_tok_s);
+    const label = 'TP' + row.tp + '×PP' + row.pp + '×EP' + row.ep;
+    let stroke = 'none';
+    if (onTpot && onThr) stroke = '#c4b5fd';
+    else if (onTpot) stroke = '#93c5fd';
+    else if (onThr) stroke = '#fbbf24';
+    const c = parSvg('circle', {
+      cx: x, cy: y, r: onFront ? 5.5 : 3.5,
+      fill: onFront ? '#34d399' : '#8fa3b8',
+      stroke: stroke, 'stroke-width': stroke === 'none' ? 0 : 2,
+    });
+    c.append(parSvg('title', {}, label + ' · TPOT ' + num(row.tpot_ms) + ' ms · ' + num(row.throughput_tok_s) + ' tok/s'
+      + (onFront ? ' · Pareto' : '') + (onTpot ? ' · 最优 TPOT' : '') + (onThr ? ' · 最优吞吐' : '')));
+    svg.append(c);
+    const lx = Math.max(P.l + 28, Math.min(W - P.r - 28, x));
+    const ly = y < P.t + 22 ? y + 14 : y - 8 - (i % 3) * 11;
+    svg.append(parSvg('text', {
+      x: lx, y: ly, 'text-anchor': 'middle', fill: onFront ? '#34d399' : '#8fa3b8', 'font-size': 10,
+    }, label));
+  });
+  svg.append(parSvg('text', {
+    x: W / 2, y: H - 6, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'TPOT ms（横轴）· 吞吐 tok/s（纵轴）'));
+  return svg;
+}
+function parScaleTable(rows) {
+  const body = parList(rows).map((sw) => {
+    const swTpot = sw.best_tpot;
+    const swThr = sw.best_throughput;
+    const tip = '拓扑 ' + sw.n_topologies + ' · 可行 ' + sw.n_feasible
+      + (swTpot ? (' · 最优 TPOT TP' + swTpot.tp + '×PP' + swTpot.pp + '×EP' + swTpot.ep + ' · ' + num(swTpot.tpot_ms) + ' ms') : '')
+      + (swThr ? (' · 最优吞吐 TP' + swThr.tp + '×PP' + swThr.pp + '×EP' + swThr.ep + ' · ' + (swThr.bottleneck || '—')) : '');
+    return h('tr', { class: sw.oom_only ? 'oom' : null },
+      h('td', { class: 'l', title: tip }, String(sw.n_chips)),
+      h('td', {}, String(sw.n_feasible) + ' / ' + String(sw.n_topologies)),
+      h('td', {}, sw.oom_only ? '是' : '否'),
+      h('td', {}, swThr ? num(swThr.throughput_tok_s) : '—'),
+      h('td', {}, num(sw.tok_s_per_chip)),
+      h('td', {}, sw.scaling_efficiency == null ? '—' : num(sw.scaling_efficiency)),
+      h('td', {}, pct(sw.comm_share) + ' / ' + pct(sw.comm_share_prefill)),
+      h('td', {}, parBound(sw.bottleneck)),
+      h('td', {}, swTpot ? num(swTpot.tpot_ms) : '—'));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['芯片数', '可行 / 总数', '仅 OOM', '最优吞吐 tok/s', 'tok/s/芯片', '扩展效率', 'Decode / Prefill 链路', '瓶颈', '最优 TPOT ms']
+      .map((x, i) => h('th', { class: i === 0 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function parScaleChart(rows) {
+  const list = parList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 56, t: 28, b: 42 };
+  const n = list.length;
+  const X = (i) => P.l + (n === 1 ? 0.5 : i / (n - 1)) * (W - P.l - P.r);
+  const thrs = [];
+  const effs = [];
+  list.forEach((sw) => {
+    const swThr = sw.best_throughput;
+    if (swThr && isFinite(swThr.throughput_tok_s)) thrs.push(swThr.throughput_tok_s);
+    if (isFinite(sw.scaling_efficiency)) effs.push(sw.scaling_efficiency);
+  });
+  const yThr = (Math.max.apply(null, thrs.concat([0])) * 1.12) || 1;
+  const yEff = Math.max(1.15, (Math.max.apply(null, effs.concat([0])) * 1.12) || 1);
+  const Yt = (v) => H - P.b - (Math.max(0, Math.min(v, yThr)) / yThr) * (H - P.t - P.b);
+  const Ye = (v) => H - P.b - (Math.max(0, Math.min(v, yEff)) / yEff) * (H - P.t - P.b);
+  const svg = parSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(parSvg('title', {}, '芯片数扩展：最优吞吐与扩展效率'));
+  svg.append(parSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, '最优吞吐 tok/s'));
+  svg.append(parSvg('text', { x: P.l + 108, y: 14, fill: '#f59e0b', 'font-size': 11 }, '扩展效率'));
+  svg.append(parSvg('text', { x: P.l + 176, y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 放不下'));
+  svg.append(parSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(parSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yt = (yThr * i) / 4;
+    const ye = (yEff * i) / 4;
+    svg.append(parSvg('line', { x1: P.l, x2: W - P.r, y1: Yt(yt), y2: Yt(yt), stroke: '#1f2b3b' }));
+    svg.append(parSvg('text', { x: P.l - 6, y: Yt(yt) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yt)));
+    svg.append(parSvg('text', { x: W - P.r + 6, y: Ye(ye) + 4, fill: '#f59e0b', 'font-size': 11 }, num(ye)));
+  }
+  const thrSeg = [];
+  const effSeg = [];
+  let curT = [];
+  let curE = [];
+  const breakT = () => { if (curT.length > 1) thrSeg.push(curT); curT = []; };
+  const breakE = () => { if (curE.length > 1) effSeg.push(curE); curE = []; };
+  list.forEach((sw, i) => {
+    const swThr = sw.best_throughput;
+    const tv = swThr && isFinite(swThr.throughput_tok_s) ? swThr.throughput_tok_s : null;
+    const ev = isFinite(sw.scaling_efficiency) ? sw.scaling_efficiency : null;
+    if (tv == null) breakT();
+    else curT.push(X(i) + ',' + Yt(tv));
+    if (ev == null) breakE();
+    else curE.push(X(i) + ',' + Ye(ev));
+  });
+  breakT();
+  breakE();
+  thrSeg.forEach((seg) => svg.append(parSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#3d9cf0', 'stroke-width': 2,
+  })));
+  effSeg.forEach((seg) => svg.append(parSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+  })));
+  list.forEach((sw, i) => {
+    const x = X(i);
+    const swThr = sw.best_throughput;
+    const tipBase = sw.n_chips + ' 芯片';
+    if (sw.oom_only || !swThr || !isFinite(swThr.throughput_tok_s)) {
+      const mark = parCross(x, H - P.b, '#f87171');
+      mark.append(parSvg('title', {}, tipBase + ' · 放不下'));
+      svg.append(mark);
+    } else {
+      const y = Yt(swThr.throughput_tok_s);
+      const label = 'TP' + swThr.tp + '×PP' + swThr.pp + '×EP' + swThr.ep;
+      const c = parSvg('circle', { cx: x, cy: y, r: 4, fill: '#3d9cf0' });
+      c.append(parSvg('title', {}, tipBase + ' · ' + label + ' · ' + num(swThr.throughput_tok_s) + ' tok/s'
+        + ' · 效率 ' + (sw.scaling_efficiency == null ? '—' : num(sw.scaling_efficiency))));
+      svg.append(c);
+    }
+    if (isFinite(sw.scaling_efficiency)) {
+      const e = parSvg('circle', {
+        cx: x, cy: Ye(sw.scaling_efficiency), r: 3.5, fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+      });
+      e.append(parSvg('title', {}, tipBase + ' · 扩展效率 ' + num(sw.scaling_efficiency)));
+      svg.append(e);
+    }
+    svg.append(parSvg('text', {
+      x: x, y: H - P.b + 16, 'text-anchor': 'middle', fill: sw.oom_only ? '#f87171' : '#8fa3b8', 'font-size': 11,
+    }, String(sw.n_chips)));
+  });
+  svg.append(parSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '芯片数（左轴最优吞吐 tok/s，右轴扩展效率，理想线性为 1）'));
+  return svg;
+}
+function parBwTable(points) {
+  const body = parList(points).map((bw) => {
+    const label = 'TP' + bw.tp + '×PP' + bw.pp + '×EP' + bw.ep;
+    const tip = (bw.layout || label) + ' · ' + (bw.link_field || 'link.GBps')
+      + ' · ' + bw.n_chips + ' 芯片 · DP' + bw.dp + ' · ETP' + bw.etp
+      + ' · tok/s/芯片 ' + num(bw.tok_s_per_chip)
+      + ' · HBM ' + num(bw.hbm_used_GB) + ' / ' + num(bw.hbm_headroom_GB)
+      + ' · prefill 链路 ' + pct(bw.comm_share_prefill)
+      + ' · ' + (bw.bottleneck || '—')
+      + (bw.reason ? (' · ' + bw.reason) : '');
+    let flag = '';
+    if (bw.error) flag = 'err';
+    else if (bw.feasible === false) flag = 'oom';
+    const cls = [bw.scale === 1 ? 'base' : '', bw.comm_bound ? 'comm' : '', flag].filter(Boolean).join(' ');
+    const state = bw.feasible ? '可行' : (bw.error ? '错误' : (bw.oom ? '放不下' : '不可行'));
+    return h('tr', { class: cls || null },
+      h('td', { class: 'l', title: tip }, parScaleText(bw.scale)),
+      h('td', {}, num(bw.link_GBps)),
+      h('td', {}, num(bw.tpot_ms)),
+      h('td', {}, num(bw.ttft_ms)),
+      h('td', {}, num(bw.throughput_tok_s)),
+      h('td', {}, bw.speedup_vs_1x == null ? '—' : (num(bw.speedup_vs_1x) + '×')),
+      h('td', {}, pct(bw.comm_share)),
+      h('td', {}, bw.comm_bound ? '是' : '否'),
+      h('td', { class: 'l' }, state));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['倍数', '有效 GB/s', 'TPOT ms', 'TTFT ms', '吞吐 tok/s', '相对 1×', '通信占比', '通信瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function parBwChart(points) {
+  const list = parList(points).slice().sort((a, b) => a.scale - b.scale);
+  if (!list.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 268, P = { l: 64, r: 52, t: 28, b: 42 };
+  const slot = (W - P.l - P.r) / list.length;
+  const barW = Math.max(8, Math.min(36, slot * 0.46));
+  const X = (i) => P.l + slot * (i + 0.5);
+  const thrs = [];
+  const speeds = [];
+  const tpots = [];
+  list.forEach((bw) => {
+    if (isFinite(bw.throughput_tok_s)) thrs.push(bw.throughput_tok_s);
+    if (isFinite(bw.speedup_vs_1x)) speeds.push(bw.speedup_vs_1x);
+    if (isFinite(bw.tpot_ms)) tpots.push(bw.tpot_ms);
+  });
+  const yThr = (Math.max.apply(null, thrs.concat([0])) * 1.15) || 1;
+  const ySp = Math.max(1.15, (Math.max.apply(null, speeds.concat([1])) * 1.15) || 1);
+  const Yt = (v) => H - P.b - (Math.max(0, Math.min(v, yThr)) / yThr) * (H - P.t - P.b);
+  const Ys = (v) => H - P.b - (Math.max(0, Math.min(v, ySp)) / ySp) * (H - P.t - P.b);
+  const svg = parSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(parSvg('title', {}, '片间带宽：吞吐、相对 1× 加速，红框为通信瓶颈'));
+  svg.append(parSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, '吞吐 tok/s'));
+  svg.append(parSvg('text', { x: P.l + 78, y: 14, fill: '#f59e0b', 'font-size': 11 }, '相对 1×'));
+  svg.append(parSvg('text', { x: P.l + 142, y: 14, fill: '#f87171', 'font-size': 11 }, '红框 通信瓶颈'));
+  svg.append(parSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(parSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yt = (yThr * i) / 4;
+    const ys = (ySp * i) / 4;
+    svg.append(parSvg('line', { x1: P.l, x2: W - P.r, y1: Yt(yt), y2: Yt(yt), stroke: '#1f2b3b' }));
+    svg.append(parSvg('text', { x: P.l - 6, y: Yt(yt) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yt)));
+    svg.append(parSvg('text', { x: W - P.r + 6, y: Ys(ys) + 4, fill: '#f59e0b', 'font-size': 11 }, num(ys)));
+  }
+  if (ySp >= 1) {
+    svg.append(parSvg('line', {
+      x1: P.l, x2: W - P.r, y1: Ys(1), y2: Ys(1),
+      stroke: '#fbbf24', 'stroke-dasharray': '3 3', 'stroke-width': 1,
+    }));
+  }
+  const speedPts = [];
+  list.forEach((bw, i) => {
+    const x = X(i);
+    const base = bw.scale === 1;
+    if (!isFinite(bw.throughput_tok_s)) {
+      const mark = parCross(x, H - P.b, '#f87171');
+      mark.append(parSvg('title', {}, parScaleText(bw.scale) + ' · ' + num(bw.link_GBps) + ' GB/s · 放不下'));
+      svg.append(mark);
+    } else {
+      const y = Yt(bw.throughput_tok_s);
+      const hgt = Math.max(0, (H - P.b) - y);
+      const rect = parSvg('rect', {
+        x: x - barW / 2, y: y, width: barW, height: hgt,
+        fill: base ? '#fbbf24' : '#3d9cf0',
+        stroke: bw.comm_bound ? '#f87171' : 'none',
+        'stroke-width': bw.comm_bound ? 2 : 0,
+      });
+      rect.append(parSvg('title', {}, parScaleText(bw.scale) + ' · ' + num(bw.link_GBps) + ' GB/s'
+        + ' · TPOT ' + num(bw.tpot_ms) + ' ms · TTFT ' + num(bw.ttft_ms) + ' ms'
+        + ' · ' + num(bw.throughput_tok_s) + ' tok/s'
+        + ' · ' + (bw.speedup_vs_1x == null ? '—' : (num(bw.speedup_vs_1x) + '×'))
+        + ' · 通信 ' + pct(bw.comm_share)
+        + (bw.comm_bound ? ' · 通信瓶颈' : '')));
+      svg.append(rect);
+    }
+    if (isFinite(bw.speedup_vs_1x)) {
+      speedPts.push({ x: x, y: Ys(bw.speedup_vs_1x), scale: bw.scale, speed: bw.speedup_vs_1x });
+    }
+    svg.append(parSvg('text', {
+      x: x, y: H - P.b + 16, 'text-anchor': 'middle', fill: base ? '#fbbf24' : '#8fa3b8', 'font-size': 11,
+    }, parScaleText(bw.scale)));
+  });
+  if (speedPts.length > 1) {
+    svg.append(parSvg('polyline', {
+      points: speedPts.map((pt) => pt.x + ',' + pt.y).join(' '),
+      fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+    }));
+  }
+  speedPts.forEach((pt) => {
+    const c = parSvg('circle', { cx: pt.x, cy: pt.y, r: 3, fill: '#f59e0b' });
+    c.append(parSvg('title', {}, parScaleText(pt.scale) + ' · 相对 1× ' + num(pt.speed) + '×'));
+    svg.append(c);
+  });
+  if (tpots.length) {
+    svg.append(parSvg('text', {
+      x: W - P.r - 4, y: P.t + 12, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 10,
+    }, 'TPOT ' + num(Math.min.apply(null, tpots)) + '–' + num(Math.max.apply(null, tpots)) + ' ms'));
+  }
+  svg.append(parSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'link.GBps 倍数（柱：吞吐，线：相对 1×）'));
+  return svg;
+}
+function parCardsOr8() {
+  if (!S.sc || !S.sc.layout) return 8;
+  const n = cards();
+  if (n > 64) return 64;
+  if (n > 1) return n;
+  return 8;
+}
+function parReadInt(el, lo, hi) {
+  if (!el) return undefined;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+  return n;
+}
+function syncParChips() {
+  const chips = $('ins-par-chips');
+  const maxEl = $('ins-par-max');
+  if (!chips || !maxEl || chips.dataset.touched) return;
+  let n = parCardsOr8();
+  if (!maxEl.dataset.touched) {
+    const mx = Math.min(64, Math.max(16, n));
+    maxEl.value = String(mx);
+  }
+  const mxNow = parReadInt(maxEl, 1, 64);
+  if (typeof mxNow === 'number' && n > mxNow) n = mxNow;
+  chips.value = String(n);
+}
+async function runInsightParallel() {
+  const v0 = S.ver;
+  const chipsEl = $('ins-par-chips');
+  const maxEl = $('ins-par-max');
+  let n = parReadInt(chipsEl, 1, 64);
+  let mx = parReadInt(maxEl, 1, 64);
+  if (mx === null) mx = 16;
+  if (n === null) n = Math.min(parCardsOr8(), mx);
+  if (n === undefined || mx === undefined || n > mx) {
+    $('ins-par-status').textContent = '错误：芯片数和扫描上限须为 1..64 的整数，且芯片数不能大于扫描上限';
+    $('ins-par-status').dataset.done = '1';
+    return;
+  }
+  if (chipsEl && document.activeElement !== chipsEl) chipsEl.value = String(n);
+  if (maxEl && document.activeElement !== maxEl) maxEl.value = String(mx);
+  $('ins-par-status').textContent = '计算中（TP/PP/EP 与片间带宽）…';
+  delete $('ins-par-status').dataset.done;
+  try {
+    const r = await track(req('insight_parallel', '/api/insight_parallel', body({ n_chips: n, max_chips: mx })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const tpot = r.best_tpot;
+    const thr = r.best_throughput;
+    const ttft = r.best_ttft;
+    const pin = sum.best_topology_at_n;
+    const bwTop = sum.bw_topology;
+    const bits = [
+      sum.headline || '—',
+      sum.recommendation || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + parIntText(r.n_layers) + ' 层',
+      '请求 ' + (r.requested_phase || '—') + ' · batch ' + parIntText(r.batch) + ' · ctx ' + parIntText(r.ctx) + ' · prompt ' + parIntText(r.prompt),
+      '芯片 ' + parIntText(r.n_chips) + ' / 上限 ' + parIntText(r.max_chips),
+      (r.link_field || 'link.GBps') + ' ' + num(r.link_GBps) + ' GB/s',
+      '芯片数 ' + parJoin(r.chip_counts),
+      '带宽倍数 ' + parJoin(r.bw_scales),
+      '评估 ' + parIntText(r.evals) + ' 次',
+    ];
+    $('ins-par-summary').textContent = bits.join(' · ');
+    put($('ins-par-kpis'),
+      kpi('无 OOM 最少芯片', sum.min_chips_no_oom == null ? '—' : String(sum.min_chips_no_oom),
+        sum.min_chips_no_oom == null ? '扫描范围内都放不下' : '再少就放不下'),
+      kpi('最优 TPOT', tpot ? ('TP' + tpot.tp + '×PP' + tpot.pp + '×EP' + tpot.ep) : '—',
+        tpot ? (num(tpot.tpot_ms) + ' ms · ' + num(tpot.throughput_tok_s) + ' tok/s · ' + (tpot.bottleneck || '—')
+          + (tpot.layout ? (' · ' + tpot.layout) : '')) : '该芯片数没有可行拓扑'),
+      kpi('最优吞吐', thr ? ('TP' + thr.tp + '×PP' + thr.pp + '×EP' + thr.ep) : '—',
+        thr ? (num(thr.throughput_tok_s) + ' tok/s · ' + num(thr.tpot_ms) + ' ms · ' + num(thr.tok_s_per_chip) + ' tok/s/芯片 · '
+          + (thr.bottleneck || '—') + (thr.layout ? (' · ' + thr.layout) : '')) : '该芯片数没有可行拓扑'),
+      kpi('最优 TTFT', ttft ? ('TP' + ttft.tp + '×PP' + ttft.pp + '×EP' + ttft.ep) : '—',
+        ttft ? (num(ttft.ttft_ms) + ' ms' + (ttft.layout ? (' · ' + ttft.layout) : '')) : '该芯片数没有可行拓扑'),
+      kpi('互联瓶颈', sum.is_comm_bound ? '是' : '否',
+        sum.is_comm_bound ? 'decode 通信在关键路径，或带宽扫描会改变 tok/s' : '提高片间带宽不改变 tok/s',
+        sum.is_comm_bound ? 'warn' : ''),
+      kpi('该芯片数最优拓扑', pin ? ('TP' + pin.tp + '×PP' + pin.pp + '×EP' + pin.ep) : '—',
+        '当前芯片数上吞吐最高的可行拓扑'),
+      kpi('带宽扫描拓扑', bwTop ? ('TP' + bwTop.tp + '×PP' + bwTop.pp + '×EP' + bwTop.ep) : '—',
+        'bw_sweep 使用的 TP×PP×EP'));
+    put($('ins-par-chart'), parTopoChart(r.topologies, r.pareto_front, tpot, thr));
+    put($('ins-par-tbl'), parTopoTable(r.topologies, r.pareto_front, tpot, thr));
+    put($('ins-par-scale-chart'), parScaleChart(r.chip_sweep));
+    put($('ins-par-scale'), parScaleTable(r.chip_sweep));
+    put($('ins-par-bw-chart'), parBwChart(r.bw_sweep));
+    put($('ins-par-bw'), parBwTable(r.bw_sweep));
+    $('ins-par-status').textContent = '完成 · ' + (r.model_id || '—') + ' · ' + parIntText(r.n_chips) + ' 芯片' + staleTag(v0);
+    $('ins-par-status').dataset.done = '1';
+  } catch (e) {
+    $('ins-par-status').textContent = '错误：' + e.message;
+    $('ins-par-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -3794,6 +4293,9 @@ async function init() {
   $('ins-dp-run').addEventListener('click', runInsightDispatch);
   $('ins-vec-run').addEventListener('click', runInsightVec);   // 0.529
   $('ins-kv-run').addEventListener('click', runInsightKv);   // 0.533
+  $('ins-par-run').addEventListener('click', runInsightParallel);   // 0.537
+  $('ins-par-chips').addEventListener('input', () => { $('ins-par-chips').dataset.touched = '1'; });
+  $('ins-par-max').addEventListener('input', () => { $('ins-par-max').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

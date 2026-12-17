@@ -84,7 +84,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_449():
-    assert __version__ == "0.536.0"
+    assert __version__ == "0.537.0"
 
 
 def test_qwen3_14b_bills_fp32_rmsnorm_qk_and_the_product():

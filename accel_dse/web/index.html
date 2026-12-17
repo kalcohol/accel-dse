@@ -716,6 +716,24 @@
     <div class="scroll"><table class="tbl tight" id="ins-kv-tbl"></table></div>
     <div class="chart" id="ins-kv-chart"></div>
     <div class="scroll"><table class="tbl tight" id="ins-kv-sweep"></table></div>
+    <h4 title="0.537：当前场景的 TP/PP/EP 与片间 scale-up 带宽。每个拓扑、每个芯片数、每个带宽倍数都是一次真实评估。芯片数默认取场景卡数，只有 1 张卡时用 8。">多芯片并行 (TP/PP/EP) 扩展选型</h4>
+    <div class="row">
+      <label title="参与对比的芯片数（1 到 64）。留空则用场景卡数；场景只有 1 张卡时用 8。不能大于扫描上限。">芯片数<input type="number" id="ins-par-chips" min="1" max="64" step="1" value="8" style="width:4em"></label>
+      <label title="芯片数扫描的上限（1 到 64，默认 16）。扫描点为 1、2、4、8、16 中不超过该上限的值，并包含上面的芯片数。">扫描上限<input type="number" id="ins-par-max" min="1" max="64" step="1" value="16" style="width:4em"></label>
+      <button class="btn" id="ins-par-run">运行并行 / 互联选型</button>
+      <span class="small muted" id="ins-par-status"></span>
+    </div>
+    <div class="kpis" id="ins-par-kpis"></div>
+    <div class="note small" id="ins-par-summary"></div>
+    <p class="small muted">该芯片数的拓扑对比</p>
+    <div class="chart" id="ins-par-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-par-tbl"></table></div>
+    <p class="small muted">芯片数扩展</p>
+    <div class="chart" id="ins-par-scale-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-par-scale"></table></div>
+    <p class="small muted">片间带宽敏感度</p>
+    <div class="chart" id="ins-par-bw-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-par-bw"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>

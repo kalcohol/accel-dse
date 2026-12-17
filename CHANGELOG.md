@@ -6,6 +6,21 @@
 
 
 
+## [0.537.0] — 2026-12-17
+
+### 多芯片并行（TP / PP / EP）扩展与互联选型面板
+
+Insight 页新增「多芯片并行 (TP/PP/EP) 扩展选型」。按钮「运行并行 / 互联选型」调用 0.535 的 `POST /api/insight_parallel`，提交当前场景，以及芯片数 `n_chips`（默认取场景卡数，单卡为 8，范围 1..64）和扫描上限 `max_chips`（默认 16）。
+
+- 摘要条：结论与建议、无 OOM 的最少芯片、该芯片数上最优 TPOT 与最优吞吐（以及最优 TTFT）的拓扑、是否受片间互联限制。
+- 拓扑对比：`(TPOT, tok/s)` 散点标出 Pareto 前沿和 `TP×PP×EP`，下表列出每个 `(tp, pp, ep)` 的 TTFT、TPOT、吞吐、tok/s/芯片、HBM 占用与余量、decode / prefill 链路占比、瓶颈，以及可行 / OOM / 原因和最优 / Pareto 标记。
+- 芯片数扩展：`chip_sweep` 上最优吞吐和扩展效率，放不下的芯片数单独标记，并附简表。
+- 片间带宽：`bw_sweep` 按 0.25× 到 4× 缩放 `link.GBps`，给出有效 GB/s、TPOT、TTFT、吞吐、相对 1× 的加速、通信占比和是否 LINK bound。
+
+静态构建在 0.535 已把 `/api/insight_parallel` 放进慢车道。已有 `insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 25。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.536.0] — 2026-12-17
 
 ### GLM-4 MoE `glm4_moe` 审计：前 60 行之外没有新的可入账行

@@ -326,3 +326,23 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-kv-sweep tr.cross td { background: rgba(245, 158, 11, .14); }
 #ins-kv-sweep tr.over td { color: var(--muted); }
 #ins-kv-sweep tr.oom td { color: var(--danger); }
+
+/* 0.537: TP/PP/EP topology, chip-count scaling, and scale-up bandwidth */
+#ins-par-kpis { margin: 8px 0; }
+#ins-par-tbl tr.pareto td { background: rgba(61, 156, 240, .10); }
+#ins-par-tbl tr.best td { box-shadow: inset 3px 0 0 #34d399; }
+#ins-par-tbl tr.oom td { color: var(--danger); }
+#ins-par-tbl tr.err td { color: var(--warn); }
+#ins-par-tbl td .badge, #ins-par-bw td .badge { margin: 0 4px 2px 0; }
+#ins-par-scale tr.oom td { color: var(--danger); }
+#ins-par-bw tr.base td { background: rgba(245, 158, 11, .14); }
+#ins-par-bw tr.comm td { background: rgba(248, 113, 113, .12); }
+#ins-par-bw tr.oom td { color: var(--danger); }
+#ins-par-bw tr.err td { color: var(--warn); }
+#ins-par-chart svg circle,
+#ins-par-scale-chart svg circle,
+#ins-par-scale-chart svg path,
+#ins-par-bw-chart svg rect { cursor: pointer; }
+#ins-par-chart svg circle:hover,
+#ins-par-scale-chart svg circle:hover,
+#ins-par-bw-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
