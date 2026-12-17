@@ -245,8 +245,15 @@ def test_olmo3_7b_bills_dense_product_by_existing_rule():
         other = get_model(mid)
         assert other.vec_kind != "glm5_swiglu"
         assert other.vec_kind != "olmo3_swiglu"
-        assert other.layers[0].product_rule == ""
-        assert "mlp_mul" not in _ffn_names(build_rank_ops(other, 0, Phase("prefill", 1, 16, 0), Shard()))
+        names = _ffn_names(build_rank_ops(other, 0, Phase("prefill", 1, 16, 0), Shard()))
+        # 0.510 bills lfm2.5-2.6b via dense_silu_product. vec_kind stays empty.
+        if mid == "lfm2.5-2.6b":
+            assert other.vec_kind == ""
+            assert other.layers[0].product_rule == vr.RULE_DENSE
+            assert "mlp_mul" in names
+        else:
+            assert other.layers[0].product_rule == ""
+            assert "mlp_mul" not in names
     assert get_model("jais-3-3.7b").layers[0].product_rule == vr.RULE_DENSE
     assert get_model("jais-3-3.7b").vec_kind == ""
     assert get_model("jais-3-3.7b-fp8").layers[0].product_rule == vr.RULE_DENSE
