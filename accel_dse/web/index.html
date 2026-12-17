@@ -695,6 +695,17 @@
     </div>
     <div class="note small" id="ins-dp-summary"></div>
     <div class="scroll"><table class="tbl tight" id="ins-dp-tbl"></table></div>
+    <h4 title="0.529：当前场景的向量 ALU 与 SFU 吞吐扫描。每一步时延都是一次真实评估。拐点是仍落在该轴无穷吞吐时延 +5% / +10% 以内的最小吞吐。">向量 ALU 与 SFU 选型</h4>
+    <div class="row">
+      <label class="small" title="同时评估 prefill 与 decode。向量 ALU 地板和 SFU 地板取 +10% 拐点吞吐更大的阶段。取消则只算左侧场景的当前阶段。"><input type="checkbox" id="ins-vec-phases" checked> prefill 与 decode 地板</label>
+      <button class="btn" id="ins-vec-run">运行向量 / SFU 选型</button>
+      <span class="small muted" id="ins-vec-status"></span>
+    </div>
+    <div class="kpis" id="ins-vec-kpis"></div>
+    <div class="note small" id="ins-vec-summary"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-vec-tbl"></table></div>
+    <div class="chart" id="ins-vec-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-vec-sweep"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>

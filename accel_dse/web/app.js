@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -726,7 +726,8 @@ function invalidate() {
     if ($(id).dataset.done) $(id).textContent = STALE;
   // 0.285: speech / streams / dispatch insight panels keep their text and gain the stale tag once
   // 0.288: + the design-insight panels (insight / SLC size / sizing / upgrade path) — they kept old results untagged
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.529: + the Vector ALU / SFU sizing panel
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -2409,6 +2410,272 @@ async function runInsightDispatch() {
   }
 }
 
+/* 0.529: Vector ALU and SFU sizing (/api/insight_vec, core/vec_insight.py). Text goes through h() / textContent. */
+const VEC_FAMILIES = ['norm', 'mlp_mul', 'act', 'softmax', 'rope', 'quant_cast', 'other'];
+function vecFamLabel(name) {
+  const zh = {
+    norm: '归一化', mlp_mul: 'MLP 逐元乘', act: '激活', softmax: 'softmax',
+    rope: 'RoPE', quant_cast: '量化 / 转换', other: '其他',
+  };
+  return Object.prototype.hasOwnProperty.call(zh, name) ? zh[name] : String(name == null ? '—' : name);
+}
+function vecKneeText(knee) {
+  const basis = knee.ratio_basis === 'sfu_per_cycle' ? '基线 SFU'
+    : (knee.ratio_basis === 'lanes' || knee.ratio_basis === 'vector_lanes' ? '基线 lane' : (knee.ratio_basis || '基线'));
+  return num(knee.gops) + ' GOPS · ' + num(knee.ratio) + '× ' + basis
+    + ' · 步 ' + num(knee.step_ms) + ' ms · 目标 ' + num(knee.target_ms) + ' ms';
+}
+function vecKneeCard(label, knee, unit) {
+  if (!knee) return kpi(label, '—', '无拐点（地板已在带宽内，或有限吞吐达不到）');
+  return kpi(label, num(knee.per_cycle) + ' ' + unit, vecKneeText(knee));
+}
+function vecBoundCard(bound) {
+  const known = typeof bound === 'string' && Object.prototype.hasOwnProperty.call(BOUND_ZH, bound);
+  return h('div', { class: 'kpi' + (bound === 'VECTOR' ? ' warn' : '') },
+    h('div', { class: 'l' }, '瓶颈'),
+    h('div', { class: 'v' }, known ? boundTag(bound) : (bound || '—')),
+    h('div', { class: 's' }, known ? BOUND_ZH[bound] : ''));
+}
+function vecPhaseNote(phases) {
+  if (!phases) return '';
+  const bits = [];
+  for (const name of ['prefill', 'decode']) {
+    const ph = phases[name];
+    if (!ph) continue;
+    if (ph.error) { bits.push(name + '：' + ph.error); continue; }
+    bits.push(name + ' 步 ' + num(ph.step_ms) + ' ms · 向量 ' + num(ph.vec_overhead_pct) + '%'
+      + (ph.vec_critical ? ' 关键' : '') + ' · SFU ' + num(ph.sfu_overhead_pct) + '%'
+      + (ph.sfu_critical ? ' 关键' : '') + ' · 主导 ' + (ph.dominant_family || '—')
+      + ' · +10% 向量 ' + num(ph.vec_10pct_gops) + ' GOPS（' + num(ph.vec_10pct_ratio) + '×）'
+      + ' · SFU ' + num(ph.sfu_10pct_gops) + ' GOPS（' + num(ph.sfu_10pct_ratio) + '×）');
+  }
+  return bits.join(' · ');
+}
+function vecFamilyTable(bd) {
+  const fams = bd.families || {};
+  const base = bd.baseline || {};
+  const lanes = base.vector_lanes;
+  const sfuRate = base.sfu_per_cycle;
+  const body = VEC_FAMILIES.map((name) => {
+    const fam = fams[name] || {};
+    return { name, fam };
+  });
+  let total = 0;
+  for (const item of body) total += Number(item.fam.cycles) || 0;
+  const cycles = (ops, rate) => (ops == null || !(rate > 0) ? null : ops / rate);
+  return [h('thead', {}, h('tr', {},
+    ['算子族', 'op 数', '元素（向量 / SFU）', '向量周期', 'SFU 周期', '占比'].map((x, i) => h('th', { class: i ? '' : 'l' }, x)))),
+  h('tbody', {}, body.map((item) => {
+    const fam = item.fam;
+    return h('tr', { class: item.name === bd.dominant_family ? 'dom' : null },
+      h('td', { class: 'l', title: item.name }, vecFamLabel(item.name) + (item.name === bd.dominant_family ? ' ←主导' : '')),
+      h('td', {}, num(fam.count)),
+      h('td', { title: num(fam.vec_ms) + ' ms' }, num(fam.vec_ops) + ' / ' + num(fam.sfu_ops)),
+      h('td', { title: '向量元素 / 基线 lane' }, num(cycles(fam.vec_ops, lanes))),
+      h('td', { title: sfuRate > 0 ? 'SFU 元素 / 基线 SFU/周期' : '芯片未单独设置 SFU' }, num(cycles(fam.sfu_ops, sfuRate))),
+      h('td', {}, pct(total ? fam.cycles / total : 0)));
+  }))];
+}
+function vecScaleLabel(scale) {
+  const zh = { 0.0625: '1/16×', 0.125: '1/8×', 0.25: '1/4×', 0.5: '1/2×', 1: '1×', 2: '2×', 4: '4×' };
+  if (scale == null) return '∞';
+  return Object.prototype.hasOwnProperty.call(zh, scale) ? zh[scale] : (num(scale) + '×');
+}
+function vecList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function vecScaleOf(pt) {
+  return pt ? pt.scale : null;
+}
+function vecLane(pt) {
+  if (!pt) return '—';
+  if (pt.limit) return '∞';
+  return num(pt.per_cycle);
+}
+function vecGops(pt) {
+  if (!pt) return '—';
+  if (pt.limit) return '—';
+  return num(pt.gops);
+}
+function vecStep(pt) {
+  if (!pt) return '—';
+  return num(pt.step_ms);
+}
+function vecOnKnee(knee, pt) {
+  if (!knee || !pt || pt.limit || !isFinite(pt.per_cycle) || !isFinite(knee.per_cycle)) return false;
+  return Math.abs(pt.per_cycle - knee.per_cycle) <= 1e-6 * Math.max(1, Math.abs(knee.per_cycle));
+}
+function vecSweepMarks(sz, pt, other) {
+  const marks = [];
+  const scale = vecScaleOf(pt) != null ? vecScaleOf(pt) : vecScaleOf(other);
+  if (scale === 1) marks.push('基线');
+  if ((pt && pt.limit) || (other && other.limit)) marks.push('地板');
+  if (vecOnKnee(sz.vec_10pct, pt)) marks.push('向量 +10%');
+  if (vecOnKnee(sz.vec_5pct, pt)) marks.push('向量 +5%');
+  if (vecOnKnee(sz.sfu_10pct, other)) marks.push('SFU +10%');
+  if (vecOnKnee(sz.sfu_5pct, other)) marks.push('SFU +5%');
+  return marks;
+}
+function vecSweepChart(sz) {
+  const finite = (rows) => vecList(rows).filter((pt) => pt && pt.scale != null && !pt.limit && pt.scale > 0);
+  const vec = finite(sz.vec_sweep);
+  const sfu = finite(sz.sfu_sweep);
+  if (!vec.length && !sfu.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const scales = (vec.length ? vec : sfu).map((pt) => pt.scale);
+  const W = 760, H = 280, P = { l: 64, r: 16, t: 28, b: 42 };
+  let lo = Math.log2(scales[0]), hi = Math.log2(scales[scales.length - 1]);
+  for (const knee of [sz.vec_5pct, sz.vec_10pct, sz.sfu_5pct, sz.sfu_10pct]) {
+    if (knee && knee.ratio > 0) {
+      const g = Math.log2(knee.ratio);
+      if (g > lo - 1 && g < hi + 1) { lo = Math.min(lo, g); hi = Math.max(hi, g); }
+    }
+  }
+  const span = (hi - lo) || 1;
+  const ys = vec.concat(sfu).map((pt) => pt.step_ms).filter((v) => isFinite(v));
+  const y1 = (Math.max(...ys, 0) * 1.12) || 1;
+  const Xof = (scale) => P.l + ((Math.log2(scale) - lo) / span) * (W - P.l - P.r);
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, y1)) / y1) * (H - P.t - P.b);
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, txt) => {
+    const node = document.createElementNS(ns, tag);
+    for (const k in attrs) node.setAttribute(k, attrs[k]);
+    if (txt !== undefined) node.textContent = txt;
+    return node;
+  };
+  const svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img' });
+  svg.append(el('title', {}, '向量 ALU 与 SFU 吞吐扫描'));
+  svg.append(el('text', { x: P.l, y: 14, fill: '#34d399', 'font-size': 11 }, '向量 ALU'));
+  svg.append(el('text', { x: P.l + 64, y: 14, fill: '#f59e0b', 'font-size': 11 }, 'SFU'));
+  svg.append(el('text', { x: P.l + 104, y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄圈 基线'));
+  svg.append(el('text', { x: P.l + 172, y: 14, fill: '#93c5fd', 'font-size': 11 }, '蓝圈 +10%'));
+  svg.append(el('text', { x: P.l + 250, y: 14, fill: '#c4b5fd', 'font-size': 11 }, '紫圈 +5%'));
+  svg.append(el('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yv = (y1 * i) / 4;
+    svg.append(el('line', { x1: P.l, x2: W - P.r, y1: Y(yv), y2: Y(yv), stroke: '#1f2b3b' }));
+    svg.append(el('text', { x: P.l - 6, y: Y(yv) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yv)));
+  }
+  for (const [ms, color] of [[sz.limit_vec_ms, '#34d399'], [sz.limit_sfu_ms, '#f59e0b']]) {
+    if (!(ms > 0) || ms > y1) continue;
+    svg.append(el('line', { x1: P.l, x2: W - P.r, y1: Y(ms), y2: Y(ms), stroke: color, 'stroke-dasharray': '2 4', 'stroke-width': 1 }));
+  }
+  if (scales.some((scale) => scale === 1)) {
+    const x0 = Xof(1);
+    svg.append(el('line', { x1: x0, y1: P.t, x2: x0, y2: H - P.b, stroke: '#fbbf24', 'stroke-dasharray': '3 3', 'stroke-width': 1 }));
+  }
+  const drawSeries = (rows, color) => {
+    const pts = rows.filter((pt) => pt.scale > 0 && isFinite(pt.step_ms));
+    if (pts.length > 1) {
+      svg.append(el('polyline', {
+        points: pts.map((pt) => Xof(pt.scale) + ',' + Y(pt.step_ms)).join(' '),
+        fill: 'none', stroke: color, 'stroke-width': 2,
+      }));
+    }
+    for (const pt of pts) {
+      const atBase = pt.scale === 1;
+      const c = el('circle', {
+        cx: Xof(pt.scale), cy: Y(pt.step_ms), r: atBase ? 6 : 3.5,
+        fill: color, stroke: atBase ? '#fbbf24' : 'none', 'stroke-width': atBase ? 2 : 0,
+      });
+      c.append(el('title', {}, vecScaleLabel(pt.scale) + ' · ' + num(pt.per_cycle) + ' · ' + num(pt.gops) + ' GOPS · ' + num(pt.step_ms) + ' ms'));
+      svg.append(c);
+    }
+  };
+  drawSeries(vec, '#34d399');
+  drawSeries(sfu, '#f59e0b');
+  let labelN = 0;
+  for (const [knee, color, lab] of [[sz.vec_10pct, '#93c5fd', '向量 +10%'], [sz.vec_5pct, '#c4b5fd', '向量 +5%'],
+    [sz.sfu_10pct, '#93c5fd', 'SFU +10%'], [sz.sfu_5pct, '#c4b5fd', 'SFU +5%']]) {
+    if (!knee || !(knee.ratio > 0) || !isFinite(knee.step_ms)) continue;
+    const t = (Math.log2(knee.ratio) - lo) / span;
+    if (t < -0.02 || t > 1.02) continue;
+    const x = P.l + t * (W - P.l - P.r);
+    const y = Y(knee.step_ms);
+    const c = el('circle', { cx: x, cy: y, r: 6, fill: 'none', stroke: color, 'stroke-width': 2 });
+    c.append(el('title', {}, lab + ' · ' + num(knee.per_cycle) + ' · ' + num(knee.gops) + ' GOPS · ' + num(knee.ratio) + '× '
+      + (knee.ratio_basis || '') + ' · 步 ' + num(knee.step_ms) + ' ms · 上限 ' + num(knee.limit_ms) + ' ms · ' + num(knee.pct) + '%'));
+    svg.append(c);
+    svg.append(el('text', { x, y: Math.max(24, y - 8 - (labelN % 2) * 11), 'text-anchor': 'middle', fill: color, 'font-size': 10 }, lab));
+    labelN += 1;
+  }
+  for (const scale of scales) {
+    svg.append(el('text', { x: Xof(scale), y: H - P.b + 16, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11 }, vecScaleLabel(scale)));
+  }
+  svg.append(el('text', { x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11 }, '相对基线的吞吐（纵轴：步时延 ms）'));
+  return svg;
+}
+function vecSweepTable(sz) {
+  const vec = vecList(sz.vec_sweep);
+  const sfu = vecList(sz.sfu_sweep);
+  const n = Math.max(vec.length, sfu.length);
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const pt = vec[i] || null;
+    const other = sfu[i] || null;
+    const scale = vecScaleOf(pt) != null ? vecScaleOf(pt) : vecScaleOf(other);
+    const marks = vecSweepMarks(sz, pt, other);
+    const kneeish = marks.some((m) => m.indexOf('+') >= 0);
+    const cls = [scale === 1 ? 'best' : '', kneeish ? 'knee' : ''].filter(Boolean).join(' ');
+    rows.push(h('tr', { class: cls || null },
+      h('td', { class: 'l' }, vecScaleLabel(scale)),
+      h('td', {}, vecLane(pt)), h('td', {}, vecGops(pt)), h('td', {}, vecStep(pt)),
+      h('td', {}, vecLane(other)), h('td', {}, vecGops(other)), h('td', {}, vecStep(other)),
+      h('td', { class: 'l' }, marks.join(' · ') || '—')));
+  }
+  return [h('thead', {}, h('tr', {},
+    ['倍率', '向量 lane', '向量 GOPS', '向量步 ms', 'SFU/周期', 'SFU GOPS', 'SFU 步 ms', '标记'].map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, rows)];
+}
+async function runInsightVec() {
+  const v0 = S.ver;
+  $('ins-vec-status').textContent = '计算中（向量 ALU 与 SFU 吞吐扫描）…';
+  delete $('ins-vec-status').dataset.done;
+  try {
+    const phases = $('ins-vec-phases').checked;
+    const r = await track(req('insight_vec', '/api/insight_vec', body({ phases })));
+    if (!r) return;
+    const bd = r.breakdown || {};
+    const sz = r.sizing || {};
+    const base = bd.baseline || {};
+    const critZh = { both: '向量与 SFU', vector: '向量 ALU', sfu: 'SFU', neither: '都不是' };
+    const crit = Object.prototype.hasOwnProperty.call(critZh, bd.critical_path) ? critZh[bd.critical_path] : (bd.critical_path || '—');
+    const sfuTxt = base.sfu_per_cycle == null ? 'SFU 未单独设置'
+      : (num(base.sfu_per_cycle) + ' SFU/周期 · ' + num(base.sfu_gops) + ' GOPS');
+    const bits = [
+      (r.model || '—') + ' · ' + (r.phase || '—'),
+      num(base.freq_ghz) + ' GHz',
+      num(base.vector_lanes) + ' lane · ' + num(base.vector_gops) + ' GOPS',
+      sfuTxt,
+      '关键路径 ' + crit,
+    ];
+    const phaseNote = vecPhaseNote(r.phases);
+    if (phaseNote) bits.push(phaseNote);
+    $('ins-vec-summary').textContent = bits.join(' · ');
+    put($('ins-vec-kpis'),
+      kpi('当前步时延', num(bd.step_ms) + ' ms', (r.phase || '—') + ' · 去掉向量 ' + num(bd.step_no_vec_ms) + ' ms'),
+      vecBoundCard(bd.bound),
+      kpi('主导算子族', vecFamLabel(bd.dominant_family), bd.dominant_family || '—'),
+      kpi('向量 ALU 开销', num(bd.vec_overhead_pct) + '%', bd.vec_critical ? '在关键路径上' : '不在关键路径上', bd.vec_critical ? 'warn' : ''),
+      kpi('SFU 开销', num(bd.sfu_overhead_pct) + '%',
+        (bd.sfu_critical ? '在关键路径上' : '不在关键路径上') + ' · 去掉 SFU ' + num(bd.step_no_sfu_ms) + ' ms',
+        bd.sfu_critical ? 'warn' : ''),
+      vecKneeCard('向量 ALU +5%', sz.vec_5pct, 'lane'),
+      vecKneeCard('向量 ALU +10%', sz.vec_10pct, 'lane'),
+      vecKneeCard('SFU +5%', sz.sfu_5pct, 'SFU/周期'),
+      vecKneeCard('SFU +10%', sz.sfu_10pct, 'SFU/周期'),
+      kpi('向量 ALU 地板', r.vec_floor_phase || '—', r.phases ? 'prefill / decode 中 +10% 拐点更大者' : '未比较另一阶段'),
+      kpi('SFU 地板', r.sfu_floor_phase || '—', r.phases ? 'prefill / decode 中 +10% 拐点更大者' : '未比较另一阶段'));
+    put($('ins-vec-tbl'), vecFamilyTable(bd));
+    put($('ins-vec-chart'), vecSweepChart(sz));
+    put($('ins-vec-sweep'), vecSweepTable(sz));
+    $('ins-vec-status').textContent = '完成 · ' + (r.model || '—') + ' · ' + (r.phase || '—') + staleTag(v0);
+    $('ins-vec-status').dataset.done = '1';
+  } catch (e) {
+    $('ins-vec-status').textContent = '错误：' + e.message;
+    $('ins-vec-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -3284,6 +3551,7 @@ async function init() {
   $('ins-sp-run').addEventListener('click', runInsightSpeech);
   $('ins-sps-run').addEventListener('click', runInsightSpeechStreams);
   $('ins-dp-run').addEventListener('click', runInsightDispatch);
+  $('ins-vec-run').addEventListener('click', runInsightVec);   // 0.529
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
