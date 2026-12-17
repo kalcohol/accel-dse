@@ -82,8 +82,7 @@ IMAGE_FULL = ("qwen-image-2.1-turbo", "qwen-image", "flux.2-klein-4b",
 GGML_PARTIAL = ("nemotron-3.5-bolt-74b-a9b-24gb",)   # 0.289
 # 0.363 Wan2.2-TI2V-5B: DiT matches the header; umT5 and Wan2.2-VAE are outside the catalog pipeline
 DIT_PARTIAL = ("wan2.2-ti2v-5b",)
-VISION_PARTIAL = ("step-5-preview", "step-5-preview-nvfp4", "qwen2.5-omni-7b", "qwen2.5-omni-3b", "qwen3-omni-30b-a3b",  # 0.345 Omni ViT stored only; 0.339 Omni-3B
-                  "qwen3-omni-30b-a3b-thinking", "qwen3-omni-30b-a3b-captioner",  # 0.360 Thinker-only; same ViT storage-only
+VISION_PARTIAL = ("step-5-preview", "step-5-preview-nvfp4", "qwen2.5-omni-7b", "qwen2.5-omni-3b",  # 0.520 Qwen3-Omni ViT is modeled; 0.339 Omni-3B stays stored
                   "kimi-audio-7b-instruct", "kimi-audio-7b",  # 0.360 base: same GLM-4-Voice tokenizer gap
                   "nemotron-3.5-super-vl-120b-a12b-nvfp4",
                   "nemotron-3.5-super-vl-120b-a12b-bf16", "nemotron-3.5-bolt-74b-a9b-bf16",   # 0.289 RADIO ≈ only

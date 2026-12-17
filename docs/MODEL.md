@@ -10375,3 +10375,9 @@ ROSA 不在这两个检查点里。TypeSafe Jev、Microsoft-Decision-1 仍没有
 0.480 登记的十个手写校验器不再各写一份 `_tag_*_swiglu_vectors`。它们是 `AllowRow.predicate`：`_pred_qwen35_moe`、`_pred_muse_swiglu`、`_pred_mixtral_swiglu`、`_pred_seed_swiglu`、`_pred_olmo3_swiglu`、`_pred_jais3_swiglu`、`_pred_ernievl_swiglu`、`_pred_minimax_swiglu`、`_pred_ernie300_swiglu`、`_pred_glm5_swiglu`。`_tag_product_cluster` 按 `TAG_ORDER` 只走这一张表。`kimi_situ` 和 Llama-3 仍是顺序槽，函数体不动。历史名字留作别名，测试仍按原来的拒绝文本调用。不新开 `vec_kind`，不新开 swiglu tagger，也不在 `ir.py` 里为新 kind 再抄一份 `elif`。
 
 块范数的 kind 判断也收进同一张表：`pre_norm_fp32`、`post_norm_fp32`、`fp32_final_norm`。`_rank_ops` 里 `L.vec_kind` 的字符串比较从 7 处降到 1 处（只剩 `kimi_situ`）。Whisper 解码器的 erf-GELU、`evo2_*`、未打标 MoE 和结构域路径不改。目录行不进前 60 条。指纹不重基线。
+
+## §385 Qwen3-Omni 视觉塔（0.520）
+
+三条 `qwen3_omni_moe` 都在前 60 行之外：`qwen3-omni-30b-a3b`、`qwen3-omni-30b-a3b-thinking`、`qwen3-omni-30b-a3b-captioner`。`thinker.visual` 不再只计存储。它是 `Qwen3OmniMoeVisionEncoder`，与 Qwen3-VL 的 deepstack ViT 同一套权重公式：Conv3d patch embed、位置表、27 个 pre-LN 块、一个 pre-shuffle merger、三个 post-shuffle deepstack merger（索引 8 / 16 / 24）。发布 JSON 省略 `num_position_embeddings`；配置类默认值和 `pos_embed.weight` 是 2304。ViT 是 538,631,408 个参数，等于 `qwen3-vl-30b-a3b` 的视觉塔。AuT 仍是 647,927,168。两者相加等于 `params_vision` 1,186,558,576，`extra` 为 0。
+
+图像处理器是 `Qwen2VLImageProcessor`（3136 .. 12,845,056，factor 32）。没有单独的视频预处理器文件。视频按 `Qwen2VLVideoProcessor` 逐帧缩放到 131,072 .. 786,432，再把帧数补到 temporal patch 的倍数。不走 Qwen3-VL 的整段像素预算。只有音频时不跑 ViT。`qwen2.5-omni-7b` 与 `qwen2.5-omni-3b` 的 Qwen2.5-VL 塔这一轮仍只计存储。

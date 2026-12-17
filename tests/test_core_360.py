@@ -33,8 +33,8 @@ ROWS = (
     ("distil-whisper-large-v3", 756_405_760, 636_968_960, 2, 1280, 51_866, "fp16", "asr", "Distil-Whisper", "full"),
     ("distil-whisper-large-v3.5", 756_405_760, 636_968_960, 2, 1280, 51_866, "fp32", "asr", "Distil-Whisper", "full"),
     ("step-audio-2-r1.1", 32_832_033_792, 654_999_808, 64, 5120, 158_720, "bf16", "asr", "Step-Audio-2", "full"),
-    ("qwen3-omni-30b-a3b-thinking", 30_532_646_912, 647_927_168, 48, 2048, 152_064, "bf16", "omni", "Qwen3-Omni", "partial"),
-    ("qwen3-omni-30b-a3b-captioner", 30_532_646_912, 647_927_168, 48, 2048, 152_064, "bf16", "omni", "Qwen3-Omni", "partial"),
+    ("qwen3-omni-30b-a3b-thinking", 30_532_646_912, 647_927_168, 48, 2048, 152_064, "bf16", "omni", "Qwen3-Omni", "full"),
+    ("qwen3-omni-30b-a3b-captioner", 30_532_646_912, 647_927_168, 48, 2048, 152_064, "bf16", "omni", "Qwen3-Omni", "full"),
     ("kimi-audio-7b", 9_735_124_992, 668_178_432, 34, 3584, 168_448, "bf16", "omni", "Kimi-Audio", "partial"),
 )
 NEW = tuple(r[0] for r in ROWS)
@@ -100,8 +100,10 @@ def test_same_shape_siblings_and_thinker_only():
 def ents_family():
     ents = {e["id"]: e for e in list_models()}
     assert ents["qwen3-omni-30b-a3b"]["family"] == "Qwen3-Omni"
-    assert all(len(get_model(i).coverage_reasons) == 1 and "thinker.visual" in get_model(i).coverage_reasons[0]
-               for i in ("qwen3-omni-30b-a3b-thinking", "qwen3-omni-30b-a3b-captioner"))
+    for i in ("qwen3-omni-30b-a3b-thinking", "qwen3-omni-30b-a3b-captioner"):
+        m = get_model(i)
+        assert m.coverage_reasons == () and m.vision.family == "qwen"
+        assert m.vision.extra == 0 and m.vision.approx == ""
     return True
 
 

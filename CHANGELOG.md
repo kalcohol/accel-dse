@@ -6,6 +6,23 @@
 
 
 
+## [0.520.0] — 2026-12-17
+
+### Qwen3-Omni 视觉塔与 AuT 一起入账
+
+`qwen3-omni-30b-a3b`（目录下标 246，`Qwen/Qwen3-Omni-30B-A3B-Instruct`）、`qwen3-omni-30b-a3b-thinking`（247，`Qwen/Qwen3-Omni-30B-A3B-Thinking`）、`qwen3-omni-30b-a3b-captioner`（248，`Qwen/Qwen3-Omni-30B-A3B-Captioner`）。三条都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。`domain` 仍是 `omni`。
+
+`thinker_config.vision_config` 的 `model_type` 是 `qwen3_omni_moe_vision_encoder`。几何与 Qwen3-VL-30B-A3B 的 ViT 相同：depth 27，hidden 1152，intermediate 4304，num_heads 16，out_hidden 2048，patch 16，temporal_patch 2，spatial_merge 2，`deepstack_visual_indexes` 是 `[8, 16, 24]`，`hidden_act` 是 `gelu_pytorch_tanh`。三份发布 JSON 都省略了 `num_position_embeddings`。配置类默认值是 2304，`pos_embed.weight` 是 `[2304, 1152]`。键若出现，则按发布值计。
+
+`thinker.visual` 是 351 个 bf16 张量、538,631,408 个参数：Conv3d patch embed 1,770,624，位置表 2,654,208，27 个 pre-LN 块（qkv、proj、fc1、fc2，以及两处 LayerNorm），一个 pre-shuffle merger（LN 2,304 + Linear 30,677,504），三个 post-shuffle deepstack merger（每个 LN 9,216 + 同样两个 Linear）。公式与现有 Qwen3-VL 塔相同，也等于 `qwen3-vl-30b-a3b` 的 `vision.params`。AuT 仍是 647,927,168。两者相加等于发布的 `params_vision` 1,186,558,576。`VisionSpec.extra` 从 538,631,408 降到 0。权重只存一份，不把 AuT 再加一次。`approx` 清空，覆盖从 partial 变成 full。
+
+图像走 `preprocessor_config.json` 里的 `Qwen2VLImageProcessor`：min_pixels 3136，max_pixels 12,845,056，factor 32。仓库没有 `video_preprocessor_config.json`。`AutoVideoProcessor` 落到 `Qwen2VLVideoProcessor`，`Qwen3OmniMoeProcessor` 再把视频 size 覆盖成逐帧 shortest 131,072、longest 786,432。末帧重复到 `temporal_patch_size` 的倍数，`grid_t` 是补齐后的帧数除以 2。不使用 Qwen3-VL 的整段像素预算。
+
+只有音频时跑 AuT，图像为 0 不跑 ViT。有图像或视频时跑 ViT 和 deepstack。两者同时给出时算子相加。`qwen2.5-omni-7b` 与 `qwen2.5-omni-3b` 仍是只计存储的 Qwen2.5-VL ViT，这一轮不改。
+
+`vec_kind`、`RULES`、`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 5 条。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
+
 ## [0.519.0] — 2026-12-17
 
 ### Qwen3-Coder-Next-FP8 按两条已有规则入账
