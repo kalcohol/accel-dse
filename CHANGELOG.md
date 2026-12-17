@@ -6,6 +6,49 @@
 
 
 
+## [0.536.0] — 2026-12-17
+
+### GLM-4 MoE `glm4_moe` 审计：前 60 行之外没有新的可入账行
+
+这一轮按 0.528、0.530、0.532、0.534 的 Phase C 规则，把目录和 `vector_rules.py` 里每一条 `glm4_moe` / `Glm4Moe*` 都对过发布 JSON、`ffn.kind`、共享专家、分组路由、`act_fmt`、MTP 和现有绑定。
+
+官方顶层 `Glm4MoeForCausalLM`（`model_type` 是 `glm4_moe`，`hidden_act` 是 `silu`）一共五行。发布目录里没有第六份 `glm4_moe` JSON，也没有嵌在 `text_config` 里的 `glm4_moe`。
+
+- `glm-4.5`（下标 16，`zai-org/GLM-4.5`，官方 BF16，合并进 `glm-4.6`，`listed` 为假）
+- `glm-4.5-air`（17，`zai-org/GLM-4.5-Air`，官方 BF16）
+- `glm-4.6`（18，`zai-org/GLM-4.6`，官方 BF16）
+- `glm-4.7`（385，`zai-org/GLM-4.7`，0.518 已入账）
+- `glm-4.7-fp8`（386，`zai-org/GLM-4.7-FP8`，0.518 已入账）
+
+`glm-4.7-flash`（330，`zai-org/GLM-4.7-Flash`）是 `Glm4MoeLiteForCausalLM`，`model_type` 是 `glm4_moe_lite`，0.521 已入账。不是顶层 `Glm4MoeForCausalLM`。
+
+前三行都在前 60 行里。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。这三行没有量化配置，没有视觉塔。稠密 MLP、路由专家、共享专家的权重都是 bf16，`act_fmt` 是 bf16，和 GEMM 激活对齐。router 上少量 fp32 是 `e_score_correction_bias`，和已经入账的 GLM-4.7 一样，不是被忽略后仍留在 bf16 的专家块。`n_group` 和 `topk_group` 都是 1，所以 `groups` 是空的，路由不受分组限制。共享专家是一份 SwiGLU，宽等于 `moe_intermediate_size`，没有 `shared_expert_gate`。
+
+和这个形状匹配的已有规则是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`，和 GLM-4.7 相同。没有分组，所以不用 `routed_gated_silu_product`。有共享专家，所以 `routed_plain_silu_product` 会失败。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家和一份共享专家，不会把两条路由规则叠在一起。
+
+如果打上这三条规则，主栈相乘宽度是：
+
+- `glm-4.5` 和 `glm-4.6`：3 层稠密宽 12288，89 层 MoE（top-8，专家宽 1536，一份共享专家宽 1536）。`3 * 12288 + 89 * (8 + 1) * 1536 = 1,267,200`。一层 MTP 不打标。
+- `glm-4.5-air`：1 层稠密宽 10944，45 层 MoE（top-8，128 个专家，专家宽 1408，一份共享专家宽 1408）。`1 * 10944 + 45 * (8 + 1) * 1408 = 581,184`。一层 MTP 不打标。
+
+这三行留在前 60 行里。给前 60 行加上 `mlp_mul` 会改 stage 和 pipe 指纹。本轮不绑。`vec_kind` 和 `product_rule` 保持空，主栈和 MTP 的 `product_rules` 保持 `()`。`glm-4.5` 还合并进 `glm-4.6`，不能再单列进 `UNBOUND_MULTI_PRODUCT_RULES`。
+
+本轮新绑定的行：无。N 是 0。
+
+已经入账、这一轮不改的行：
+
+- `glm-4.7` 和 `glm-4.7-fp8` 的值仍是上面那个三元组，主栈宽度仍是 `1,267,200`。FP8 是 compressed-tensors W8A8。`mlp`、`expert`、`shared_expert` 的权重是 fp8，`act_fmt` 是 fp8，`mlp_mul` 跟它走。`ignore` 名单是 norm、bias 和 router，不是把专家 GEMM 留在 bf16。router、embedding、lm_head 仍是 bf16。这是 0.518 已经接受的形状，不是本轮要排除的混精行。
+- `glm-4.7-flash` 的值仍是同一个三元组。主栈宽度仍是 `1 * 10240 + 46 * (4 + 1) * 1536 = 363,520`。
+
+不是 `glm4_moe`、因此不进这张表的行：
+
+- `glm-5`、`glm-5.2`、`glm-5.1`、`glm-5.1-fp8`、`glm-5.3`、`atria-dawn`、`atria-dawn-fp8` 是 `GlmMoeDsaForCausalLM`（`glm_moe_dsa`），已经在 `glm5_swiglu` allow row 上。allow row 不能再进 `UNBOUND_MULTI_PRODUCT_RULES`。
+- `glm-5.3-flash` 是带视觉塔的 `Glm5NextForConditionalGeneration`（`glm5_next`），文本 `model_type` 是 `glm5_next_text`，不是 `glm4_moe`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 25 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.535.0] — 2026-12-17
 
 ### 多芯片并行（TP / PP / EP）与片间带宽
