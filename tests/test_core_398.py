@@ -125,19 +125,21 @@ def test_longcat_flash_mtp_pads_v_in_the_draft_cache():
     cfg["mla_scale_q_lora"] = False
     cfg["mla_scale_kv_lora"] = False
     cfg["routed_scaling_factor"] = 1.0
-    alt = from_release(m.id, m.hf_id, rel, cfg)
-    assert alt.param_check()["rel_err"] == 0.0
-    assert alt.params() == m.params() and alt.mtp_params() == m.mtp_params()
-    assert alt.mtp_layers[0].core.v_dim == QK and alt.layers[0].core.v_dim == V
-    assert _sig(_mtp_ops(alt, ph, Shard())) == _sig(ops)
-    assert _sig(build_rank_ops(alt, 0, ph, Shard())) == _sig(main_ops)
+    try:
+        from_release(m.id, m.hf_id, rel, cfg)
+    except ValueError as exc:
+        assert str(exc) == "longcat flash config is not the published row"
+    else:
+        raise AssertionError("a perturbed LongCat-Flash config was accepted")
 
     cleared = copy.deepcopy(rel)
     cleared["params_mtp"] = 0
-    bare = from_release(m.id, m.hf_id, cleared, cleared["config"])
-    assert bare.mtp_layers == () and bare.mtp_extra_params == 0
-    assert bare.params() == m.params() and bare.mtp_params() == 0
-    assert _mtp_ops(bare, ph, Shard()) == []
+    try:
+        from_release(m.id, m.hf_id, cleared, cleared["config"])
+    except ValueError as exc:
+        assert str(exc) == "longcat flash mtp is not one layer"
+    else:
+        raise AssertionError("a release without MTP weights was accepted")
 
     kept = copy.deepcopy(rel)
     kept.pop("params_mtp")
@@ -146,8 +148,12 @@ def test_longcat_flash_mtp_pads_v_in_the_draft_cache():
 
     ident = copy.deepcopy(rel["config"])
     ident["zero_expert_type"] = None
-    same = from_release(m.id, m.hf_id, rel, ident)
-    assert same.params() == m.params() and same.layers[0].ffn.zero_experts == 256
+    try:
+        from_release(m.id, m.hf_id, rel, ident)
+    except ValueError as exc:
+        assert "identity" in str(exc)
+    else:
+        raise AssertionError("zero_expert_type None was accepted")
     bad = copy.deepcopy(rel["config"])
     bad["zero_expert_type"] = "copy"
     try:

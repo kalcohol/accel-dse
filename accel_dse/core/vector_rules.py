@@ -751,6 +751,31 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "ernie-4.5-21b-a3b-pt": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "ernie-4.5-21b-a3b-base-pt": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "ernie-4.5-21b-a3b-thinking": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.534: official Meituan LongCat-Flash BF16 text rows
+    # (LongcatFlashForCausalLM, class model_type longcat_flash). The
+    # published JSON omits model_type and hidden_act. The class default
+    # activation is silu. Each of 28 blocks is one MoE sublayer and one
+    # dense SwiGLU of width ffn_hidden_size. The dense-kind SwiGLU is
+    # dense_silu_product. Routed experts are gated SwiGLU. Identity
+    # zero-experts and the parallel dense width on the MoE sublayer make
+    # routed_plain and routed_shared_one fail. There is no shared expert
+    # and no group routing, so the routed rule is routed_gated_silu_product.
+    # Expected routed hits per token are top_k * n_routed / (n_routed + zero)
+    # = 12 * 512 / 768 = 8. Width is 28 * 12288 + 28 * 8 * 2048 = 802,816.
+    # The parallel dense SiLU on the MoE sublayer stays the historical act
+    # and is not an mlp_mul. Identity zero-experts are copies, not a product.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. ir.py bills dense_silu_product only when
+    # ffn.kind is dense, and the routed rule only when ffn.kind is moe.
+    # Each row ships one MTP dense SwiGLU and it stays untagged.
+    # The rows stay outside the front 60 (indices 105 and 106).
+    # Chat-FP8 and Thinking-FP8 are the same class but mixed blocks: ignored
+    # expert and dense GEMMs stay bf16 while mlp_mul would follow act_fmt
+    # fp8, so they stay off. Lite is longcat_flash_ngram. Thinking-2601,
+    # Prover, and Thinking-2601-FP8 are LongcatCausalLM (model_type longcat).
+    # Omni and Omni-FP8 are a separate tower family.
+    "longcat-flash-chat": (RULE_DENSE, RULE_ROUTED_GATED),
+    "longcat-flash-thinking": (RULE_DENSE, RULE_ROUTED_GATED),
 }
 
 
