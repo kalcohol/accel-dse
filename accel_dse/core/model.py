@@ -13511,6 +13511,21 @@ _GLM47_FLASH_NOPE = 192
 _GLM47_FLASH_ROPE = 64
 _GLM47_FLASH_VD = 256
 
+# 0.523: Hunyuan-A13B-Instruct only. Official BF16 hunyuan_v1_moe. The row
+# stays outside the front 60. All 32 layers are MoE with one shared SwiGLU
+# and no shared_expert_gate, so the two shared-one rules are enough.
+# There is no dense layer and no MTP. hunyuanvideo stays off.
+_HUNYUAN_A13B = "hunyuan-a13b-instruct"
+_HUNYUAN_A13B_RULES = (_RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_HUNYUAN_A13B_H = 4096
+_HUNYUAN_A13B_DEPTH = 32
+_HUNYUAN_A13B_INNER = 3072
+_HUNYUAN_A13B_EXP = 64
+_HUNYUAN_A13B_TOPK = 8
+_HUNYUAN_A13B_HEADS = 32
+_HUNYUAN_A13B_KV = 8
+_HUNYUAN_A13B_HD = 128
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13559,6 +13574,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "glm 4.7 flash multi product rules are not dense routed and shared silu")
         return _bill_glm47_flash_product(spec, c)
+    if spec.id == _HUNYUAN_A13B:
+        if rules != _HUNYUAN_A13B_RULES:
+            raise RuntimeError(
+                "hunyuan a13b multi product rules are not routed and shared silu")
+        return _bill_hunyuan_a13b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -14114,6 +14134,145 @@ def _bill_glm47_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+def _hunyuan_seq(v: object) -> tuple[int, ...] | None:
+    """Per-layer Hunyuan list as a tuple, or None when it is not a list."""
+    if isinstance(v, (list, tuple)) and all(isinstance(x, int) and not isinstance(x, bool) for x in v):
+        return tuple(v)
+    return None
+
+
+def _hunyuan_a13b_release_config(c: dict) -> None:
+    """Refuse a Hunyuan-A13B config that is not the published BF16 row.
+
+    The catalog id is checked by the caller. This function only looks at
+    the config dict, so it can run before ``_builder`` and keep a wrong
+    ``model_type`` from falling into ``_build_std``.
+    """
+    if c.get("model_type") != "hunyuan_v1_moe":
+        raise ValueError("hunyuan a13b model_type is not hunyuan_v1_moe")
+    if c.get("architectures") != ["HunYuanMoEV1ForCausalLM"]:
+        raise ValueError("hunyuan a13b architecture is not HunYuanMoEV1ForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("hunyuan a13b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("hunyuan a13b swiglu_limit is set")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError("hunyuan a13b dtype is not bfloat16")
+    if (c.get("moe_layer_num_skipped") != 0 or c.get("dense_list") != [_HUNYUAN_A13B_H, 0]
+            or c.get("first_k_dense_replace") not in (None, 0)
+            or c.get("mlp_only_layers") not in (None, [])):
+        raise ValueError("hunyuan a13b dense layer is set")
+    if (c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+            c.get("num_experts"), _hunyuan_seq(c.get("moe_topk")),
+            _hunyuan_seq(c.get("moe_intermediate_size")),
+            _hunyuan_seq(c.get("num_shared_expert"))) != (
+                _HUNYUAN_A13B_H, _HUNYUAN_A13B_DEPTH, _HUNYUAN_A13B_INNER, _HUNYUAN_A13B_EXP,
+                (_HUNYUAN_A13B_TOPK,) * _HUNYUAN_A13B_DEPTH,
+                (_HUNYUAN_A13B_INNER,) * _HUNYUAN_A13B_DEPTH,
+                (1,) * _HUNYUAN_A13B_DEPTH):
+        raise ValueError("hunyuan a13b moe geometry is not the published row")
+    if c.get("use_mixed_mlp_moe") is not True:
+        raise ValueError("hunyuan a13b shared expert is not the published row")
+    if (c.get("num_attention_heads"), c.get("num_key_value_heads"),
+            c.get("head_dim"), c.get("attention_head_dim")) != (
+                _HUNYUAN_A13B_HEADS, _HUNYUAN_A13B_KV, _HUNYUAN_A13B_HD, _HUNYUAN_A13B_HD):
+        raise ValueError("hunyuan a13b attention is not the published row")
+    if (c.get("use_qk_norm") is not True or c.get("use_cla") is not False
+            or c.get("use_mla") is not False):
+        raise ValueError("hunyuan a13b attention is not the published row")
+    if (c.get("norm_topk_prob") is not True or c.get("routed_scaling_factor") != 1.0
+            or c.get("group_limited_greedy") is not False
+            or c.get("n_group") is not None or c.get("topk_group") is not None
+            or c.get("moe_drop_tokens") is not False
+            or c.get("moe_random_routing_dropped_token") is not False):
+        raise ValueError("hunyuan a13b router is not the published row")
+    if c.get("quantization_config") is not None:
+        raise ValueError("hunyuan a13b quantization_config is set")
+
+
+def _bill_hunyuan_a13b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.523: bill published Hunyuan-A13B silu(gate)*up on both MoE sites.
+
+    HunYuanMLP is down(silu(gate) * up) on every routed expert and on the
+    one shared expert. MoE linears are router, shared_gate_up, and
+    shared_down. There is no shared_expert_gate. hidden_act is silu. The
+    class does not upcast the product. Routed SiLU stays expert_act and
+    moves before expert.down. Shared SiLU stays unbilled. Each site inserts
+    mlp_mul. Routed width is tokens * 8 * 3072. Shared width is
+    tokens * 3072. Thirty-two layers make 32 * (8 + 1) * 3072 = 884,736
+    elements per token. Every layer is this MoE. There is no dense layer.
+
+    vec_kind stays empty. product_rule stays empty. product_rules is
+    routed_shared_one_silu_product and shared_one_silu_product. There is
+    no MTP. The published row is BF16, so act_fmt is bf16 and mlp_mul
+    follows it. expert_act stays bf16. The router stays fp32. GEMM names,
+    shapes, and FLOPs stay as released. The row stays outside the front
+    60. hunyuanvideo is a video DiT and is not this id.
+    """
+    if spec.id != _HUNYUAN_A13B:
+        raise ValueError("hunyuan a13b id is not the published row")
+    _hunyuan_a13b_release_config(c)
+    if spec.quantized_release:
+        raise ValueError("hunyuan a13b quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+            or spec.fmt("mlp").fmt != "bf16" or spec.fmt("expert").fmt != "bf16"
+            or spec.fmt("shared_expert").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+            or spec.fmt("router").fmt != "fp32" or spec.fmt("embed").fmt != "bf16"):
+        raise ValueError("hunyuan a13b dtype is not bfloat16")
+    if (len(spec.layers) != _HUNYUAN_A13B_DEPTH or spec.hidden != _HUNYUAN_A13B_H
+            or spec.n_layers != _HUNYUAN_A13B_DEPTH):
+        raise ValueError("hunyuan a13b moe geometry is not the published row")
+    if spec.mtp_layers:
+        raise ValueError("hunyuan a13b mtp is set")
+    if spec.vec_kind or any(L.vec_kind or L.product_rule or L.product_rules for L in spec.layers):
+        raise ValueError("hunyuan a13b vec_kind is already set")
+    h = _HUNYUAN_A13B_H
+    hd = _HUNYUAN_A13B_HD
+    for L in spec.layers:
+        core = L.core
+        if (core.kind != "gqa" or core.n_q != _HUNYUAN_A13B_HEADS or core.n_kv != _HUNYUAN_A13B_KV
+                or core.qk_dim != hd or core.v_dim != hd or core.kv_lora or core.lin):
+            raise ValueError("hunyuan a13b attention is not the published row")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("hunyuan a13b attention is not the published row")
+        q, k, v, o = L.attn_linears
+        if (q.k != h or q.n != _HUNYUAN_A13B_HEADS * hd or k.n != _HUNYUAN_A13B_KV * hd
+                or v.n != _HUNYUAN_A13B_KV * hd or o.k != _HUNYUAN_A13B_HEADS * hd or o.n != h):
+            raise ValueError("hunyuan a13b attention is not the published row")
+        if L.misc_params != 2 * h + 2 * hd:
+            raise ValueError("hunyuan a13b attention is not the published row")
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != _HUNYUAN_A13B_EXP
+                or f.top_k != _HUNYUAN_A13B_TOPK or f.d_expert != _HUNYUAN_A13B_INNER
+                or f.n_shared != 1 or f.d_shared != _HUNYUAN_A13B_INNER or f.latent
+                or f.n_experts_b or f.d_expert_b or f.zero_experts or f.groups
+                or f.expert_role):
+            raise ValueError("hunyuan a13b expert is not swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+            raise ValueError("hunyuan a13b expert is not swiglu")
+        router, shared_up, shared_down = L.ffn_linears
+        if (router.k != h or router.n != _HUNYUAN_A13B_EXP or router.split != "rep"
+                or shared_up.k != h or shared_up.n != 2 * _HUNYUAN_A13B_INNER
+                or shared_up.split != "col"
+                or shared_down.k != _HUNYUAN_A13B_INNER or shared_down.n != h
+                or shared_down.split != "row"):
+            raise ValueError("hunyuan a13b expert is not swiglu")
+    note = (
+        "0.523: Hunyuan-A13B-Instruct is down(silu(gate) * up) on the routed "
+        "experts and the one shared expert. The shared expert has no "
+        "shared_expert_gate. Routed SiLU stays expert_act. Shared SiLU stays "
+        "unbilled. Each site inserts mlp_mul. a_fmt follows act_fmt. "
+        "expert_act stays bf16. The router stays fp32. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is routed_shared_one_silu_product and "
+        "shared_one_silu_product on every main layer. "
+        "There is no dense layer and no MTP. "
+        "The row stays outside the front 60. hunyuanvideo stays unbound."
+    )
+    layers = tuple(replace(L, product_rules=_HUNYUAN_A13B_RULES) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -14240,6 +14399,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
             raise ValueError(f"no release metadata for {hf_id}; run scripts/fetch_hf_release.py")
         return _from_d1_omni(model_id, hf_id, cfg, rel)
     c = _tc(cfg)
+    # 0.523: refuse a perturbed Hunyuan-A13B release before another builder
+    # sees list-valued moe_topk / moe_intermediate_size and raises TypeError.
+    if model_id == _HUNYUAN_A13B:
+        _hunyuan_a13b_release_config(c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

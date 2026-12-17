@@ -101,7 +101,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.522.0"
+    assert __version__ == "0.523.0"
     assert WIDTH == 363_520
     assert WIDTH == 10_240 + 353_280
     ids = [e["id"] for e in entries()]
@@ -112,8 +112,8 @@ def test_version_catalog_and_tables():
     assert ids.index("glm-4.5") == 16 and ids.index("glm-4.5") < 60
     assert ids.index("glm-4.6") == 18 and ids.index("glm-4.6") < 60
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 6
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 7
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID, "hunyuan-a13b-instruct"}
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["glm-4.7"] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["glm-4.7-fp8"] == _RULES

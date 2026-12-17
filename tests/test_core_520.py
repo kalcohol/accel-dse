@@ -3,7 +3,7 @@
 The three qwen3_omni_moe rows stay outside the front 60. 0.522 models
 qwen2_5_omni on the same pattern; this file no longer treats it as storage-only.
 vec_kind, RULES, and the product tables do not move.
-0.521 adds glm-4.7-flash, so the live multi table is 6.
+0.523 adds hunyuan-a13b-instruct, so the live multi table is 7.
 """
 from __future__ import annotations
 
@@ -114,12 +114,12 @@ def _raises(hf: str, cfg: dict, needle: str) -> None:
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.522.0"
+    assert __version__ == "0.523.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 6
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 7
     assert set(vr.RULES) == _RULES
     assert vr.FROZEN_PRODUCT_KINDS == _KINDS
     for mid, _hf, idx in OMNI:
