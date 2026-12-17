@@ -6,6 +6,53 @@
 
 
 
+## [0.513.0] — 2026-12-17
+
+### LFM2.5-230M 按发布的稠密 SwiGLU 相乘入账
+
+`LiquidAI/LFM2.5-230M`（目录第 134 行，`entries()` 下标 133，前 60 行之外）。`model_type` 是 `lfm2`，`architectures` 是 `Lfm2ForCausalLM`，`transformers_version` 是 `5.2.0`。仓库不带 modeling 文件。核对的是 transformers `modeling_lfm2.py` 的 `Lfm2MLP.forward`。发布配置标明的 v5.2.0 和当前 main 的函数体相同：`return self.w2(F.silu(self.w1(x)) * self.w3(x))`。三个线性层写死 `bias=False`。`F.silu` 是 `x * sigmoid(x)`。乘积本身不上转，没有 clamp，也没有缩放。类不读 `hidden_act`，前向也不按 `block_use_swiglu` 分支。发布值 `block_use_swiglu` 是 true。`block_auto_adjust_ff_dim` 是 false。`Lfm2Config.__init__` 把 `intermediate_size` 收成 `kwargs.get("block_ff_dim", intermediate_size)`。发布配置里 `block_ff_dim` 和 `intermediate_size` 都是 2560，所以两条来源是同一个数。标志是 false，GEMM 宽就是 2560，不是 `int(2 * 2560 / 3) = 1706` 再乘 `block_ffn_dim_multiplier = 1.0`、按 `block_multiple_of = 256` 向上取整得到的 1792，也不是融合 `gate_up` 的行数。`Lfm2DecoderLayer` 固定构造 `Lfm2MLP`，不读 `block__name_mlp`。发布值是 `parallel_mlp_merged`。`block_ffn_te_autocast`、`ffn_te_autocast`、`block_ffn_use_quantized_params`、`ffn_use_quantized_params` 都是 false。`Lfm2MLP.forward` 不读这些键，也不读 `block_sequence_parallel_norm_across_tp` / `sequence_parallel_norm_across_tp`（发布值同样是 false），所以它们不给乘积加升精度、clamp 或缩放。配置里没有 `hidden_act`。14 层都用这一份 MLP：8 层短卷积，6 层 GQA。宽度 `14 * 2560 = 35,840`。`hidden_size` 是 1024，注意力头 16 / 8。配置没有 `head_dim`，所以 head 是 `1024 / 16 = 64`。q 宽是 `16 * 64 = 1024`，等于 hidden。k / v 宽是 `8 * 64 = 512`。`dtype` 是 `bfloat16`，配置里没有 `torch_dtype`。`tie_embedding` 和 `tie_word_embeddings` 都是 true。`Lfm2Config` 在两个键都在时取 `tie_embedding`。没有单独的 `lm_head`。`norm_eps` 和 `block_norm_eps` 都是 1e-5。`rope_parameters` 是 `{rope_theta: 1000000.0, rope_type: default}`。没有顶层 `rope_theta`，没有 `rope_scaling`。`layer_types` 是发布的 8 个 `conv` 加 6 个 `full_attention`。`conv_L_cache` 是 3，`conv_bias` 是 false，`conv_dim` 与 `block_dim` 都是 1024。没有专家键，没有 `num_dense_layers`，没有 `sliding_window`，没有 MTP，没有视觉塔。词表 65536，bos 1，eos 7，pad 0，`max_position_embeddings` 是 128000，`use_cache` 是 true，`use_pos_enc` 是 true，`initializer_range` 是 0.02。没有量化，没有 FP8 孪生。`params()` 是 229,693,184，相对误差 0。发布 `bytes_llm` 与 `bytes_total` 都是 459,386,368 字节（0.427837 GiB）。`n_tensors` 是 132。`evaluate` 的 `stored_w` 是 459,384,320 字节（0.427835 GiB），比 `bytes_llm` 少 2,048 字节，正好是最后一份 RMSNorm（hidden 1024，bf16）。块范数已经在 `misc_params` 里。打标前后 `stored_w` 相同。
+
+`vec_kind` 保持空。`UNBOUND_PRODUCT_RULES["lfm2.5-230m"]` 是已有的 `dense_silu_product`。表从 38 条到 39 条。不新增 `vec_kind`，也不新增 `product_rule`。目录里没有另一行的主栈相乘宽度是 35,840，所以没有同宽克隆要留在表外。`glm-4.5` / `glm-4.6` 的 Phase C 与 `glm5_swiglu` 不动。
+
+#### 入账
+
+主栈 14 层各加一个 `mlp_mul`。SiLU 仍叫 `act`，挪到 `mlp.down` 前面。`mlp_mul` 的 `vec` 是 `tokens * 2560`，`sfu` 是 0，FLOPs 是 0，`a_fmt` 跟 `act` 的 `a_fmt`。`mlp.gate_up`、`mlp.down` 的名字、形状、FLOPs 不变。顺序是 `mlp.gate_up`、`act`、`mlp_mul`、`mlp.down`。未打标时是 `mlp.gate_up`、`mlp.down`、`act`。卷积层和全注意力层都是这个顺序。向量差等于 `mlp_mul.vec`，SFU 差是 0。prompt 4096、batch 1 时每层向量差是 `4096 * 2560`，14 层合计等于宽度 35,840。块 RMSNorm 仍是每个 token 一次 rsqrt，`a_fmt` 仍是 bf16。`Lfm2RMSNorm` 在类里升到 fp32，这次不改历史账单。注意力层的 q / k RMSNorm 也是 `Lfm2RMSNorm(head_dim)`，权重已经在 `misc_params`（`2 * 64`）里，这次不发出 `q_rms` / `k_rms`。短卷积的 `B*x` 和 `C*y` 仍在原来的 `state_update` 上，打标不改它的 `vec`。卷积缓存下标的 `clamp` 不是这次乘积。RoPE 的频率乘法升到 float，仍走原来的 `rope`。softmax 在 fp32 里算完再转回，仍走原来的 `softmax`。没有注意力输出门。发布的注意力是四份线性层。现有 IR 在 `FUSE_QKV` 下把 q / k / v 收成 `attn.qkv`，o 仍是 `attn.o`。打标不改这些 GEMM。q 宽等于 hidden。TP 2 / 4 / 8 时 `mlp_mul.vec` 与 `mlp.down` 的 K 按卡均分（2560 能被 8 整除）。请求级 `("act", "fp8")` 把 `act` 和 `mlp_mul` 的 `a_fmt` 改成 fp8，权重仍是 bf16，norm 仍是 bf16。`product_rule` 只写在主栈层上。
+
+门：id 必须是 `lfm2.5-230m`，规则必须是 `dense_silu_product`。`model_type`、架构、`transformers_version`、`block_use_swiglu`、`block_auto_adjust_ff_dim` 为 false、`block_ff_dim` 与 `intermediate_size` 都是 2560 且彼此相等、`block_multiple_of`、`block_ffn_dim_multiplier`、`block__name_mlp` 是 `parallel_mlp_merged`、四条 autocast / 量化参数键都是 false、两条 sequence-parallel norm 键都是 false、层型、几何、卷积核、`rope_parameters`、词表、格式（act / mlp / attn / embed / lm_head / kv 都是 bf16）、`dtype`、`vec_kind` 为空、没有 MTP、没有视觉塔、`readout_rows` 是 0、没有 sage 标记、没有 `jev_prompt_attention`、没有注意力输出门、8 层短卷积加 6 层因果 GQA、q 宽等于 hidden、每层都是稠密门控且 `gate_up` 后接 `down`。配置键必须是发布的那一组。`block_use_swiglu` 这个键名里含有 `swiglu`，门只拒绝除此之外的 swiglu / clamp 键。任一不符就拒绝，发布行保持未打标。
+
+#### 默认窗口
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。映射 `os` 与 `reconf`。默认内存是 LPDDR（`lpddr5x_4x64_8533_16g`，64 GiB）。HBM3E 用 `hbm3e_4s_8h24g_9200`（96 GiB，4 组 24 GiB）。H100-like 用默认 HBM3（`hbm3_5s_8h16g_5234`，80 GiB），映射 `reconf`，预填充 8192。元素时间按全部暴露在关键路径上：预填充 batch 1、prompt 4096 是 `4096 * 35840 / (3584 * 1e9) = 0.000040960000` 秒；batch 2 是两倍 `0.000081920000` 秒；单 token 是 `0.000000010000` 秒；H100-like 8192 是 `8192 * 35840 / (16384 * 1.83e9) = 0.000009792350` 秒。这一行是稠密 GEMM，预填充增量与元素时间逐位相同，TP 也按卡均分。HBM3E `os` 的解码也落在 MAC 上，增量同样露出来。LPDDR 解码和 HBM3E `reconf` 解码仍是 DRAM，增量是 0。
+
+实测（打标减未打标，`tick`）：
+
+- LPDDR `os` 预填充 batch 1：0.018081583518 → 0.018122543518，差 0.000040960000，MAC / MAC，都放得下。`round(tick, 1)` 都是 0.0。
+- LPDDR `os` 预填充 batch 2：0.035048067942 → 0.035129987942，差 0.000081920000。`round` 都是 0.0。
+- LPDDR `os` 解码 batch 1 与 batch 2：逐位相同（DRAM 绑定），差 0。分别是 0.002327242643 与 0.002591104153。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 1：0.017636747528 → 0.017677707528，差 0.000040960000。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 2：0.034561815056 → 0.034643735056，差 0.000081920000。`round` 都是 0.0。
+- HBM3E `os` 解码 batch 1：0.000299491819 → 0.000299501819，差 0.000000010000，MAC / MAC。六位小数从 0.000299 变成 0.000300。`round` 都是 0.0。
+- HBM3E `os` 解码 batch 2：0.000338772448 → 0.000338792448，差 0.000000020000，MAC / MAC。六位小数都是 0.000339。`round` 都是 0.0。
+- LPDDR `reconf` 预填充 batch 1：0.016925330111 → 0.016966290111，差 0.000040960000。`round` 都是 0.0。
+- LPDDR `reconf` 预填充 batch 2：0.033038630843 → 0.033120550843，差 0.000081920000。`round` 都是 0.0。
+- LPDDR `reconf` 解码 batch 1 与 batch 2：逐位相同。分别是 0.002326723940 与 0.002590585604。
+- HBM3E `reconf` 预填充 batch 1：0.016433616092 → 0.016474576092，差 0.000040960000。`round` 都是 0.0。
+- HBM3E `reconf` 预填充 batch 2：0.032505504192 → 0.032587424192，差 0.000081920000。`round` 都是 0.0。
+- HBM3E `reconf` 解码 batch 1 与 batch 2：逐位相同（DRAM）。分别是 0.000134998003 与 0.000150345557。六位小数都是 0.000135 与 0.000150。
+- HBM3E `os` 预填充 batch 1、TP 1 / 2 / 4 / 8 的增量按卡均分：0.000040960000、0.000020480000、0.000010240000、0.000005120000。`round` 都是 0.0，打标前后不变。
+- H100-like、默认 HBM3、`reconf`、预填充 8192：0.003785443751 → 0.003795236101，差 0.000009792350。`round` 都是 0.0。
+- 请求级 fp8、LPDDR `os` 预填充 batch 1：差仍是 0.000040960000。权重 `stored_w` 不变。
+
+这一笔没有 0.1 秒改档。HBM3E `os` 解码 batch 1 的六位小数从 0.000299 变成 0.000300，`round(tick, 1)` 仍是 0.0。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。目录仍是 388 行，前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。不重排、不重基线。
+
+#### 不改
+
+不改 GEMM 名字和 FLOPs。不改 `vec_kind`。没有同宽克隆可写进 `UNBOUND_PRODUCT_RULES`。不改 `glm-4.5` / `glm-4.6`。不改 `README.md` / `README.en.md`。
+
+#### 未纳入
+
+目录里没有同宽行。`Lfm2RMSNorm` 的 fp32 归约、注意力 q / k RMSNorm、短卷积的两次逐元素门控、RoPE 里的 float 转换、softmax 的 fp32，仍走原来的算子，不折进 `mlp_mul`。卷积缓存下标的 `clamp` 不是乘积里的 clamp。`block__name_mlp` 与四条 false 的 autocast / 量化参数键不改变 `Lfm2MLP.forward`，门仍要求它们保持发布值。`glm-4.5` / `glm-4.6` 仍是三条既有规则，不是 `glm5_swiglu`。
+
 ## [0.512.0] — 2026-12-17
 
 ### LFM2.5-350M 按发布的稠密 SwiGLU 相乘入账
