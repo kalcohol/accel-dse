@@ -690,6 +690,21 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "lfm2.5-24b-a2b": (RULE_DENSE, RULE_ROUTED_PLAIN),
     "lfm2.5-24b-a2b-fp8": (RULE_DENSE, RULE_ROUTED_PLAIN),
     "lfm2.5-8b-a1b": (RULE_DENSE, RULE_ROUTED_PLAIN),
+    # 0.528: official Tencent hy_v3 rows (HYV3ForCausalLM). Dense MLP,
+    # routed experts, and the one shared expert are down(silu(gate) * up).
+    # MoE linears are router, shared_gate_up, shared_down. There is no
+    # shared_expert_gate. expert_hidden_dim is the expert width.
+    # Hy-Memory: 1 * 6912 + 47 * (8 + 1) * 768 = 331,776.
+    # Hy3: 1 * 13312 + 79 * (8 + 1) * 1536 = 1,105,408.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and
+    # the two MoE rules only when ffn.kind is moe. Hy3 has one MTP layer
+    # and it stays untagged. Hy-Memory ships no MTP.
+    # The rows stay outside the front 60 (indices 205, 206, and 329).
+    # hunyuan-a13b-instruct keeps its 0.523 binding. hunyuanvideo stays off.
+    "hy-memory-30b-a3b": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "hy-memory-30b-a3b-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "hy3": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 

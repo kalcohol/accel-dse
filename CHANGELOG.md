@@ -6,6 +6,30 @@
 
 
 
+## [0.528.0] — 2026-12-17
+
+### Hy3 按三条已有规则入账
+
+三条官方 `hy_v3` 权重，都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `hy-memory-30b-a3b`（下标 205，`tencent/Hy-Memory-30B-A3B`，官方 BF16）
+- `hy-memory-30b-a3b-fp8`（206，`tencent/Hy-Memory-30B-A3B-FP8`，官方 FP8）
+- `hy3`（329，`tencent/Hy3`，官方 BF16）
+
+`model_type` 是 `hy_v3`，架构是 `HYV3ForCausalLM`，`hidden_act` 是 `silu`。第 0 层是稠密 SwiGLU（Hy-Memory 宽 6912，Hy3 宽 13312）。后面是 MoE（top-8，一个共享专家）。专家宽是 `expert_hidden_dim`：Hy-Memory 768，Hy3 1536。三行的 `moe_intermediate_size` 都是 1536。Hy-Memory 上它等于 gate+up，不当专家宽。
+
+发布角色里的专家参数正好是路由专家 `3 * E * d_expert * hidden * n_moe`。共享专家和稠密 MLP 落在 `mlp` 角色，没有多出来的 `shared_expert_gate`。MoE 线性层是 `router` / `shared_gate_up` / `shared_down`。共享专家是未门控的一份 SwiGLU。
+
+Hy-Memory 是 48 层：1 层稠密加 47 层 MoE。主栈相乘宽度 `1 * 6912 + 47 * (8 + 1) * 768 = 331,776`。没有 MTP。Hy3 是 80 层：1 层稠密加 79 层 MoE。主栈相乘宽度 `1 * 13312 + 79 * (8 + 1) * 1536 = 1,105,408`。`num_nextn_predict_layers` 是 1，MTP 不打标。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条。`UNBOUND_MULTI_PRODUCT_RULES` 从 14 条到 17 条。这三行的值都是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。`vec_kind` 和 `product_rule` 保持空。每个主栈层都存这个三元组。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计两条共享专家规则。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。两条 BF16 行是 bf16。`hy-memory-30b-a3b-fp8` 的 `quantization_config` 是 `quant_method=fp8`、`activation_scheme=static`、`kv_cache_scheme=static`，`ignored_layers` 是 `lm_head` 和 `model.embed_tokens`。激活是 fp8，所以 `act_fmt` 和 `mlp_mul` 都是 fp8。`expert_act` 仍是 bf16。KV 是 fp8。注意力、专家和稠密 MLP 的权重是 fp8，router、embedding 和 lm_head 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。
+
+`hunyuan-a13b-instruct` 保持 0.523 的两条规则。`hunyuanvideo` 和其他 `hy` / `hunyuan` 行保持未打标。改过的 `model_type`、架构、`hidden_act`、dtype、量化方案、稠密/MoE 切分、专家宽、共享专家和 MTP 层数都会被拒绝，不会打上这三条规则。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.527.0] — 2026-12-17
 
 ### 向量 ALU 与 SFU 规模和瓶颈

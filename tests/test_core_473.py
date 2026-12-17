@@ -92,7 +92,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_473():
-    assert __version__ == "0.527.0"
+    assert __version__ == "0.528.0"
 
 
 def test_one_row_bills_the_dense_product():

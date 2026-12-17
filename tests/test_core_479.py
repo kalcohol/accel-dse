@@ -117,7 +117,7 @@ def _ffn(ops):
 
 
 def test_version_is_479():
-    assert __version__ == "0.527.0"
+    assert __version__ == "0.528.0"
 
 
 def test_glm5_rows_bill_the_shared_product():
