@@ -608,6 +608,20 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # Both rows stay outside the front 60 (indices 377 and 378).
     "qwen4-35b-a3b": (RULE_ROUTED_GATED, RULE_SHARED_POSITIVE),
     "qwen4-35b-a3b-fp8": (RULE_ROUTED_GATED, RULE_SHARED_POSITIVE),
+    # 0.518: GLM-4.7 and the official compressed-tensors FP8 twin.
+    # Glm4MoeMLP and the routed experts are down(silu(gate) * up). The
+    # shared expert is one SwiGLU of width moe_intermediate_size.
+    # Three dense layers (d_ff=12288) and 89 MoE layers (top-8,
+    # d_expert=1536, one shared expert of width 1536).
+    # 3 * 12288 + 89 * (8 + 1) * 1536 = 1,267,200.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and
+    # the two MoE rules only when ffn.kind is moe. MTP stays untagged.
+    # Both rows stay outside the front 60 (indices 385 and 386).
+    # glm-4.5, glm-4.6, and glm-4.7-flash stay off. This does not
+    # extend glm5_swiglu.
+    "glm-4.7": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    "glm-4.7-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 

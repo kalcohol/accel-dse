@@ -592,10 +592,10 @@ EXTRA_TAIL = [
     # compressed-tensors FP8). 5.1 reuses glm_moe_dsa and matches GLM-5 except
     # transformers_version. 4.7 reuses glm4_moe. Not a new vec_kind. 0.515 puts
     # the two 5.1 ids on GLM5_IDS (glm5_swiglu: dense_silu_product +
-    # routed_shared_one_silu_product + shared_one_silu_product). 4.7 stays
-    # catalog-only: empty vec_kind and product_rule, and it does not reuse
-    # glm5_swiglu. product_rule stays empty; the 5.1 product comes from the
-    # kind binding.
+    # routed_shared_one_silu_product + shared_one_silu_product). 0.518 bills
+    # the two 4.7 ids through UNBOUND_MULTI_PRODUCT_RULES with that same
+    # three-rule tuple. vec_kind and product_rule stay empty. 4.7 does not
+    # reuse glm5_swiglu. The 5.1 product still comes from the kind binding.
     ("glm-5.1", "zai-org/GLM-5.1"),
     ("glm-5.1-fp8", "zai-org/GLM-5.1-FP8"),
     ("glm-4.7", "zai-org/GLM-4.7"),
