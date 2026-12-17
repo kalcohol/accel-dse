@@ -524,6 +524,10 @@ class Layer:
     # 0.528: official hy_v3 main layers store dense_silu_product,
     # routed_shared_one_silu_product, and shared_one_silu_product.
     # The shared expert has no shared_expert_gate. Hy3 MTP stays empty.
+    # 0.530: official bailing_hybrid main layers store dense_silu_product,
+    # routed_gated_silu_product, and shared_one_silu_product. The router
+    # is group-limited, so the routed rule is not routed_shared_one.
+    # MTP stays empty. VL wrappers and Ming rows stay empty.
     vec_kind: str = ""
     product_rule: str = ""
     product_rules: tuple[str, ...] = ()
@@ -13796,6 +13800,69 @@ _HY_MEM_ATTN_Q = {
     },
 }
 
+# 0.530: official InclusionAI bailing_hybrid (BailingMoeV3ForCausalLM).
+# The router is group-limited, so the routed rule is routed_gated, not
+# routed_shared_one. The shared expert is one un-gated SwiGLU.
+_LING_TINY = "ling-3.0-tiny"
+_LING_FLASH = "ling-3.0-flash"
+_LING_31 = "ling-3.1-flash"
+_BAILING_HYBRID_IDS = frozenset({_LING_TINY, _LING_FLASH, _LING_31})
+_BAILING_HYBRID_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED, _RULE_SHARED_ONE)
+_BAILING_HD = 128
+_BAILING_KV_LORA = 512
+_BAILING_ROPE = 64
+_BAILING_NOPE = 128
+_BAILING_QK = 192
+_BAILING_TOPK = 8
+_BAILING_GROUPS = (8, 4)
+_BAILING_VOCAB = 157184
+_BAILING_KERN = 4
+_BAILING_CTX_TINY = 131072
+_BAILING_CTX = 262144
+_BAILING_AUTO = {
+    "AutoConfig": "configuration_bailing_moe_v3.BailingMoeV3Config",
+    "AutoModel": "modeling_bailing_moe_v3.BailingMoeV3Model",
+    "AutoModelForCausalLM": "modeling_bailing_moe_v3.BailingMoeV3ForCausalLM",
+}
+_BAILING_KEYS = frozenset({
+    "architectures", "attention_dropout", "auto_map", "embedding_dropout", "eos_token_id",
+    "expert_swiglu_limit_list", "first_k_dense_replace", "gated_attention_proj_granularity_type",
+    "group_norm_size", "head_dim", "hidden_act", "hidden_size", "initializer_range",
+    "intermediate_size", "kda_lower_bound", "kda_safe_gate", "kv_lora_rank", "layer_group_size",
+    "linear_silu", "max_position_embeddings", "max_window_layers", "model_type",
+    "moe_intermediate_size", "moe_router_enable_expert_bias", "moe_shared_expert_intermediate_size",
+    "mtp_loss_scaling_factor", "mtp_use_kda", "n_group", "no_kda_lora", "norm_topk_prob",
+    "num_attention_heads", "num_experts", "num_experts_per_tok", "num_hidden_layers",
+    "num_key_value_heads", "num_kv_heads_for_linear_attn", "num_nextn_predict_layers",
+    "num_shared_experts", "output_dropout", "output_router_logits", "pad_token_id",
+    "partial_rotary_factor", "q_lora_rank", "qk_head_dim", "qk_nope_head_dim", "qk_rope_head_dim",
+    "rms_norm_eps", "rope_interleave", "rope_scaling", "rope_theta", "rotary_dim",
+    "routed_scaling_factor", "router_dtype", "scale_router_input", "score_function", "scoring_func",
+    "seq_aux", "share_expert_swiglu_limit_list", "short_conv_kernel_size", "tie_word_embeddings",
+    "topk_group", "topk_method", "torch_dtype", "transformers_version", "up_proj_norm",
+    "use_bias", "use_cache", "use_kda_lora", "use_mla_nope", "use_nGPT", "use_qk_norm",
+    "use_qkv_bias", "v_head_dim", "value_norm", "vocab_size",
+})
+_BAILING_FP8_KEYS = _BAILING_KEYS | {"quantization_config"}
+_BAILING_FP8_QKEYS = frozenset({
+    "activation_scheme", "fmt", "modules_to_not_convert", "quant_method", "weight_block_size",
+})
+_BAILING_FP8_IGNORE = (
+    "lm_head", "model.word_embeddings", "b_proj", "mlp.gate",
+    "model.layers.7.attention.g_proj", "model.layers.15.attention.g_proj",
+    "model.layers.23.attention.g_proj", "model.layers.31.attention.g_proj",
+    "model.layers.39.attention.g_proj", "model.layers.47.attention.g_proj",
+    "model.layers.55.attention.g_proj", "model.layers.63.attention.g_proj",
+    "model.layers.71.attention.g_proj", "model.layers.72.eh_proj",
+)
+_BAILING_LIMIT_KEYS = frozenset({
+    "expert_swiglu_limit_list", "share_expert_swiglu_limit_list",
+})
+_LING_FLASH_EXPERT_LIMIT = (0,) * 35 + (4,) * 7
+_LING_FLASH_SHARE_LIMIT = (0,) * 34 + (5,) * 6 + (7,) * 2
+_LING_31_EXPERT_LIMIT = (0,) * 65 + (10,) * 7
+_LING_31_SHARE_LIMIT = (0,) * 64 + (10,) * 8
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13864,6 +13931,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "hy v3 multi product rules are not dense routed and shared silu")
         return _bill_hy_v3_product(spec, c)
+    if spec.id in _BAILING_HYBRID_IDS:
+        if rules != _BAILING_HYBRID_RULES:
+            raise RuntimeError(
+                "bailing hybrid multi product rules are not dense routed gated and shared silu")
+        return _bill_bailing_hybrid_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -15413,6 +15485,398 @@ def _bill_hy_v3_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+def _bailing_int(v: object, n: int) -> bool:
+    return type(v) is int and v == n
+
+
+def _bailing_hybrid_profile(model_id: str) -> tuple | None:
+    """fp8, n_mtp, h, depth, inner, de, n_exp, heads, group, dense_n, ctx, q_lora, kda_lower, limits."""
+    if model_id == _LING_TINY:
+        return (
+            False, 0, 1536, 24, 4608, 512, 128, 16, 4, 1, _BAILING_CTX_TINY, 256,
+            -5, None, None,
+        )
+    if model_id == _LING_FLASH:
+        return (
+            False, 1, 2560, 42, 6144, 768, 512, 32, 6, 2, _BAILING_CTX, None,
+            -5.0, _LING_FLASH_EXPERT_LIMIT, _LING_FLASH_SHARE_LIMIT,
+        )
+    if model_id == _LING_31:
+        return (
+            True, 1, 4096, 72, 10240, 1280, 512, 64, 8, 4, _BAILING_CTX, 1536,
+            -5.0, _LING_31_EXPERT_LIMIT, _LING_31_SHARE_LIMIT,
+        )
+    return None
+
+
+def _bailing_fp8_quant_ok(q: object) -> bool:
+    if not isinstance(q, dict) or set(q) != _BAILING_FP8_QKEYS:
+        return False
+    return (
+        q.get("quant_method") == "fp8"
+        and q.get("activation_scheme") == "dynamic"
+        and q.get("fmt") == "e4m3"
+        and q.get("weight_block_size") == [128, 128]
+        and q.get("modules_to_not_convert") == list(_BAILING_FP8_IGNORE)
+    )
+
+
+def _bailing_limit_ok(got: object, expect: tuple[int, ...] | None) -> bool:
+    if expect is None:
+        return got is None
+    if not isinstance(got, list) or len(got) != len(expect):
+        return False
+    if any(type(x) is not int for x in got):
+        return False
+    return tuple(got) == expect
+
+
+def _bailing_scalars_ok(c: dict) -> bool:
+    drop = c.get("attention_dropout")
+    edrop = c.get("embedding_dropout")
+    odrop = c.get("output_dropout")
+    scale = c.get("mtp_loss_scaling_factor")
+    theta = c.get("rope_theta")
+    init = c.get("initializer_range")
+    eps = c.get("rms_norm_eps")
+    return (
+        c.get("auto_map") == _BAILING_AUTO
+        and type(drop) is float and drop == 0.0
+        and type(edrop) is float and edrop == 0.0
+        and type(odrop) is float and odrop == 0.0
+        and c.get("eos_token_id") == 156895
+        and c.get("pad_token_id") == 156892
+        and _bailing_int(c.get("group_norm_size"), 1)
+        and type(init) is float and init == 0.02
+        and _bailing_int(c.get("max_window_layers"), 20)
+        and type(scale) is int and scale == 0
+        and type(eps) is float and eps == 1e-6
+        and c.get("rope_scaling") is None
+        and type(theta) is int and theta == 6000000
+        and c.get("tie_word_embeddings") is False
+        and c.get("transformers_version") == "4.45.0"
+        and c.get("up_proj_norm") is False
+        and c.get("use_bias") is False
+        and c.get("use_cache") is True
+        and c.get("use_nGPT") is False
+        and c.get("use_qkv_bias") is False
+        and c.get("value_norm") is False
+        and _bailing_int(c.get("vocab_size"), _BAILING_VOCAB)
+    )
+
+
+def _bailing_hybrid_release_config(model_id: str, c: dict) -> tuple:
+    """Refuse any bailing_hybrid config that is not one published official row.
+
+    Dense MLP, routed experts, and the one shared expert are
+    down(silu(gate) * up). MoE linears are router, shared_gate_up, and
+    shared_down. shared_expert_intermediate_size is absent, so the builder
+    does not emit shared_expert_gate. The router is group-limited
+    (n_group 8, topk_group 4). expert_swiglu_limit_list and
+    share_expert_swiglu_limit_list are pinned and stay unbilled.
+    """
+    tag = "bailing hybrid"
+    row = _bailing_hybrid_profile(model_id)
+    if row is None:
+        raise ValueError(f"{tag} id is not the published row")
+    (fp8, n_mtp, h, depth, inner, de, n_exp, heads, group, dense_n, ctx,
+     q_lora, kda_lower, expert_limit, share_limit) = row
+    if c.get("model_type") != "bailing_hybrid":
+        raise ValueError(f"{tag} model_type is not bailing_hybrid")
+    if c.get("architectures") != ["BailingMoeV3ForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not BailingMoeV3ForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any(("swiglu" in k or "clamp" in k) and k not in _BAILING_LIMIT_KEYS for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    quant = c.get("quantization_config")
+    if fp8:
+        if not _bailing_fp8_quant_ok(quant):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    elif "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if not (
+            _bailing_int(c.get("hidden_size"), h)
+            and _bailing_int(c.get("num_hidden_layers"), depth)
+            and _bailing_int(c.get("intermediate_size"), inner)
+            and _bailing_int(c.get("moe_intermediate_size"), de)
+            and _bailing_int(c.get("num_experts"), n_exp)
+            and _bailing_int(c.get("num_experts_per_tok"), _BAILING_TOPK)
+            and _bailing_int(c.get("num_attention_heads"), heads)
+            and _bailing_int(c.get("num_key_value_heads"), heads)
+            and _bailing_int(c.get("head_dim"), _BAILING_HD)
+            and _bailing_int(c.get("max_position_embeddings"), ctx)):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if (not _bailing_int(c.get("num_shared_experts"), 1)
+            or not _bailing_int(c.get("moe_shared_expert_intermediate_size"), de)
+            or any(k in c for k in (
+                "shared_expert_intermediate_size", "n_shared_experts",
+                "n_routed_experts", "num_local_experts"))):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if (not _bailing_int(c.get("first_k_dense_replace"), dense_n)
+            or "mlp_only_layers" in c):
+        raise ValueError(f"{tag} dense layer is not the published row")
+    if not _bailing_int(c.get("num_nextn_predict_layers"), n_mtp):
+        if n_mtp == 0:
+            raise ValueError(f"{tag} mtp is set")
+        raise ValueError(f"{tag} mtp is not one layer")
+    scale = c.get("routed_scaling_factor")
+    if (c.get("moe_router_enable_expert_bias") is not True
+            or not _bailing_int(c.get("n_group"), _BAILING_GROUPS[0])
+            or not _bailing_int(c.get("topk_group"), _BAILING_GROUPS[1])
+            or c.get("topk_method") != "noaux_tc"
+            or c.get("norm_topk_prob") is not True
+            or type(scale) is not float or scale != 2.5
+            or c.get("router_dtype") != "fp32"
+            or c.get("score_function") != "sigmoid"
+            or c.get("scoring_func") != "sigmoid"
+            or c.get("seq_aux") is not True
+            or c.get("scale_router_input") is not False
+            or c.get("output_router_logits") is not False):
+        raise ValueError(f"{tag} router is not the published row")
+    got_lora = c.get("q_lora_rank")
+    if q_lora is None:
+        lora_ok = got_lora is None
+    else:
+        lora_ok = _bailing_int(got_lora, q_lora)
+    kda = c.get("kda_lower_bound")
+    partial = c.get("partial_rotary_factor")
+    if (not _bailing_int(c.get("layer_group_size"), group)
+            or c.get("linear_silu") is not True
+            or c.get("no_kda_lora") is not True
+            or c.get("use_kda_lora") is not False
+            or c.get("kda_safe_gate") is not True
+            or type(kda) is not type(kda_lower) or kda != kda_lower
+            or not _bailing_int(c.get("short_conv_kernel_size"), _BAILING_KERN)
+            or not _bailing_int(c.get("kv_lora_rank"), _BAILING_KV_LORA)
+            or not lora_ok
+            or not _bailing_int(c.get("qk_head_dim"), _BAILING_QK)
+            or not _bailing_int(c.get("qk_nope_head_dim"), _BAILING_NOPE)
+            or not _bailing_int(c.get("qk_rope_head_dim"), _BAILING_ROPE)
+            or not _bailing_int(c.get("v_head_dim"), _BAILING_HD)
+            or not _bailing_int(c.get("rotary_dim"), _BAILING_ROPE)
+            or type(partial) is not float or partial != 0.5
+            or c.get("rope_interleave") is not True
+            or c.get("use_qk_norm") is not True
+            or c.get("gated_attention_proj_granularity_type") != "head_wise"
+            or not _bailing_int(c.get("num_kv_heads_for_linear_attn"), 0)
+            or c.get("mtp_use_kda") is not False
+            or c.get("use_mla_nope") is not False):
+        raise ValueError(f"{tag} attention is not the published row")
+    if (not _bailing_limit_ok(c.get("expert_swiglu_limit_list"), expert_limit)
+            or not _bailing_limit_ok(c.get("share_expert_swiglu_limit_list"), share_limit)):
+        raise ValueError(f"{tag} swiglu limit is not the published row")
+    expect = set(_BAILING_FP8_KEYS if fp8 else _BAILING_KEYS)
+    if set(c) != expect or not _bailing_scalars_ok(c):
+        raise ValueError(f"{tag} config is not the published row")
+    return row
+
+
+def _bailing_kda_ok(L: Layer, h: int, heads: int) -> bool:
+    core = L.core
+    d = heads * _BAILING_HD
+    if (core is None or core.kind != "linear" or core.lin != "kda"
+            or core.lin_chunk != 64 or core.n_state_heads != heads
+            or core.state_dk != _BAILING_HD or core.state_dv != _BAILING_HD
+            or core.conv_channels != 3 * d or core.conv_kernel != _BAILING_KERN
+            or core.n_q or core.n_kv or core.qk_dim or core.v_dim
+            or core.window is not None or core.kv_lora or core.rope_dim
+            or core.out_gate_fn or not core.qk_norm or core.causal is not True
+            or core.sink or core.v_experts or core.idx_heads or core.topk is not None):
+        return False
+    if [ln.name for ln in L.attn_linears] != [
+            "kda_q", "kda_k", "kda_v", "kda_g", "kda_b", "kda_f", "kda_o"]:
+        return False
+    q, k, v, g, b, f, o = L.attn_linears
+    return (
+        q.k == h and q.n == d and q.split == "col"
+        and k.k == h and k.n == d and k.split == "col"
+        and v.k == h and v.n == d and v.split == "col"
+        and g.k == h and g.n == d and g.split == "col"
+        and b.k == h and b.n == heads and b.split == "col"
+        and f.k == h and f.n == d and f.split == "col"
+        and o.k == d and o.n == h and o.split == "row"
+    )
+
+
+def _bailing_mla_ok(L: Layer, h: int, heads: int, q_lora: int | None) -> bool:
+    core = L.core
+    if (core is None or core.kind != "mla" or core.lin
+            or core.n_q != heads or core.n_kv != 1
+            or core.qk_dim != _BAILING_QK or core.v_dim != _BAILING_HD
+            or core.kv_lora != _BAILING_KV_LORA or core.rope_dim != _BAILING_ROPE
+            or core.window is not None or core.out_gate_fn
+            or not core.qk_norm or core.causal is not True
+            or core.sink or core.v_experts or core.idx_heads or core.topk is not None):
+        return False
+    names = [ln.name for ln in L.attn_linears]
+    if q_lora:
+        if names != ["q_a", "q_b", "kv_a", "kv_b", "o", "o_gate"]:
+            return False
+        q_a, q_b = L.attn_linears[0], L.attn_linears[1]
+        q_ok = (
+            q_a.k == h and q_a.n == q_lora and q_a.split == "rep"
+            and q_b.k == q_lora and q_b.n == heads * _BAILING_QK and q_b.split == "col"
+        )
+    else:
+        if names != ["q", "kv_a", "kv_b", "o", "o_gate"]:
+            return False
+        q = L.attn_linears[0]
+        q_ok = q.k == h and q.n == heads * _BAILING_QK and q.split == "col"
+    kv_a, kv_b, o, o_gate = L.attn_linears[-4:]
+    return (
+        q_ok
+        and kv_a.k == h and kv_a.n == _BAILING_KV_LORA + _BAILING_ROPE and kv_a.split == "rep"
+        and kv_b.k == _BAILING_KV_LORA and kv_b.n == heads * (_BAILING_NOPE + _BAILING_HD)
+        and kv_b.split == "col"
+        and o.k == heads * _BAILING_HD and o.n == h and o.split == "row"
+        and o_gate.k == h and o_gate.n == heads and o_gate.split == "col"
+    )
+
+
+def _bailing_moe_ok(f: Ffn, n_exp: int, de: int, *, grouped: bool) -> bool:
+    groups = _BAILING_GROUPS if grouped else ()
+    return (
+        f.kind == "moe" and f.gated and not f.d_ff and f.n_experts == n_exp
+        and f.top_k == _BAILING_TOPK and f.d_expert == de and f.n_shared == 1
+        and f.d_shared == de and not f.latent and not f.n_experts_b and not f.d_expert_b
+        and not f.zero_experts and f.groups == groups and not f.expert_role
+    )
+
+
+def _bill_bailing_hybrid_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.530: bill published bailing_hybrid silu(gate)*up on the main stack.
+
+    Dense MLP, routed experts, and the one shared expert are
+    down(silu(gate) * up). MoE linears are router, shared_gate_up, and
+    shared_down. There is no shared_expert_gate. The router is
+    group-limited, so the routed rule is routed_gated_silu_product.
+    hidden_act is silu. Dense SiLU stays act. Routed SiLU stays expert_act
+    and moves before expert.down. Shared SiLU stays unbilled. Each billed
+    site inserts mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act stays
+    bf16.
+
+    tiny: 1 * 4608 + 23 * (8 + 1) * 512 = 110,592.
+    flash: 2 * 6144 + 40 * (8 + 1) * 768 = 288,768.
+    3.1-flash: 4 * 10240 + 68 * (8 + 1) * 1280 = 824,320.
+    Every main layer stores the three-rule tuple. ir.py bills the dense
+    rule only when ffn.kind is dense and the two MoE rules only when
+    ffn.kind is moe. Flash and 3.1-flash each ship one MTP layer and it
+    stays untagged. Tiny ships none. vec_kind stays empty. product_rule
+    stays empty. The rows stay outside the front 60.
+    """
+    row = _bailing_hybrid_release_config(spec.id, c)
+    (fp8, n_mtp, h, depth, inner, de, n_exp, heads, group, dense_n, ctx,
+     q_lora, _kda_lower, _expert_limit, _share_limit) = row
+    tag = "bailing hybrid"
+    weight_roles = ("expert", "mlp", "shared_expert", "attn", "router", "embed", "lm_head")
+    if fp8:
+        if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16"
+                or "mtp" not in dict(spec.formats)
+                or any(spec.fmt(role).fmt != "fp8" for role in ("expert", "mlp", "shared_expert", "attn", "mtp"))
+                or any(spec.fmt(role).fmt != "bf16" for role in ("router", "embed", "lm_head"))):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    else:
+        if (spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+                or any(spec.fmt(role).fmt != "bf16" for role in weight_roles)):
+            raise ValueError(f"{tag} activation is not bf16")
+        if n_mtp:
+            if spec.fmt("mtp").fmt != "bf16" or "mtp" not in dict(spec.formats):
+                raise ValueError(f"{tag} activation is not bf16")
+        elif "mtp" in dict(spec.formats):
+            raise ValueError(f"{tag} activation is not bf16")
+    if (spec.vec_kind or spec.hidden != h or spec.n_layers != depth
+            or len(spec.layers) != depth or spec.max_ctx != ctx
+            or spec.vocab != _BAILING_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None):
+        raise ValueError(f"{tag} id is not the published row")
+    if len(spec.mtp_layers) != n_mtp:
+        if n_mtp == 0:
+            raise ValueError(f"{tag} mtp is set")
+        raise ValueError(f"{tag} mtp is not one layer")
+    mtp_misc = (q_lora or 0) + _BAILING_KV_LORA + 4 * h
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} mtp product rule is set")
+        if not _bailing_mla_ok(L, h, heads, q_lora) or not _bailing_moe_ok(L.ffn, n_exp, de, grouped=True):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+            raise ValueError(f"{tag} mtp is not one layer")
+        router, shared_up, shared_down = L.ffn_linears
+        if (router.k != h or router.n != n_exp or shared_up.n != 2 * de
+                or shared_down.k != de or L.misc_params != mtp_misc):
+            raise ValueError(f"{tag} mtp is not one layer")
+    d = heads * _BAILING_HD
+    misc_kda = 3 * d * _BAILING_KERN + d + heads + _BAILING_HD + 2 * h
+    misc_mla = (q_lora or 0) + _BAILING_KV_LORA + 2 * h
+    out: list[Layer] = []
+    n_dense = 0
+    n_moe = 0
+    for i, L in enumerate(spec.layers):
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} vec_kind is already set")
+        mla = (i + 1) % group == 0
+        if mla:
+            if not _bailing_mla_ok(L, h, heads, q_lora):
+                raise ValueError(f"{tag} attention is not the published row")
+        elif not _bailing_kda_ok(L, h, heads):
+            raise ValueError(f"{tag} attention is not the published row")
+        f = L.ffn
+        if i < dense_n:
+            n_dense += 1
+            if mla or f.kind != "dense" or not f.gated or f.d_ff != inner or f.n_experts or f.top_k or f.d_expert:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if (f.n_shared or f.d_shared or f.latent or f.n_experts_b or f.d_expert_b
+                    or f.zero_experts or f.groups or f.expert_role):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != h or up.n != 2 * inner or up.split != "col"
+                    or down.k != inner or down.n != h or down.split != "row"):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if L.misc_params != misc_kda:
+                raise ValueError(f"{tag} attention is not the published row")
+        else:
+            n_moe += 1
+            if not _bailing_moe_ok(f, n_exp, de, grouped=True):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != h or router.n != n_exp or router.split != "rep"
+                    or shared_up.k != h or shared_up.n != 2 * de or shared_up.split != "col"
+                    or shared_down.k != de or shared_down.n != h or shared_down.split != "row"):
+                raise ValueError(f"{tag} expert is not swiglu")
+            want = (misc_mla if mla else misc_kda) + n_exp
+            if L.misc_params != want:
+                raise ValueError(f"{tag} attention is not the published row")
+        out.append(replace(L, product_rules=_BAILING_HYBRID_RULES))
+    if n_dense != dense_n or n_moe != depth - dense_n:
+        raise ValueError(f"{tag} geometry is not the published row")
+    mtp_note = "MTP stays untagged. " if n_mtp else "There is no MTP. "
+    note = (
+        "0.530: bailing_hybrid is down(silu(gate) * up) on the dense MLP, "
+        "the routed experts, and the one shared expert. The shared expert has no "
+        "shared_expert_gate. The router is group-limited, so the routed rule is "
+        "routed_gated_silu_product. Dense SiLU stays act. Routed SiLU stays expert_act. "
+        "Shared SiLU stays unbilled. Each billed site inserts mlp_mul. "
+        "mlp_mul a_fmt follows act_fmt. expert_act stays bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product, routed_gated_silu_product, "
+        "and shared_one_silu_product on every main layer. "
+        "ir.py bills the dense rule on dense layers and the two MoE rules "
+        "on MoE layers. "
+        + mtp_note
+        + "expert_swiglu_limit_list and share_expert_swiglu_limit_list stay unbilled. "
+        "The row stays outside the front 60. "
+        "bailing_moe_v3_vl, the UBTree draft pair, ling-flash-2.0, and Ming rows stay unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -15556,6 +16020,11 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # moe_intermediate_size as the expert width or adds a shared_expert_gate.
     if model_id in _HY_V3_IDS:
         _hy_v3_release_config(model_id, c)
+    # 0.530: refuse a perturbed bailing_hybrid release before the builder
+    # treats moe_shared_expert_intermediate_size as a shared_expert_gate
+    # or drops the group-limited router.
+    if model_id in _BAILING_HYBRID_IDS:
+        _bailing_hybrid_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

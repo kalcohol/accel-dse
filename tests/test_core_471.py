@@ -102,7 +102,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_471():
-    assert __version__ == "0.529.0"
+    assert __version__ == "0.530.0"
 
 
 def test_six_rows_bill_the_latent_product():
