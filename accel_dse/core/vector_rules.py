@@ -778,11 +778,23 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # The rows stay outside the front 60 (indices 105 and 106).
     # Chat-FP8 and Thinking-FP8 are the same class but mixed blocks: ignored
     # expert and dense GEMMs stay bf16 while mlp_mul would follow act_fmt
-    # fp8, so they stay off. Lite is longcat_flash_ngram. Thinking-2601,
-    # Prover, and Thinking-2601-FP8 are LongcatCausalLM (model_type longcat).
-    # Omni and Omni-FP8 are a separate tower family.
+    # fp8, so they stay off. Lite is longcat_flash_ngram. Omni and Omni-FP8
+    # are a separate tower family. 0.538 bills LongcatCausalLM below.
     "longcat-flash-chat": (RULE_DENSE, RULE_ROUTED_GATED),
     "longcat-flash-thinking": (RULE_DENSE, RULE_ROUTED_GATED),
+    # 0.538: official Meituan LongcatCausalLM rows (class model_type longcat).
+    # The published JSON omits model_type and hidden_act. The class default
+    # activation is silu. The main stack is the Flash dual-sublayer decoder,
+    # so the tuple is the same two rules and the width is the same 802,816.
+    # Thinking-2601 and Prover are BF16. Thinking-2601-FP8 ignores no expert
+    # or dense projection, so those GEMMs are fp8 and match act_fmt fp8.
+    # Attention stays bf16 and is not a product site. The parallel dense
+    # SiLU on the MoE sublayer stays the historical act. MTP stays untagged.
+    # Prover ships no MTP. The rows stay outside the front 60
+    # (indices 111, 112, and 113).
+    "longcat-flash-thinking-2601": (RULE_DENSE, RULE_ROUTED_GATED),
+    "longcat-flash-prover": (RULE_DENSE, RULE_ROUTED_GATED),
+    "longcat-flash-thinking-2601-fp8": (RULE_DENSE, RULE_ROUTED_GATED),
 }
 
 

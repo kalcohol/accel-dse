@@ -97,7 +97,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.537.0"
+    assert __version__ == "0.538.0"
     assert 2 * 11776 + 38 * 4 * 1536 == 257024
     assert 2 * 7168 + 22 * 4 * 1792 == 172032
     ids = [e["id"] for e in entries()]
@@ -107,13 +107,15 @@ def test_version_catalog_and_tables():
         assert ids.index(mid) == idx
         assert mid not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 25
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
         "hy-memory-30b-a3b", "hy-memory-30b-a3b-fp8", "hy3",
         "ling-3.0-tiny", "ling-3.0-flash", "ling-3.1-flash",
         "ernie-4.5-21b-a3b-pt", "ernie-4.5-21b-a3b-base-pt",
         "ernie-4.5-21b-a3b-thinking",
         "longcat-flash-chat", "longcat-flash-thinking",
+        "longcat-flash-thinking-2601", "longcat-flash-prover",
+        "longcat-flash-thinking-2601-fp8",
     }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES

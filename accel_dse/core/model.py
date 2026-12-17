@@ -13863,8 +13863,8 @@ _ERNIE21_THINK_KEYS = frozenset({
 # dense width reject routed_plain and routed_shared_one. There is no
 # shared expert, so the tuple is dense_silu_product and
 # routed_gated_silu_product. Chat-FP8 and Thinking-FP8 mix bf16 blocks
-# with act_fmt fp8. Lite is longcat_flash_ngram. Thinking-2601, Prover,
-# and Thinking-2601-FP8 are LongcatCausalLM. Omni is a tower family.
+# with act_fmt fp8. Lite is longcat_flash_ngram. Omni is a tower family.
+# 0.538 bills LongcatCausalLM with the same two rules.
 _LONGCAT_CHAT = "longcat-flash-chat"
 _LONGCAT_THINK = "longcat-flash-thinking"
 _LONGCAT_FLASH_IDS = frozenset({_LONGCAT_CHAT, _LONGCAT_THINK})
@@ -13900,6 +13900,52 @@ _LONGCAT_FLASH_AUTO = {
     "AutoConfig": "configuration_longcat_flash.LongcatFlashConfig",
     "AutoModel": "modeling_longcat_flash.LongcatFlashModel",
     "AutoModelForCausalLM": "modeling_longcat_flash.LongcatFlashForCausalLM",
+}
+# 0.538: official Meituan LongcatCausalLM rows. The published JSON omits
+# model_type and hidden_act. The class default activation is silu. The
+# main stack is the Flash dual-sublayer decoder, so the tuple is the same
+# two rules. Thinking-2601-FP8 ignores no expert or dense projection.
+_LONGCAT_2601 = "longcat-flash-thinking-2601"
+_LONGCAT_PROVER = "longcat-flash-prover"
+_LONGCAT_2601_FP8 = "longcat-flash-thinking-2601-fp8"
+_LONGCAT_CAUSAL_IDS = frozenset({_LONGCAT_2601, _LONGCAT_PROVER, _LONGCAT_2601_FP8})
+_LONGCAT_CAUSAL_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED)
+_LONGCAT_CAUSAL_CTX = 983040
+_LONGCAT_CAUSAL_THETA = 1000000.0
+_LONGCAT_CAUSAL_KEYS = _LONGCAT_FLASH_KEYS | {"rope_scaling"}
+_LONGCAT_CAUSAL_FP8_KEYS = _LONGCAT_CAUSAL_KEYS | {
+    "quantization_config", "disable_quant_module",
+}
+_LONGCAT_CAUSAL_AUTO = {
+    "AutoConfig": "configuration_longcat.LongcatConfig",
+    "AutoModel": "modeling_longcat.LongcatModel",
+    "AutoModelForCausalLM": "modeling_longcat.LongcatForCausalLM",
+}
+_LONGCAT_CAUSAL_ROPE = {
+    "beta_fast": 32,
+    "beta_slow": 1,
+    "factor": 120,
+    "mscale": 1,
+    "mscale_all_dim": 1,
+    "original_max_position_embeddings": 8192,
+    "rope_type": "deepseek_yarn",
+}
+_LONGCAT_CAUSAL_QKEYS = frozenset({
+    "activation_scheme", "fmt", "ignored_layers", "quant_method", "weight_block_size",
+})
+_LONGCAT_CAUSAL_FP8_IGNORE_SHA = (
+    "ccc3f86596daee62c39bafd9c091c90bfbbb312df083062895784590b3024e1c"
+)
+_LONGCAT_EXP_RE = re.compile(
+    r"^model\.layers\.(\d+)\.mlp\.experts\.(\d+)\.(?:gate_proj|up_proj|down_proj)$")
+_LONGCAT_DEN_RE = re.compile(
+    r"^model\.layers\.(\d+)\.mlps\.[01]\.(?:gate_proj|up_proj|down_proj)$")
+_LONGCAT_CAUSAL_MTP_ATTN = {
+    "q_a": "mtp_fp8",
+    "q": "mtp_fp8",
+    "kv_a": "mtp_kv_a",
+    "kv_up": "mtp_fp8",
+    "o": "mtp_fp8",
 }
 _BAILING_HD = 128
 _BAILING_KV_LORA = 512
@@ -13982,8 +14028,9 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
     Every row except the 0.532 ERNIE-4.5 21B rows leaves ``vec_kind``
     empty. Those three rows keep ``carbon_llama`` from 0.458 so the fp32
     RMSNorm stays, and the tuple selects the product sites. The 0.534
-    LongCat-Flash rows also leave ``vec_kind`` empty. The predicate
-    dispatcher is not extended. No new vec_kind and no new swiglu tagger.
+    LongCat-Flash rows and the 0.538 LongcatCausalLM rows also leave
+    ``vec_kind`` empty. The predicate dispatcher is not extended. No new
+    vec_kind and no new swiglu tagger.
     """
     rules = _UNBOUND_MULTI_PRODUCT_RULES.get(spec.id)
     if rules is None:
@@ -14041,6 +14088,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "longcat flash multi product rules are not dense and routed gated silu")
         return _bill_longcat_flash_product(spec, c)
+    if spec.id in _LONGCAT_CAUSAL_IDS:
+        if rules != _LONGCAT_CAUSAL_RULES:
+            raise RuntimeError(
+                "longcat causal multi product rules are not dense and routed gated silu")
+        return _bill_longcat_causal_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -16343,7 +16395,7 @@ def _longcat_moe_ok(ffn: Ffn) -> bool:
     )
 
 
-def _longcat_attn_ok(layer: Layer, v_dim: int) -> bool:
+def _longcat_attn_ok(layer: Layer, v_dim: int, roles: dict[str, str] | None = None) -> bool:
     core = layer.core
     if (core.kind != "gqa" or core.n_q != _LONGCAT_HEADS or core.n_kv != _LONGCAT_HEADS
             or core.qk_dim != _LONGCAT_QK or core.v_dim != v_dim
@@ -16361,15 +16413,18 @@ def _longcat_attn_ok(layer: Layer, v_dim: int) -> bool:
             or kv_up.n != _LONGCAT_HEADS * (_LONGCAT_NOPE + _LONGCAT_V) or kv_up.split != "col"
             or o.k != _LONGCAT_HEADS * _LONGCAT_V or o.n != h or o.split != "row"):
         return False
-    return all(ln.role == "" and ln.groups == 1 and ln.rows == "tok" for ln in layer.attn_linears)
+    want = roles or {}
+    return all(
+        ln.role == want.get(ln.name, "") and ln.groups == 1 and ln.rows == "tok"
+        for ln in layer.attn_linears)
 
 
-def _longcat_swiglu_ok(up: Linear, down: Linear) -> bool:
+def _longcat_swiglu_ok(up: Linear, down: Linear, role: str = "") -> bool:
     h = _LONGCAT_H
     return (
         up.name == "gate_up" and up.k == h and up.n == 2 * _LONGCAT_DFF and up.split == "col"
         and down.name == "down" and down.k == _LONGCAT_DFF and down.n == h and down.split == "row"
-        and up.role == "" and down.role == "" and up.groups == 1 and down.groups == 1
+        and up.role == role and down.role == role and up.groups == 1 and down.groups == 1
         and up.rows == "tok" and down.rows == "tok"
     )
 
@@ -16392,8 +16447,8 @@ def _bill_longcat_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
     the two-rule tuple. ir.py bills the dense rule only when ffn.kind is
     dense and the routed rule only when ffn.kind is moe. The one MTP layer
     stays untagged. vec_kind stays empty. product_rule stays empty. The
-    rows stay outside the front 60. FP8 twins, the n-gram class, the
-    LongcatCausalLM rows, and the Omni rows stay unbound.
+    rows stay outside the front 60. FP8 twins, the n-gram class, and the
+    Omni rows stay unbound. 0.538 bills LongcatCausalLM.
     """
     tag = "longcat flash"
     _longcat_flash_release_config(spec.id, c)
@@ -16469,7 +16524,294 @@ def _bill_longcat_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
         "on every main layer. ir.py bills the dense rule on the dense "
         "sublayer and the routed rule on the MoE sublayer. MTP stays "
         "untagged. The row stays outside the front 60. Chat-FP8, "
-        "Thinking-FP8, the n-gram class, LongcatCausalLM, and Omni stay unbound."
+        "Thinking-FP8, the n-gram class, and Omni stay unbound. "
+        "0.538 bills LongcatCausalLM."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
+def _longcat_causal_profile(model_id: str) -> tuple[bool, int] | None:
+    if model_id == _LONGCAT_2601:
+        return (False, 1)
+    if model_id == _LONGCAT_PROVER:
+        return (False, 0)
+    if model_id == _LONGCAT_2601_FP8:
+        return (True, 1)
+    return None
+
+
+def _longcat_causal_ignore_sha(names: object) -> str:
+    if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+        return ""
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()
+
+
+def _longcat_causal_fp8_config(c: dict) -> None:
+    """Refuse a Thinking-2601-FP8 quant block that is not the published row.
+
+    Ignored names are attention, norms, the router, embeddings, and the
+    head. No expert projection and no dense MLP projection is ignored, so
+    those GEMMs stay fp8 and match act_fmt. A name that is an expert or
+    dense projection is not this row.
+    """
+    tag = "longcat causal"
+    qc = c.get("quantization_config")
+    if not isinstance(qc, dict) or set(qc) != _LONGCAT_CAUSAL_QKEYS:
+        raise ValueError(f"{tag} quantization_config is not fp8")
+    if (qc.get("quant_method") != "fp8" or qc.get("fmt") != "e4m3"
+            or qc.get("activation_scheme") != "dynamic"):
+        raise ValueError(f"{tag} quantization_config is not fp8")
+    if list(qc.get("weight_block_size") or []) != [128, 128]:
+        raise ValueError(f"{tag} weight_block_size is not [128, 128]")
+    if c.get("disable_quant_module") != ["self_attn"]:
+        raise ValueError(f"{tag} disable_quant_module is not ['self_attn']")
+    ignored = qc.get("ignored_layers")
+    if _longcat_causal_ignore_sha(ignored) != _LONGCAT_CAUSAL_FP8_IGNORE_SHA:
+        names = ignored if isinstance(ignored, list) else []
+        if any(isinstance(n, str) and _LONGCAT_EXP_RE.match(n) for n in names):
+            raise ValueError(f"{tag} ignored expert projections are not the published row")
+        if any(isinstance(n, str) and _LONGCAT_DEN_RE.match(n) for n in names):
+            raise ValueError(f"{tag} ignored dense projections are not the published row")
+        raise ValueError(f"{tag} ignored_layers is not the published row")
+
+
+def _longcat_causal_release_config(model_id: str, c: dict) -> tuple[bool, int]:
+    """Refuse a LongcatCausalLM release that is not one published row.
+
+    The builder still names attention_method, the extra MLA fields, and
+    rope_type. Those messages stay so an older refusal needle still matches.
+    Yarn factor, max context, and rope_theta are part of the published row.
+    A different value must not reach the product rules.
+    """
+    tag = "longcat causal"
+    prof = _longcat_causal_profile(model_id)
+    if prof is None:
+        raise ValueError(f"{tag} id is not the published row")
+    fp8, _n_mtp = prof
+    if c.get("model_type", "longcat") != "longcat":
+        raise ValueError(f"{tag} model_type is not longcat")
+    if c.get("architectures") != ["LongcatCausalLM"]:
+        raise ValueError(f"{tag} architecture is not LongcatCausalLM")
+    if c.get("hidden_act", "silu") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    for key in _LONGCAT_CAUSAL_EXTRA:
+        if c.get(key) not in (None, False, 0):
+            raise ValueError(f"longcat field {key} is not the published MLA stack")
+    if c.get("attention_method") != "MLA":
+        raise ValueError("longcat attention_method is not MLA")
+    rope = c.get("rope_scaling")
+    if not isinstance(rope, dict) or rope.get("rope_type") != "deepseek_yarn":
+        raise ValueError("longcat rope_scaling is not deepseek_yarn")
+    for key in ("torch_dtype", "dtype"):
+        if key in c and c[key] != "bfloat16":
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    if fp8:
+        _longcat_causal_fp8_config(c)
+    elif "quantization_config" in c or "disable_quant_module" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    geo = {
+        "hidden_size": _LONGCAT_H,
+        "num_layers": _LONGCAT_BLOCKS,
+        "ffn_hidden_size": _LONGCAT_DFF,
+        "expert_ffn_hidden_size": _LONGCAT_DE,
+        "n_routed_experts": _LONGCAT_EXP,
+        "zero_expert_num": _LONGCAT_ZERO,
+        "moe_topk": _LONGCAT_TOPK,
+        "vocab_size": _LONGCAT_VOCAB,
+        "max_position_embeddings": _LONGCAT_CAUSAL_CTX,
+        "num_attention_heads": _LONGCAT_HEADS,
+        "q_lora_rank": _LONGCAT_QLORA,
+        "kv_lora_rank": _LONGCAT_KVLORA,
+        "bos_token_id": 1,
+        "eos_token_id": 2,
+    }
+    if any(_longcat_int(c, key) != value for key, value in geo.items()):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if c.get("zero_expert_type") != "identity":
+        raise ValueError(f"{tag} zero expert is not identity")
+    nope = _longcat_int(c, "qk_nope_head_dim")
+    rope_dim = _longcat_int(c, "qk_rope_head_dim")
+    vdim = _longcat_int(c, "v_head_dim")
+    if (nope != _LONGCAT_NOPE or rope_dim != _LONGCAT_ROPE or vdim != _LONGCAT_V
+            or nope is None or rope_dim is None or nope + rope_dim != _LONGCAT_QK):
+        raise ValueError(f"{tag} qk_head_dim is not the published row")
+    if set(rope) != set(_LONGCAT_CAUSAL_ROPE):
+        raise ValueError(f"{tag} config is not the published row")
+    for key, want in _LONGCAT_CAUSAL_ROPE.items():
+        got = rope[key]
+        if type(got) is not type(want) or got != want:
+            raise ValueError(f"{tag} config is not the published row")
+    expect = _LONGCAT_CAUSAL_FP8_KEYS if fp8 else _LONGCAT_CAUSAL_KEYS
+    if set(c) != expect or c.get("auto_map") != _LONGCAT_CAUSAL_AUTO:
+        raise ValueError(f"{tag} config is not the published row")
+    if (c["attention_bias"] is not False or c["mla_scale_q_lora"] is not True
+            or c["mla_scale_kv_lora"] is not True or c["use_cache"] is not True):
+        raise ValueError(f"{tag} config is not the published row")
+    if (type(c["attention_dropout"]) is not float or c["attention_dropout"] != 0.0
+            or type(c["rms_norm_eps"]) is not float or c["rms_norm_eps"] != 1e-5
+            or type(c["rope_theta"]) is not float or c["rope_theta"] != _LONGCAT_CAUSAL_THETA
+            or type(c["routed_scaling_factor"]) is not float
+            or c["routed_scaling_factor"] != 6.0):
+        raise ValueError(f"{tag} config is not the published row")
+    return prof
+
+
+def _bill_longcat_causal_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.538: bill published LongcatCausalLM silu(gate)*up on the main stack.
+
+    The dense-kind SwiGLU is down(silu(gate) * up). Routed experts are the
+    same formula. Identity zero-experts and the parallel dense width on the
+    MoE sublayer reject routed_plain and routed_shared_one. There is no
+    shared expert and no group routing, so the routed rule is
+    routed_gated_silu_product. The parallel dense SiLU stays the historical
+    act and does not insert mlp_mul. hidden_act is absent and the class
+    default is silu. Dense SiLU stays act. Routed SiLU stays expert_act
+    and moves before expert.down. Each billed site inserts mlp_mul.
+    mlp_mul a_fmt follows act_fmt.
+
+    Width is 28 * 12288 + 28 * 8 * 2048 = 802,816 elements per token.
+    Eight is top_k * n_routed / (n_routed + zero). Every main layer stores
+    the two-rule tuple. ir.py bills the dense rule only when ffn.kind is
+    dense and the routed rule only when ffn.kind is moe. MTP stays
+    untagged. Prover has no MTP. vec_kind stays empty. product_rule stays
+    empty. The rows stay outside the front 60.
+
+    Thinking-2601-FP8 ignores no expert or dense projection. Those GEMMs
+    are fp8 and match act_fmt fp8, so mlp_mul matches them. Attention GEMMs
+    stay bf16 through act_attn and are not a product site. Chat-FP8 and
+    Thinking-FP8 still keep ignored expert and dense blocks in bf16, so
+    they stay unbound.
+    """
+    tag = "longcat causal"
+    fp8, n_mtp = _longcat_causal_release_config(spec.id, c)
+    h = _LONGCAT_H
+    fm = dict(spec.formats)
+    if fp8:
+        if not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16":
+            raise ValueError(f"{tag} activation is not fp8")
+        if (spec.fmt("expert").fmt != "fp8" or spec.fmt("mlp").fmt != "fp8"
+                or spec.act_fmt_for("expert") != "fp8" or spec.act_fmt_for("mlp") != "fp8"
+                or spec.fmt("attn").fmt != "bf16" or spec.act_fmt_for("attn") != "bf16"
+                or spec.fmt("router").fmt != "fp32"
+                or spec.fmt("embed").fmt != "bf16" or spec.fmt("lm_head").fmt != "bf16"
+                or spec.fmt("mtp").fmt != "bf16"):
+            raise ValueError(f"{tag} activation is not fp8")
+        if any(k in fm for k in (
+                "expert_bf16", "mlp_bf16", "act_expert_bf16", "act_mlp_bf16")):
+            raise ValueError(f"{tag} gemm activation does not match act_fmt")
+        if "mtp_fp8" not in fm or "mtp_kv_a" not in fm or "act_attn" not in fm:
+            raise ValueError(f"{tag} activation is not fp8")
+    else:
+        if spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16":
+            raise ValueError(f"{tag} activation is not bf16")
+        if any(spec.fmt(role).fmt != "bf16"
+               for role in ("attn", "embed", "expert", "lm_head", "mlp")):
+            raise ValueError(f"{tag} activation is not bf16")
+        if spec.fmt("router").fmt != "fp32":
+            raise ValueError(f"{tag} activation is not bf16")
+        if any(k in fm for k in (
+                "expert_bf16", "mlp_bf16", "act_expert_bf16", "act_mlp_bf16",
+                "act_attn", "mtp_fp8", "mtp_kv_a")):
+            raise ValueError(f"{tag} gemm activation does not match act_fmt")
+        if n_mtp:
+            if "mtp" not in fm or spec.fmt("mtp").fmt != "bf16":
+                raise ValueError(f"{tag} activation is not bf16")
+        elif "mtp" in fm:
+            raise ValueError(f"{tag} activation is not bf16")
+    if (spec.vec_kind or spec.hidden != h or spec.n_layers != _LONGCAT_LAYERS
+            or len(spec.layers) != _LONGCAT_LAYERS or spec.max_ctx != _LONGCAT_CAUSAL_CTX
+            or spec.vocab != _LONGCAT_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None or spec.lookup_params != 0
+            or spec.final_norm_params is not None or spec.ngram_dim != 0):
+        raise ValueError(f"{tag} id is not the published row")
+    if len(spec.mtp_layers) != n_mtp:
+        raise ValueError(f"{tag} mtp is not one layer" if n_mtp else f"{tag} mtp is set")
+    if n_mtp:
+        draft = spec.mtp_layers[0]
+        if draft.vec_kind or draft.product_rule or draft.product_rules:
+            raise ValueError(f"{tag} mtp product rule is set")
+        attn_roles = _LONGCAT_CAUSAL_MTP_ATTN if fp8 else None
+        ffn_role = "mtp_fp8" if fp8 else ""
+        if not _longcat_dense_ok(draft.ffn) or not _longcat_attn_ok(draft, _LONGCAT_QK, attn_roles):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if [ln.name for ln in draft.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError(f"{tag} mtp is not one layer")
+        if (not _longcat_swiglu_ok(draft.ffn_linears[0], draft.ffn_linears[1], ffn_role)
+                or draft.misc_params != 4 * h + _LONGCAT_QLORA + _LONGCAT_KVLORA):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if fp8:
+            if spec.mtp_eh_params != 2 * h * h or spec.mtp_eh_role != "mtp_fp8":
+                raise ValueError(f"{tag} mtp is not one layer")
+        elif spec.mtp_eh_params or spec.mtp_eh_role:
+            raise ValueError(f"{tag} mtp is not one layer")
+    elif spec.mtp_eh_params or spec.mtp_eh_role:
+        raise ValueError(f"{tag} mtp is set")
+    if any(L.ffn.expert_role or any(ln.role for ln in L.ffn_linears) for L in spec.layers):
+        raise ValueError(f"{tag} gemm activation does not match act_fmt")
+    attn_misc = 2 * h + _LONGCAT_QLORA + _LONGCAT_KVLORA
+    out: list[Layer] = []
+    n_moe = 0
+    n_dense = 0
+    for i, layer in enumerate(spec.layers):
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError(f"{tag} vec_kind is already set")
+        if not _longcat_attn_ok(layer, _LONGCAT_V):
+            raise ValueError(f"{tag} attention is not the published row")
+        if i % 2 == 0:
+            n_moe += 1
+            if not _longcat_moe_ok(layer.ffn):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down", "router"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            up, down, router = layer.ffn_linears
+            if (not _longcat_swiglu_ok(up, down)
+                    or router.name != "router" or router.k != h or router.n != _LONGCAT_POOL
+                    or router.split != "rep" or router.role != "" or router.groups != 1
+                    or router.rows != "tok"
+                    or layer.misc_params != attn_misc + _LONGCAT_POOL):
+                raise ValueError(f"{tag} expert is not swiglu")
+        else:
+            n_dense += 1
+            if not _longcat_dense_ok(layer.ffn):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if (not _longcat_swiglu_ok(layer.ffn_linears[0], layer.ffn_linears[1])
+                    or layer.misc_params != attn_misc):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+        out.append(replace(layer, product_rules=_LONGCAT_CAUSAL_RULES))
+    if n_moe != _LONGCAT_BLOCKS or n_dense != _LONGCAT_BLOCKS:
+        raise ValueError(f"{tag} geometry is not the published row")
+    if fp8:
+        act_note = (
+            "Thinking-2601-FP8 ignores no expert or dense projection, so "
+            "those GEMMs are fp8 and match act_fmt fp8. Attention GEMMs stay "
+            "bf16 through act_attn and are not a product site. "
+        )
+    else:
+        act_note = "Weights and activations are bf16. "
+    mtp_note = "MTP stays untagged. " if n_mtp else "This row has no MTP. "
+    note = (
+        "0.538: longcat causal is down(silu(gate) * up) on the dense-kind "
+        "SwiGLU and on the routed experts. Identity zero-experts and the "
+        "parallel dense width reject routed_plain and routed_shared_one. "
+        "There is no shared expert and no group routing, so the routed rule "
+        "is routed_gated_silu_product. The parallel dense SiLU on the MoE "
+        "sublayer stays the historical act and does not insert mlp_mul. "
+        "Dense SiLU stays act. Routed SiLU stays expert_act. Each billed "
+        "site inserts mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act "
+        "stays bf16. "
+        + act_note
+        + "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product and routed_gated_silu_product "
+        "on every main layer. ir.py bills the dense rule on the dense "
+        "sublayer and the routed rule on the MoE sublayer. "
+        + mtp_note
+        + "The row stays outside the front 60. Chat-FP8 and Thinking-FP8 "
+        "keep ignored bf16 blocks, so they stay unbound. The n-gram class "
+        "and Omni stay unbound."
     )
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
@@ -16630,6 +16972,11 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # treats a missing zero_expert_type as identity or pads a different V.
     if model_id in _LONGCAT_FLASH_IDS:
         _longcat_flash_release_config(model_id, c)
+    # 0.538: refuse a perturbed LongcatCausalLM release before the builder
+    # accepts a different yarn factor or treats a missing zero_expert_type
+    # as identity.
+    if model_id in _LONGCAT_CAUSAL_IDS:
+        _longcat_causal_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):
