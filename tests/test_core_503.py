@@ -67,7 +67,7 @@ def _vec(ops):
 
 
 def test_version_and_catalog_stay():
-    assert __version__ == "0.510.0"
+    assert __version__ == "0.511.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -78,7 +78,7 @@ def test_version_and_catalog_stay():
     assert "glm-4.5" not in vr.GLM5_IDS and "glm-4.6" not in vr.GLM5_IDS
     assert vr.RULE_ROUTED_PLAIN == "routed_plain_silu_product"
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_ROUTED_PLAIN
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 36
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 37
 
 
 def test_mellum_uses_the_existing_routed_rule():
