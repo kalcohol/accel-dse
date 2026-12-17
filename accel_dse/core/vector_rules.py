@@ -675,6 +675,21 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "jais-3-375b-a23b-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "jais-3-mova-36b-a4b": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "jais-3-mova-36b-a4b-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.526: official LiquidAI LFM2 MoE rows. Lfm2Moe dense layers and the
+    # routed experts are w2(silu(w1) * w3). The first two layers are dense.
+    # The rest are plain routed MoE (n_shared=0, top-4). There is no shared
+    # expert and no MTP.
+    # 24B: 2 * 11776 + 38 * 4 * 1536 = 257,024.
+    # 8B: 2 * 7168 + 22 * 4 * 1792 = 172,032.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and
+    # routed_plain_silu_product only when ffn.kind is moe.
+    # The rows stay outside the front 60 (indices 94, 95, and 128).
+    # Dense LFM2 rows stay on their existing binding. The DSpark wrapper
+    # (index 182) is a draft head on the FP8 target and stays off.
+    "lfm2.5-24b-a2b": (RULE_DENSE, RULE_ROUTED_PLAIN),
+    "lfm2.5-24b-a2b-fp8": (RULE_DENSE, RULE_ROUTED_PLAIN),
+    "lfm2.5-8b-a1b": (RULE_DENSE, RULE_ROUTED_PLAIN),
 }
 
 
