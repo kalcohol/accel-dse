@@ -11882,6 +11882,261 @@ def _bill_ernie_0_3b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.510: LFM2.5-2.6B. Lfm2MLP is w2(silu(w1) * w3). The published
+# transformers_version is 5.2.0. The same forward body is in v4.55.4 and
+# in current main. block_use_swiglu is true and the class does not branch
+# on it. block_auto_adjust_ff_dim is false, so the width is
+# intermediate_size. All 30 layers use this MLP (22 short conv, 8 GQA).
+# The same-width clones stay off this id. The row is outside the front 60.
+_LFM2_26 = "lfm2.5-2.6b"
+_LFM2_26_GEOM = (2048, 10752, 30, 32, 8)
+_LFM2_26_TYPES = (
+    "conv", "conv", "full_attention",
+    "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "conv", "full_attention",
+    "conv", "conv", "full_attention",
+    "conv", "conv", "full_attention",
+    "conv", "conv",
+)
+_LFM2_26_KEYS = frozenset({
+    "architectures", "block_auto_adjust_ff_dim", "block_dim",
+    "block_ffn_dim_multiplier", "block_mlp_init_scale", "block_multiple_of",
+    "block_norm_eps", "block_out_init_scale", "block_use_swiglu",
+    "block_use_xavier_init", "bos_token_id", "conv_L_cache", "conv_bias",
+    "conv_dim", "conv_use_xavier_init", "dtype", "eos_token_id",
+    "hidden_size", "initializer_range", "intermediate_size", "layer_types",
+    "max_position_embeddings", "model_type", "norm_eps", "num_attention_heads",
+    "num_heads", "num_hidden_layers", "num_key_value_heads", "pad_token_id",
+    "rope_parameters", "tie_word_embeddings", "transformers_version",
+    "use_cache", "use_pos_enc", "vocab_size",
+})
+_LFM2_26_ROPE = {"rope_theta": 10000000.0, "rope_type": "default"}
+
+
+def _bill_lfm2_2_6b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.510: bill published LFM2.5-2.6B dense silu(w1)*w3.
+
+    Lfm2MLP.forward (transformers modeling_lfm2.py, the class named by
+    transformers_version 5.2.0, and the same body in v4.55.4 and current
+    main) is w2(F.silu(w1(x)) * w3(x)). The three linears are bias=False.
+    F.silu is x * sigmoid(x). The product is not upcast, clamped, or
+    scaled. The forward does not read hidden_act and does not branch on
+    block_use_swiglu. The published flag is true, and a false flag is not
+    this row. block_auto_adjust_ff_dim is false, so the GEMM width is
+    intermediate_size, not the fused gate_up rows. SiLU stays act and
+    moves before mlp.down. The product is mlp_mul. All 30 layers use this
+    MLP: 22 Lfm2ShortConv layers and 8 Lfm2Attention layers. The width is
+    30 * 10752 = 322,560 elements per token. There is no expert pool.
+    vec_kind stays empty. product_rule is the existing dense_silu_product
+    id. This does not add a vec_kind. Lfm2RMSNorm is the T5 recipe and
+    does upcast, but operator_norm, ffn_norm, and embedding_norm are
+    outside the product. The historical attn_norm, ffn_norm, and
+    final_norm stay where they are. Attention q_layernorm and k_layernorm
+    are Lfm2RMSNorm(head_dim) and also upcast. Those weights are already
+    in misc_params (2 * head_dim). This bill does not emit q_rms or k_rms.
+    The short-conv B*x and C*y gates stay on the existing state_update.
+    The conv cache index clamp is not this product. RoPE casts the
+    frequency multiply to float. That cast stays on the existing rope op.
+    Softmax is computed in fp32 and cast back. That stays on softmax.
+    There is no attention output gate. q width is num_attention_heads *
+    head_dim. head_dim is omitted, so it is hidden // heads (64). q width
+    is 32 * 64 = 2048 and equals hidden. k / v width is 8 * 64 = 512.
+    The published attention is four linears. The IR already stores q / k
+    / v / o and may fuse qkv. This bill does not change those GEMMs.
+    The row stays outside the first 60 catalog rows and is not moved.
+    There is no FP8 twin. lfm2.5-2.6b-base, lfm2.5-vl-3b, and d1-3b are
+    the same text width and are not this id.
+    """
+    if spec.id != _LFM2_26:
+        raise ValueError("lfm2 2.6b id is not the published row")
+    if c.get("model_type") != "lfm2":
+        raise ValueError("lfm2 2.6b model_type is not lfm2")
+    if c.get("architectures") != ["Lfm2ForCausalLM"]:
+        raise ValueError("lfm2 2.6b architecture is not lfm2")
+    if c.get("transformers_version") != "5.2.0":
+        raise ValueError("lfm2 2.6b transformers_version is not 5.2.0")
+    if c.get("block_use_swiglu") is not True:
+        raise ValueError("lfm2 2.6b block_use_swiglu is not true")
+    if c.get("block_auto_adjust_ff_dim") is not False:
+        raise ValueError("lfm2 2.6b block_auto_adjust_ff_dim is not false")
+    if "hidden_act" in c:
+        raise ValueError("lfm2 2.6b hidden_act is set")
+    if any((("swiglu" in k and k != "block_use_swiglu") or "clamp" in k) for k in c):
+        raise ValueError("lfm2 2.6b swiglu_limit is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("lfm2 2.6b partial_rotary_factor is set")
+    if "output_gate_type" in c:
+        raise ValueError("lfm2 2.6b output_gate_type is set")
+    if "lfm2_mlp_fusion" in c:
+        raise ValueError("lfm2 2.6b fusion flag is set")
+    if "output_softcap" in c:
+        raise ValueError("lfm2 2.6b output_softcap is set")
+    if "full_attn_idxs" in c:
+        raise ValueError("lfm2 2.6b full_attn_idxs is set")
+    if "tie_embedding" in c:
+        raise ValueError("lfm2 2.6b tie_embedding is set")
+    if "sage_decision_attention" in c:
+        raise ValueError("lfm2 2.6b sage marker is set")
+    if "jev_prompt_attention" in c:
+        raise ValueError("lfm2 2.6b jev prompt attention is set")
+    for key in ("vision_config", "text_config", "mtp_num_hidden_layers",
+                "num_nextn_predict_layers"):
+        if c.get(key):
+            raise ValueError("lfm2 2.6b extra key is set")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "n_shared_experts",
+                "shared_expert_intermediate_size", "num_dense_layers"):
+        if key in c:
+            raise ValueError("lfm2 2.6b moe key is set")
+    if "head_dim" in c:
+        raise ValueError("lfm2 2.6b head_dim is set")
+    if tuple(c.get("layer_types") or ()) != _LFM2_26_TYPES:
+        raise ValueError("lfm2 2.6b layer_types is not the published pattern")
+    if "rope_scaling" in c:
+        raise ValueError("lfm2 2.6b rope_scaling is set")
+    if "rope_theta" in c:
+        raise ValueError("lfm2 2.6b rope_theta is set")
+    if c.get("rope_parameters") != _LFM2_26_ROPE:
+        raise ValueError("lfm2 2.6b rope_parameters is not the published row")
+    if "sliding_window" in c or c.get("use_sliding_window") is True:
+        raise ValueError("lfm2 2.6b sliding_window is set")
+    if "attention_bias" in c or "mlp_bias" in c or "use_bias" in c:
+        raise ValueError("lfm2 2.6b bias key is set")
+    if "torch_dtype" in c or c.get("dtype") != "bfloat16":
+        raise ValueError("lfm2 2.6b dtype is not bfloat16")
+    if c.get("tie_word_embeddings") is not True:
+        raise ValueError("lfm2 2.6b tie_word_embeddings is not true")
+    if c.get("norm_eps") != 1e-5:
+        raise ValueError("lfm2 2.6b norm_eps is not 1e-5")
+    if c.get("block_norm_eps") != 1e-5:
+        raise ValueError("lfm2 2.6b block_norm_eps is not 1e-5")
+    if c.get("initializer_range") != 0.02:
+        raise ValueError("lfm2 2.6b initializer_range is not 0.02")
+    if c.get("vocab_size") != 128000:
+        raise ValueError("lfm2 2.6b vocab_size is not 128000")
+    if (c.get("bos_token_id"), c.get("eos_token_id"), c.get("pad_token_id")) != (124894, 124900, 124893):
+        raise ValueError("lfm2 2.6b token ids are not the published row")
+    if c.get("max_position_embeddings") != 131072:
+        raise ValueError("lfm2 2.6b max_position_embeddings is not 131072")
+    if c.get("use_cache") is not True:
+        raise ValueError("lfm2 2.6b use_cache is not true")
+    if c.get("use_pos_enc") is not True:
+        raise ValueError("lfm2 2.6b use_pos_enc is not true")
+    if c.get("conv_bias") is not False:
+        raise ValueError("lfm2 2.6b conv_bias is not false")
+    if c.get("conv_L_cache") != 3:
+        raise ValueError("lfm2 2.6b conv_L_cache is not 3")
+    if c.get("num_heads") != 32:
+        raise ValueError("lfm2 2.6b num_heads is not 32")
+    if c.get("block_dim") != 2048 or c.get("conv_dim") != 2048:
+        raise ValueError("lfm2 2.6b block width is not hidden")
+    if c.get("block_multiple_of") != 256:
+        raise ValueError("lfm2 2.6b block_multiple_of is not 256")
+    if c.get("block_ffn_dim_multiplier") != 1.0:
+        raise ValueError("lfm2 2.6b block_ffn_dim_multiplier is not 1")
+    if (c.get("block_mlp_init_scale") != 1.0 or c.get("block_out_init_scale") != 1.0
+            or c.get("block_use_xavier_init") is not True
+            or c.get("conv_use_xavier_init") is not True):
+        raise ValueError("lfm2 2.6b init flag is not the published row")
+    if "quantization_config" in c:
+        raise ValueError("lfm2 2.6b quantization_config is set")
+    if set(c) != _LFM2_26_KEYS:
+        raise ValueError("lfm2 2.6b config keys are not the published row")
+    h, inter, depth, heads, hkv = _LFM2_26_GEOM
+    hd = h // heads
+    kern = 3
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads")) != (h, inter, depth, heads, hkv):
+        raise ValueError("lfm2 2.6b geometry is not the published row")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("lfm2 2.6b quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.kv_fmt != "bf16"):
+        raise ValueError("lfm2 2.6b dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("lfm2 2.6b depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("lfm2 2.6b mtp is set")
+    if spec.vision is not None:
+        raise ValueError("lfm2 2.6b vision is set")
+    if spec.readout_rows:
+        raise ValueError("lfm2 2.6b readout is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("lfm2 2.6b final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("lfm2 2.6b vec_kind is already set")
+    if spec.hidden != h or spec.max_ctx != 131072 or spec.vocab != 128000 or spec.tie_embeddings is not True:
+        raise ValueError("lfm2 2.6b geometry is not the published row")
+    q_n = heads * hd
+    kv_n = hkv * hd
+    n_conv = 0
+    n_attn = 0
+    for i, L in enumerate(spec.layers):
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != inter or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("lfm2 2.6b mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("lfm2 2.6b mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * inter or down.k != inter or down.n != h:
+            raise ValueError("lfm2 2.6b mlp is not gate_up then down")
+        if _LFM2_26_TYPES[i] == "conv":
+            n_conv += 1
+            if (L.core is None or L.core.kind != "linear" or L.core.lin != "conv"
+                    or L.core.conv_channels != h or L.core.conv_kernel != kern
+                    or L.core.n_q or L.core.n_kv or L.core.window is not None
+                    or L.core.out_gate_fn or L.core.causal is not True or L.core.no_rope):
+                raise ValueError("lfm2 2.6b conv layer is not the published short conv")
+            if [ln.name for ln in L.attn_linears] != ["conv_in", "conv_out"]:
+                raise ValueError("lfm2 2.6b conv layer is not in_proj then out_proj")
+            cin, cout = L.attn_linears
+            if cin.k != h or cin.n != 3 * h or cout.k != h or cout.n != h:
+                raise ValueError("lfm2 2.6b conv layer is not in_proj then out_proj")
+            if L.misc_params != h * kern + 2 * h:
+                raise ValueError("lfm2 2.6b conv misc is not kernel plus two norms")
+        else:
+            n_attn += 1
+            if (L.core is None or L.core.kind != "gqa" or L.core.lin
+                    or L.core.n_q != heads or L.core.n_kv != hkv
+                    or L.core.qk_dim != hd or L.core.v_dim != hd
+                    or L.core.window is not None or L.core.rope_dim != 0 or L.core.no_rope
+                    or L.core.out_gate_fn or L.core.causal is not True):
+                raise ValueError("lfm2 2.6b attention is not gqa")
+            if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+                raise ValueError("lfm2 2.6b attention is not q k v o")
+            q, k, v, o = L.attn_linears
+            if (q.k != h or q.n != q_n or q.n != h or k.n != kv_n or v.n != kv_n
+                    or o.k != q_n or o.n != h or k.n == h):
+                raise ValueError("lfm2 2.6b q width is not heads times head_dim")
+            if L.misc_params != 2 * hd + 2 * h:
+                raise ValueError("lfm2 2.6b attn misc is not qk norm plus two norms")
+    if n_conv != 22 or n_attn != 8:
+        raise ValueError("lfm2 2.6b hybrid mix is not 22 conv and 8 attention")
+    note = (
+        "0.510: LFM2.5-2.6B MLP is w2(silu(w1) * w3). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "Block RMSNorm stays on the historical dtype. "
+        "Attention q/k RMSNorm stays unbilled. "
+        "Short-conv element gates stay on the existing state_update. "
+        "RoPE stays on the existing rope op. "
+        "There is no attention output gate. "
+        "The four attention linears stay the existing q / k / v / o GEMMs. "
+        "q width equals hidden. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -11984,6 +12239,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("ernie 0.3b product rule is not dense_silu_product")
         return _bill_ernie_0_3b_product(spec, c)
+    if spec.id == _LFM2_26:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("lfm2 2.6b product rule is not dense_silu_product")
+        return _bill_lfm2_2_6b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 

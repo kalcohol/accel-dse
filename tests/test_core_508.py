@@ -93,7 +93,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.509.0"
+    assert __version__ == "0.510.0"
     assert WIDTH == 86_016
     assert WIDTH_28 == WIDTH
     ids = [e["id"] for e in entries()]
@@ -116,7 +116,7 @@ def test_version_catalog_and_rule():
         "shared_one_silu_product",
     }
     assert vr.UNBOUND_PRODUCT_RULES[_MID] == vr.RULE_DENSE
-    assert len(vr.UNBOUND_PRODUCT_RULES) == 35
+    assert len(vr.UNBOUND_PRODUCT_RULES) == 36
     assert "glm-4.5" not in vr.GLM5_IDS and "glm-4.6" not in vr.GLM5_IDS
     for mid in _CLONES + _WIDTH_28:
         assert mid not in vr.UNBOUND_PRODUCT_RULES

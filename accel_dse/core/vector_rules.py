@@ -502,6 +502,15 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # (index 125) stays off this table. No other catalog row has this
     # product width. This does not extend the 0.458 ERNIE MoE tag.
     "ernie-4.5-0.3b-pt": RULE_DENSE,
+    # 0.510: LFM2.5-2.6B dense MLP. vec_kind stays empty.
+    # Lfm2MLP is w2(silu(w1(x)) * w3(x)). 30 * 10752 = 322,560.
+    # block_use_swiglu is true and block_auto_adjust_ff_dim is false.
+    # hidden_act is absent. The row is 22 short-conv layers and 8 GQA
+    # layers. q width equals hidden. The row stays outside the front 60
+    # (index 126). There is no FP8 twin. Same-width clones stay off this
+    # table: lfm2.5-2.6b-base (index 127), lfm2.5-vl-3b (index 135),
+    # and d1-3b (index 137).
+    "lfm2.5-2.6b": RULE_DENSE,
 }
 
 
