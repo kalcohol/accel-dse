@@ -6,6 +6,19 @@
 
 
 
+## [0.535.0] — 2026-12-17
+
+### 多芯片并行（TP / PP / EP）与片间带宽
+
+新增 `accel_dse/core/parallel_insight.py`。`insight_parallel` 的每个拓扑、每个芯片数、每个带宽倍数都是一次真实 `evaluate()`，不拟合。
+
+- 在固定 `n_chips`（显式给出；否则用场景布局的卡数，单卡场景为 8）上枚举 `tp * pp * ep = n_chips` 且 `parallel.enumerate_layouts` 接受的布局。稠密模型 `ep = 1`。MoE 模型允许 `ep > 1`（`dp = ep`，`etp = tp`，因此 `ep·etp = tp·dp`）。放不下或 `evaluate()` 拒绝的点记 `feasible`、`oom`、`reason`。
+- `chip_sweep` 默认 1、2、4、8、16（不超过 `max_chips`，并包含 `n_chips`）。每个芯片数给出最优 TPOT 和最优吞吐，以及相对最小可放下芯片数的扩展效率（理想线性为 1）。
+- `bw_sweep` 按倍数缩放场景的片间 scale-up 带宽 `link.GBps`（默认 0.25、0.5、1、2、4）。报告时延、吞吐、相对 1× 的加速和是否 LINK bound。
+- `POST /api/insight_parallel` 与 CLI `insight-parallel`。静态构建把该接口放进慢车道。已有 `/api/eval`、`/api/insight_kv`、`/api/insight_vec` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 25。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.534.0] — 2026-12-17
 
 ### LongCat-Flash `longcat_flash` 按两条已有规则入账
