@@ -4,6 +4,7 @@ Qwen4MoeForConditionalGeneration subclasses Qwen4Exp. The published forward
 is the same GDN / QSA / gated-residual / PLE / shared-expert MoE stack.
 Geometry is not Qwen3.8-Flash-Next. No new vec_kind and no new product_rule.
 Routed plus shared is two rules, so both rows stay out of UNBOUND_PRODUCT_RULES.
+0.517 sets product_rules to those two existing ids. product_rule stays empty.
 Official FP8 quantizes routed experts and the PLE table only.
 """
 from __future__ import annotations
@@ -29,7 +30,7 @@ _SHARED = 40 * 512
 
 
 def test_version():
-    assert __version__ == "0.516.0"
+    assert __version__ == "0.517.0"
 
 
 def test_catalog_tail_and_family():
@@ -112,7 +113,10 @@ def test_official_geometry_reuses_qwen4exp():
         assert (ffn.n_experts, ffn.top_k, ffn.d_expert, ffn.n_shared, ffn.d_shared) == (256, 8, 512, 1, 512)
         assert m.vec_kind == "" and {L.vec_kind for L in m.layers} == {""}
         assert {L.product_rule for L in m.layers} == {""}
+        assert {L.product_rules for L in m.layers} == {
+            ("routed_gated_silu_product", "shared_positive_silu_product")}
         assert {L.product_rule for L in m.mtp_layers} == {""}
+        assert {L.product_rules for L in m.mtp_layers} == {()}
         assert m.vision is not None and m.vision.params == 446_571_248 and m.vision.extra == 0
         assert m.vision.ln_mode == "qwen35" and m.vision.post[1] == (4608, 2048)
         assert m.active_params() == 3_831_985_280

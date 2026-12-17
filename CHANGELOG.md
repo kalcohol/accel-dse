@@ -6,6 +6,22 @@
 
 
 
+## [0.517.0] — 2026-12-17
+
+### Qwen4-35B-A3B 按两条已有规则入账
+
+`Qwen/Qwen4-35B-A3B`（目录下标 377）和 `Qwen/Qwen4-35B-A3B-FP8`（下标 378）。两条都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+文本 `model_type` 是 `qwen4_moe_text`，`architectures` 是 `Qwen4MoeForConditionalGeneration`，`hidden_act` 是 `silu`，`dtype` 是 `bfloat16`。40 层 MoE：`num_experts=256`，`num_experts_per_tok=8`，`moe_intermediate_size=512`，`shared_expert_intermediate_size=512`。路由专家和共享专家都是 `down(silu(gate) * up)`。一条 `product_rule` 写不了两个插入点。
+
+`Layer.product_rules` 默认是空元组。`vec_kind` 有绑定时仍然优先。没有绑定时，`product_rule` 和 `product_rules` 不能同时非空。`product_rules` 至少两条、不能重复、每条都必须在 `RULES` 里。单条规则仍走 `product_rule`。`UNBOUND_PRODUCT_RULES` 仍是 40 条。新表 `UNBOUND_MULTI_PRODUCT_RULES` 是 2 条，导入时对照 `RULES`，并与 `UNBOUND_PRODUCT_RULES` 和已绑定 `vec_kind` 的允许名单互斥。
+
+两条的 `vec_kind` 和 `product_rule` 都保持空。40 个主栈 MoE 层的 `product_rules` 是 `("routed_gated_silu_product", "shared_positive_silu_product")`。MTP 层不打标。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+每层两个 `mlp_mul`。共享专家的 `vec` 是 `tokens * 512`，路由专家的 `vec` 是 `tokens * 8 * 512`。40 层合计 `40 * (8 + 1) * 512 = 184,320`。`a_fmt` 跟模型 `act_fmt`。bf16 行是 bf16。官方 FP8 只量化路由专家 GEMM 和 PLE 表，模型 `act_fmt` 仍是 bf16，所以两个 `mlp_mul` 也是 bf16；路由专家 GEMM 的 `a_fmt` 仍是 fp8，共享专家 GEMM 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。`glm-4.5` / `glm-4.6` / `glm-4.7` / `glm-4.7-fp8` 与 `qwen3.6-27b` / `qwen3.6-27b-fp8` 不动。
+
+门拒绝改过的 `model_type`、架构、`hidden_act`、`dtype`、量化、MoE 几何、`mlp_only_layers`、`first_k_dense_replace`，以及 swiglu / clamp 键。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.516.0] — 2026-12-17
 
 ### Dory1.0-4B 按发布的稠密 SwiGLU 相乘入账

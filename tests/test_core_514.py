@@ -4,8 +4,9 @@ Official bf16 and official block-128 FP8 twins join QWEN35_IDS. The published
 text stack is qwen3_5_moe_text, hidden_act silu, L=40, d_expert=512, top_k=8,
 d_shared=512. vec_kind stays qwen35_moe. The two existing rules are
 routed_gated_silu_product and shared_positive_silu_product. No new vec_kind
-and no new product_rule. UNBOUND_PRODUCT_RULES stays at 39. qwen4-35b-a3b
-and its FP8 twin stay untagged. glm-4.5 / glm-4.6 stay off glm5_swiglu.
+and no new product_rule. UNBOUND_PRODUCT_RULES stays at 40. qwen4-35b-a3b
+and its FP8 twin are not in QWEN35_IDS. 0.517 bills them through
+product_rules. glm-4.5 / glm-4.6 stay off glm5_swiglu.
 Fingerprints and the 388-row catalog stay put. The front 60 still ends at
 wan2.1-14b and wan2.1-1.3b.
 """
@@ -109,7 +110,7 @@ def _fpx(top):
 
 
 def test_version_allowlist_and_catalog():
-    assert __version__ == "0.516.0"
+    assert __version__ == "0.517.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -262,17 +263,33 @@ def test_perturbed_configs_are_refused():
     assert _pred_qwen35_moe(kept, _tc(load_release("Qwen/Qwen3.6-35B-A3B")["config"])).vec_kind == ""
 
 
-def test_qwen4_and_glm_stay_unbound():
-    for mid in ("qwen4-35b-a3b", "qwen4-35b-a3b-fp8", "glm-4.5", "glm-4.6",
-                "qwen3.6-27b", "qwen3.6-27b-fp8"):
+def test_qwen4_phase_c_and_glm_stay_unbound():
+    rules = ("routed_gated_silu_product", "shared_positive_silu_product")
+    for mid in ("qwen4-35b-a3b", "qwen4-35b-a3b-fp8"):
         m = get_model(mid)
         assert m.vec_kind == ""
         assert mid not in vr.QWEN35_IDS
         assert mid not in vr.UNBOUND_PRODUCT_RULES
+        assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == rules
+        assert {L.vec_kind for L in m.layers} == {""}
+        assert {L.product_rule for L in m.layers} == {""}
+        assert {L.product_rules for L in m.layers} == {rules}
+        assert {L.product_rule for L in m.mtp_layers} == {""}
+        assert {L.product_rules for L in m.mtp_layers} == {()}
+        names = _names(build_rank_ops(m, 0, Phase("prefill", 1, 16, 0), Shard()))
+        assert names.count("mlp_mul") == 2, mid
+    for mid in ("glm-4.5", "glm-4.6", "qwen3.6-27b", "qwen3.6-27b-fp8"):
+        m = get_model(mid)
+        assert m.vec_kind == ""
+        assert mid not in vr.QWEN35_IDS
+        assert mid not in vr.UNBOUND_PRODUCT_RULES
+        assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
         assert mid not in vr.GLM5_IDS
         assert {L.vec_kind for L in m.layers} == {""}
         assert {L.product_rule for L in m.layers} == {""}
+        assert {L.product_rules for L in m.layers} == {()}
         assert {L.product_rule for L in m.mtp_layers} == {""}
+        assert {L.product_rules for L in m.mtp_layers} == {()}
         li = next(i for i, L in enumerate(m.layers) if L.ffn.kind == "moe") if any(
             L.ffn.kind == "moe" for L in m.layers) else 0
         names = _names(build_rank_ops(m, li, Phase("prefill", 1, 16, 0), Shard()))

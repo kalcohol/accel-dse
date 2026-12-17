@@ -1581,7 +1581,7 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
                 ops.append(gemm(model, f"mlp.{l.name}", li, t, k, n, l.role or "mlp"))
                 if l.name == "gate_up":
                     ops.extend(_evo2_mlp_vecs(L.vec_kind, nact, li, af))
-        elif (dense_msg := vr.dense_message(L.vec_kind, L.product_rule)) is not None:
+        elif (dense_msg := vr.dense_message(L.vec_kind, L.product_rule, L.product_rules)) is not None:
             # 0.480: carbon, exaone, and the dense *_swiglu kinds share one emitter.
             # Kind-specific reject text still comes from the rule table.
             _emit_dense_silu(model, L, ops, li, t, tp, dense_msg)
@@ -1611,7 +1611,7 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
                 ops.append(gemm(model, f"mlp.{l.name}", li, t, k, n, l.role or "mlp"))
                 if l.name == "up":
                     ops.append(Op("gelu", "vector", li, vec=nact * 5, sfu=float(nact), a_fmt=af))
-        elif (bad := vr.dense_forbidden(L.vec_kind, L.product_rule)):
+        elif (bad := vr.dense_forbidden(L.vec_kind, L.product_rule, L.product_rules)):
             raise ValueError(bad)
         else:
             for l in L.ffn_linears:
@@ -1638,7 +1638,8 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
                 "shared_expert" if l.name.startswith("shared") else "mlp"))
             ops.append(gemm(model, f"moe.{l.name}", li, t, k, n, role, replicated=_repl(l, tp)))
             # 0.480: shared-expert silu(gate)*up. Shared SiLU stays unbilled.
-            shared_emit, shared_err = vr.shared_site(L.vec_kind, L.product_rule, l.name, f)
+            shared_emit, shared_err = vr.shared_site(
+                L.vec_kind, L.product_rule, l.name, f, L.product_rules)
             if shared_err:
                 raise ValueError(shared_err)
             if shared_emit:
@@ -1662,7 +1663,7 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
 
         def _pool(name: str, n_exp: int, d_exp: int, tokens: int, zero: int, role: str) -> None:
             # 0.480: routed silu(gate)*up guards live in vector_rules.
-            expert_err = vr.expert_failure(L.vec_kind, L.product_rule, f)
+            expert_err = vr.expert_failure(L.vec_kind, L.product_rule, f, L.product_rules)
             if expert_err:
                 raise ValueError(expert_err)
             if situ and not f.gated:
@@ -1683,12 +1684,12 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
                                         count=r.hit), share=u))
                 act = Op(f"{name}_act" if name == "expert" else f"{name}.act", "vector", li,
                          vec=r.pairs_local * d_loc * 4, sfu=r.pairs_local * d_loc * 2)
-                if vr.bills_expert_product(L.vec_kind, L.product_rule):
+                if vr.bills_expert_product(L.vec_kind, L.product_rule, L.product_rules):
                     # silu(gate)*up on the useful pairs, before down.
                     # SiLU stays the historical act op. Latent experts use
                     # the published expert activation. Padded GEMM rows,
                     # routing-weight scaling, and shared SiLU are not this op.
-                    fmt_key = vr.expert_fmt_key(L.vec_kind, L.product_rule)
+                    fmt_key = vr.expert_fmt_key(L.vec_kind, L.product_rule, L.product_rules)
                     a_fmt = model.act_fmt_for(role) if fmt_key == "expert_role" else model.act_fmt
                     ops.append(act)
                     ops.append(Op("mlp_mul", "vector", li, vec=float(r.pairs_local * d_loc),
@@ -1703,7 +1704,7 @@ def _rank_ops(model: ModelSpec, li: int, ph: Phase, sh: Shard = Shard(), layer: 
                     ops.append(_situ_op(li, r.pairs_local * d_loc))
                 ops.append(replace(gemm(model, f"{name}.down", li, r.m_e, d_loc, ein, role, count=r.hit),
                                    share=u))
-                if (not vr.bills_expert_product(L.vec_kind, L.product_rule)
+                if (not vr.bills_expert_product(L.vec_kind, L.product_rule, L.product_rules)
                         and not situ):
                     ops.append(act)
             if sh.ep > 1:

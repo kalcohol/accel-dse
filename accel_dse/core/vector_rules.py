@@ -9,6 +9,11 @@ Phase B (0.481) folds the hand-written validators named by ``LEGACY_TAGGERS``
 into ``AllowRow.predicate``. One dispatcher walks ``TAG_ORDER``. The two
 order slots stay hand-written. Do not add another nested swiglu tagger.
 
+Phase C (0.517) bills two or more existing rule ids through
+``Layer.product_rules`` when ``vec_kind`` has no binding. ``product_rule``
+stays the single-rule field. ``UNBOUND_PRODUCT_RULES`` is not that table.
+Do not add a ``vec_kind`` or a ``RULES`` id for a multi-rule pair.
+
 Catalog rows stay on ``EXTRA_TAIL``. Moving a row into the front 60 is a
 separate fingerprint rebaseline. A changelog may say the fingerprints are
 unchanged only after the stage fingerprint, the default pipe fingerprint,
@@ -211,15 +216,32 @@ def _shared_fail(profile: str, ffn: object) -> bool:
     raise KeyError(profile)
 
 
-def resolve(vec_kind: str, product_rule: str = "") -> tuple[tuple[ProductRule, ...], KindBinding | None]:
-    """Kind binding wins. ``product_rule`` applies only when the kind has none.
+def resolve(vec_kind: str, product_rule: str = "",
+            product_rules: tuple[str, ...] = ()) -> tuple[tuple[ProductRule, ...], KindBinding | None]:
+    """Kind binding wins. A product rule applies only when the kind has none.
 
-    An unknown rule id is a caller error. An empty rule and an unbound kind
-    select the historical tail (activation after down, no ``mlp_mul``).
+    ``product_rule`` is the single-rule field. ``product_rules`` is the
+    multi-rule field. A layer uses one of them. An unknown rule id is a
+    caller error. An empty rule and an unbound kind select the historical
+    tail (activation after down, no ``mlp_mul``).
     """
     binding = BINDINGS.get(vec_kind)
     if binding is not None:
         return tuple(RULES[i] for i in binding.rule_ids), binding
+    if product_rule and product_rules:
+        raise ValueError("product_rule and product_rules are both set")
+    if product_rules:
+        if len(product_rules) < 2:
+            raise ValueError("product_rules needs at least two rules")
+        if len(set(product_rules)) != len(product_rules):
+            raise ValueError("product_rules has a duplicate")
+        out = []
+        for rule_id in product_rules:
+            rule = RULES.get(rule_id)
+            if rule is None:
+                raise ValueError(f"unknown product rule {rule_id}")
+            out.append(rule)
+        return tuple(out), None
     if product_rule:
         rule = RULES.get(product_rule)
         if rule is None:
@@ -228,12 +250,13 @@ def resolve(vec_kind: str, product_rule: str = "") -> tuple[tuple[ProductRule, .
     return (), None
 
 
-def dense_message(vec_kind: str, product_rule: str = "") -> str | None:
+def dense_message(vec_kind: str, product_rule: str = "",
+                  product_rules: tuple[str, ...] = ()) -> str | None:
     """Reject-message when this layer inserts the dense silu product.
 
     ``None`` means this layer does not use that emitter.
     """
-    rules, binding = resolve(vec_kind, product_rule)
+    rules, binding = resolve(vec_kind, product_rule, product_rules)
     if not any(r.dense for r in rules):
         return None
     if binding is not None and binding.dense_message:
@@ -244,17 +267,19 @@ def dense_message(vec_kind: str, product_rule: str = "") -> str | None:
     return None
 
 
-def dense_forbidden(vec_kind: str, product_rule: str = "") -> str:
+def dense_forbidden(vec_kind: str, product_rule: str = "",
+                    product_rules: tuple[str, ...] = ()) -> str:
     """Non-empty when a dense FFN on this kind is a hard error."""
-    binding = BINDINGS.get(vec_kind)
+    _rules, binding = resolve(vec_kind, product_rule, product_rules)
     if binding is None:
         return ""
     return binding.dense_forbidden
 
 
-def expert_failure(vec_kind: str, product_rule: str, ffn: object) -> str:
+def expert_failure(vec_kind: str, product_rule: str, ffn: object,
+                   product_rules: tuple[str, ...] = ()) -> str:
     """Empty when the expert pool may bill the product, or the kind has no expert rule."""
-    rules, binding = resolve(vec_kind, product_rule)
+    rules, binding = resolve(vec_kind, product_rule, product_rules)
     for rule in rules:
         if not rule.expert:
             continue
@@ -265,28 +290,30 @@ def expert_failure(vec_kind: str, product_rule: str, ffn: object) -> str:
     return ""
 
 
-def expert_fmt_key(vec_kind: str, product_rule: str = "") -> str:
+def expert_fmt_key(vec_kind: str, product_rule: str = "",
+                   product_rules: tuple[str, ...] = ()) -> str:
     """``act`` follows ``ModelSpec.act_fmt``. ``expert_role`` follows ``act_fmt_for(role)``."""
-    rules, _binding = resolve(vec_kind, product_rule)
+    rules, _binding = resolve(vec_kind, product_rule, product_rules)
     for rule in rules:
         if rule.expert:
             return rule.expert_fmt
     return "act"
 
 
-def bills_expert_product(vec_kind: str, product_rule: str = "") -> bool:
-    rules, _binding = resolve(vec_kind, product_rule)
+def bills_expert_product(vec_kind: str, product_rule: str = "",
+                         product_rules: tuple[str, ...] = ()) -> bool:
+    rules, _binding = resolve(vec_kind, product_rule, product_rules)
     return any(r.expert for r in rules)
 
 
 def shared_site(vec_kind: str, product_rule: str, linear_name: str,
-                ffn: object) -> tuple[bool, str]:
+                ffn: object, product_rules: tuple[str, ...] = ()) -> tuple[bool, str]:
     """``(emit, error)``. No site returns ``(False, "")``.
 
     The caller inserts ``mlp_mul`` only when ``emit`` is true. A non-empty
     error is the historical ValueError text.
     """
-    rules, binding = resolve(vec_kind, product_rule)
+    rules, binding = resolve(vec_kind, product_rule, product_rules)
     matched = False
     for rule in rules:
         if not rule.shared or linear_name != rule.shared_linear:
@@ -569,6 +596,20 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     "dory1.0-4b": RULE_DENSE,
 }
 
+# Catalog ids whose layers bill two or more existing rule ids.
+# ``product_rules`` is that tuple. ``product_rule`` stays empty.
+# ``vec_kind`` stays empty. Kind binding still wins, so these ids must
+# not sit on an AllowRow or in ``UNBOUND_PRODUCT_RULES``. Do not add a
+# vec_kind. Do not add a RULES id. The row stays where it already is.
+UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
+    # 0.517: Qwen4-35B-A3B routed experts and the shared expert.
+    # Qwen4MoeSparseMoeBlock is down(silu(gate) * up) on both.
+    # 40 * (8 + 1) * 512 = 184,320. MTP stays untagged.
+    # Both rows stay outside the front 60 (indices 377 and 378).
+    "qwen4-35b-a3b": (RULE_ROUTED_GATED, RULE_SHARED_POSITIVE),
+    "qwen4-35b-a3b-fp8": (RULE_ROUTED_GATED, RULE_SHARED_POSITIVE),
+}
+
 
 @dataclass(frozen=True)
 class AllowRow:
@@ -730,6 +771,20 @@ def _check_tables() -> None:
             raise RuntimeError(f"{mid} is both an allow row and an unbound product rule")
         if mid in FROZEN_PRODUCT_KINDS:
             raise RuntimeError(f"{mid} collides with a frozen kind")
+    for mid, rule_ids in UNBOUND_MULTI_PRODUCT_RULES.items():
+        if mid in UNBOUND_PRODUCT_RULES:
+            raise RuntimeError(f"{mid} is both an unbound product rule and a multi rule")
+        if mid in seen:
+            raise RuntimeError(f"{mid} is both an allow row and an unbound multi product rule")
+        if mid in FROZEN_PRODUCT_KINDS:
+            raise RuntimeError(f"{mid} collides with a frozen kind")
+        if len(rule_ids) < 2 or len(set(rule_ids)) != len(rule_ids):
+            raise RuntimeError(f"{mid} multi product rules are not two distinct rules")
+        for rule_id in rule_ids:
+            if rule_id not in RULES:
+                raise RuntimeError(f"{mid} names unknown product rule {rule_id}")
+            if rule_id in FROZEN_PRODUCT_KINDS:
+                raise RuntimeError(f"{mid} product rule is a vec_kind")
 
 
 _check_tables()

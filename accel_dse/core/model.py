@@ -21,6 +21,7 @@ Coverage axis (one of the three model labels):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -43,9 +44,12 @@ from .vector_rules import (
     ORDER_SLOTS as _ORDER_SLOTS,
     QWEN35_IDS as _QWEN35_MOE,
     RULE_DENSE as _RULE_DENSE,
+    RULE_ROUTED_GATED as _RULE_ROUTED_GATED,
     RULE_ROUTED_PLAIN as _RULE_ROUTED_PLAIN,
+    RULE_SHARED_POSITIVE as _RULE_SHARED_POSITIVE,
     SEED_IDS as _SEED_SWIGLU,
     TAG_ORDER as _PRODUCT_TAG_ORDER,
+    UNBOUND_MULTI_PRODUCT_RULES as _UNBOUND_MULTI_PRODUCT_RULES,
     UNBOUND_PRODUCT_RULES as _UNBOUND_PRODUCT_RULES,
     allow_row as _allow_row,
 )
@@ -502,8 +506,12 @@ class Layer:
     # qwen3-30b-a3b and qwen3-30b-a3b-fp8 stay off this bill: they are
     # inside the front 60 and billing them moves the pipe fingerprints.
     # The three Qwen3-Omni-30B-A3B rows stay off this bill.
+    # 0.517: product_rules is the multi-rule field. It stays empty on
+    # every single-rule row. product_rule stays empty when product_rules
+    # is set. vec_kind still wins when it has a binding.
     vec_kind: str = ""
     product_rule: str = ""
+    product_rules: tuple[str, ...] = ()
     vec_width: int = 0                       # 0 = ModelSpec.hidden. ESMFold language layers set the ESM-2 width.
                                              # esm_proj sets the language width. esm_sm_pre and of_sm_pre set the
                                              # structure pair width.
@@ -13389,6 +13397,148 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 
+# 0.517: Qwen4-35B-A3B and the official FP8 twin. Both rows stay outside
+# the front 60. The published expert and the shared expert are
+# down(silu(gate) * up). One product_rule cannot name both sites.
+_QWEN4_35B_IDS = frozenset({
+    "qwen4-35b-a3b",
+    "qwen4-35b-a3b-fp8",
+})
+_QWEN4_35B_FP8 = "qwen4-35b-a3b-fp8"
+_QWEN4_35B_RULES = (_RULE_ROUTED_GATED, _RULE_SHARED_POSITIVE)
+_QWEN4_35B_GEOM = (2048, 40, 256, 8, 512, 512)
+_QWEN4_FP8_QKEYS = frozenset({
+    "act_per_tensor", "activation_scheme", "modules_to_convert",
+    "modules_to_not_convert", "quant_method", "weight_block_size",
+    "weight_per_tensor",
+})
+_QWEN4_FP8_IGNORE_SHA = "d2eeae1c7bb44798b33c67f70a625ea46a391515824fc6488011adea5af5fed3"
+
+
+def _qwen4_ignore_sha(names: object) -> str:
+    if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
+        return ""
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()
+
+
+def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
+    """Point an unbound layer at two or more existing product rules.
+
+    ``vec_kind`` stays empty and ``product_rule`` stays empty, so the
+    kind has no product binding and ``product_rules`` selects the rules.
+    The predicate dispatcher is not extended. No new vec_kind and no new
+    swiglu tagger.
+    """
+    rules = _UNBOUND_MULTI_PRODUCT_RULES.get(spec.id)
+    if rules is None:
+        return spec
+    if spec.id in _QWEN4_35B_IDS:
+        if rules != _QWEN4_35B_RULES:
+            raise RuntimeError("qwen4 35b multi product rules are not routed and shared silu")
+        return _bill_qwen4_35b_product(spec, c)
+    raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
+
+
+def _bill_qwen4_35b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.517: bill published Qwen4-35B-A3B silu(gate)*up on both sites.
+
+    Qwen4MoeSparseMoeBlock is down(silu(gate) * up) on the routed experts
+    and on the shared expert. hidden_act is silu. The class does not
+    upcast the product. Routed SiLU stays expert_act and moves before
+    expert.down. Shared SiLU stays unbilled. Each site inserts mlp_mul.
+    Routed width is tokens * 8 * 512. Shared width is tokens * 512.
+    Forty layers make 40 * (8 + 1) * 512 = 184,320 elements per token.
+    vec_kind stays empty. product_rule stays empty. product_rules is
+    routed_gated_silu_product and shared_positive_silu_product. MTP
+    layers stay untagged. The official FP8 row keeps model act_fmt at
+    bf16. Only the routed expert GEMMs and the PLE table are fp8, so
+    both mlp_mul ops follow act_fmt (bf16) and the GEMMs stay as released.
+    Both rows stay outside the front 60.
+    """
+    if spec.id not in _QWEN4_35B_IDS:
+        raise ValueError("qwen4 35b id is not the published row")
+    if c.get("model_type") != "qwen4_moe_text":
+        raise ValueError("qwen4 35b model_type is not qwen4_moe_text")
+    if c.get("architectures") != ["Qwen4MoeForConditionalGeneration"]:
+        raise ValueError("qwen4 35b architecture is not Qwen4MoeForConditionalGeneration")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("qwen4 35b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("qwen4 35b swiglu_limit is set")
+    if "torch_dtype" in c or c.get("dtype") != "bfloat16":
+        raise ValueError("qwen4 35b dtype is not bfloat16")
+    if c.get("mlp_only_layers") not in (None, []):
+        raise ValueError("qwen4 35b mlp_only_layers is not empty")
+    if c.get("first_k_dense_replace") not in (None, 0):
+        raise ValueError("qwen4 35b first_k_dense_replace is set")
+    h, depth, n_exp, topk, de, d_sh = _QWEN4_35B_GEOM
+    if (c.get("hidden_size"), c.get("num_hidden_layers"), c.get("num_experts"),
+            c.get("num_experts_per_tok"), c.get("moe_intermediate_size"),
+            c.get("shared_expert_intermediate_size")) != (h, depth, n_exp, topk, de, d_sh):
+        raise ValueError("qwen4 35b moe geometry is not the published row")
+    fp8 = spec.id == _QWEN4_35B_FP8
+    qcfg = c.get("quantization_config")
+    if fp8:
+        if not isinstance(qcfg, dict) or set(qcfg) != _QWEN4_FP8_QKEYS:
+            raise ValueError("qwen4 35b quantization_config is not fp8")
+        if (qcfg.get("quant_method") != "fp8" or qcfg.get("activation_scheme") != "dynamic"
+                or qcfg.get("weight_block_size") != [128, 128]
+                or qcfg.get("weight_per_tensor") is not False
+                or qcfg.get("act_per_tensor") is not False
+                or qcfg.get("modules_to_convert") != ["ple.ple_embedding.ngram_embedding"]
+                or _qwen4_ignore_sha(qcfg.get("modules_to_not_convert")) != _QWEN4_FP8_IGNORE_SHA):
+            raise ValueError("qwen4 35b quantization_config is not fp8")
+        if (not spec.quantized_release or spec.act_fmt != "bf16"
+                or spec.fmt("expert").fmt != "fp8" or spec.fmt("shared_expert").fmt != "bf16"
+                or spec.fmt("attn").fmt != "bf16" or spec.kv_fmt != "bf16"):
+            raise ValueError("qwen4 35b quantization_config is not fp8")
+    else:
+        if qcfg is not None or spec.quantized_release:
+            raise ValueError("qwen4 35b quantization_config is set")
+        if (spec.act_fmt != "bf16" or spec.fmt("expert").fmt != "bf16"
+                or spec.fmt("shared_expert").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+                or spec.kv_fmt != "bf16"):
+            raise ValueError("qwen4 35b dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.hidden != h:
+        raise ValueError("qwen4 35b moe geometry is not the published row")
+    if spec.vec_kind or any(L.vec_kind or L.product_rule or L.product_rules for L in spec.layers):
+        raise ValueError("qwen4 35b vec_kind is already set")
+    if len(spec.mtp_layers) != 1:
+        raise ValueError("qwen4 35b mtp is not one layer")
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError("qwen4 35b mtp product rule is set")
+    for L in spec.layers:
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.n_experts != n_exp or f.top_k != topk
+                or f.d_expert != de or f.n_shared != 1 or f.d_shared != d_sh
+                or f.latent or f.d_ff or f.n_experts_b or f.d_expert_b
+                or f.zero_experts or f.groups or f.expert_role):
+            raise ValueError("qwen4 35b expert is not swiglu")
+        by = {ln.name: ln for ln in L.ffn_linears}
+        need = ("router", "shared_gate_up", "shared_down", "shared_expert_gate")
+        if any(name not in by for name in need):
+            raise ValueError("qwen4 35b expert is not swiglu")
+        up, down = by["shared_gate_up"], by["shared_down"]
+        if (up.n != 2 * d_sh or up.k != h or down.k != d_sh or down.n != h
+                or up.split != "col" or down.split != "row"):
+            raise ValueError("qwen4 35b expert is not swiglu")
+    note = (
+        "0.517: Qwen4-35B-A3B experts are down(silu(gate) * up). "
+        "Routed SiLU stays expert_act. Shared SiLU stays unbilled. "
+        "Each site inserts mlp_mul. a_fmt follows act_fmt. "
+        "The official FP8 row keeps act_fmt at bf16. "
+        "Routed expert GEMMs stay fp8. Shared expert GEMMs stay bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is routed_gated_silu_product and shared_positive_silu_product. "
+        "MTP layers stay untagged. "
+        "The sigmoid shared_expert_gate and the routing-weight multiply stay off this bill. "
+        "Both rows stay outside the front 60."
+    )
+    layers = tuple(replace(L, product_rules=_QWEN4_35B_RULES) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -14493,7 +14643,7 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                 "LayerNorm 在 fp32 归约。仿射已经在参数里。eps 不另计。"
                 "窗口 gather、均值残差、整份残差加不单列。"
                 "GEMM 的 w_fmt 仍是 bf16。通用 GEMM 尾项不减。",))
-    return _apply_unbound_product_rule(_tag_product_cluster(
+    return _apply_unbound_multi_product_rules(_apply_unbound_product_rule(_tag_product_cluster(
         _tag_llama2_vectors(
         _tag_qwen25_466_vectors(
         _tag_qwen25_72b_vectors(
@@ -14510,7 +14660,7 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
                                 _tag_granite_vectors(
                                     _tag_exaone_vectors(
                                         _tag_qwen3vl_vectors(
-                                            _tag_carbon_vectors(spec, c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c)
+                                            _tag_carbon_vectors(spec, c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c), c)
 
 
 def has_indexer(spec: ModelSpec) -> bool:
