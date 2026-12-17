@@ -494,6 +494,14 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # qwen3-tts-0.6b-custom-voice. qwen3-0.6b and carbon-500m keep their
     # existing vec_kind and are not this row.
     "intern-decision-0.8b": RULE_DENSE,
+    # 0.509: ERNIE-4.5-0.3B-PT dense MLP. vec_kind stays empty.
+    # Ernie4_5MLP is down(act_fn(gate) * up). 18 * 3072 = 55,296.
+    # head_dim is 128 and hidden // heads is 64, so q width is not hidden.
+    # The row stays outside the front 60 (index 124).
+    # There is no FP8 twin. The same-width clone ernie-4.5-0.3b-base-pt
+    # (index 125) stays off this table. No other catalog row has this
+    # product width. This does not extend the 0.458 ERNIE MoE tag.
+    "ernie-4.5-0.3b-pt": RULE_DENSE,
 }
 
 

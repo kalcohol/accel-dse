@@ -11715,6 +11715,173 @@ def _bill_intern_decision_0_8b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 
+# 0.509: ERNIE-4.5-0.3B-PT. Ernie4_5MLP is down(act_fn(gate) * up) with
+# hidden_act silu. All 18 layers use this MLP. head_dim is 128 while
+# hidden // heads is 64, so q width is not hidden. The public class has
+# no MTP module and no vision tower. There is no FP8 twin. The same-width
+# base clone stays off this id. The row is outside the front 60.
+_ERNIE_0_3B = "ernie-4.5-0.3b-pt"
+_ERNIE_0_3B_GEOM = (1024, 3072, 18, 16, 2, 128)
+_ERNIE_0_3B_ROPE_THETA = 500000.0
+
+
+def _bill_ernie_0_3b_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.509: bill published ERNIE-4.5-0.3B-PT dense silu(gate)*up.
+
+    Ernie4_5MLP.forward (transformers modeling_ernie4_5.py, the class
+    named by transformers_version 4.54.0.dev0 and still the same body in
+    v4.55.0 and v5.6.0) is down_proj(act_fn(gate_proj(x)) * up_proj(x)).
+    The three linears take bias=config.use_bias, and the release sets
+    use_bias false. hidden_act is silu. ACT2FN["silu"] is x * sigmoid(x).
+    The product is not upcast, clamped, or scaled. SiLU stays act and
+    moves before mlp.down. The product is mlp_mul. Width is
+    intermediate_size, not the fused gate_up rows. There is no expert
+    pool. The width is 18 * 3072 = 55,296 elements per token. The class
+    has no MTP module and no vision tower. vec_kind stays empty.
+    product_rule is the existing dense_silu_product id. This does not
+    extend the 0.458 ERNIE MoE tag and does not add a vec_kind.
+    Ernie4_5RMSNorm is the T5 recipe and does upcast, but that reduction
+    is outside the product. The historical attn_norm, ffn_norm, and
+    final_norm stay where they are. head_dim is 128, not hidden // heads
+    (64), so there is no q/k RMSNorm weight. Interleaved RoPE casts q and
+    k to float inside apply_rotary_pos_emb. That cast stays on the
+    existing rope op and is not this product. There is no attention
+    output gate. q width is num_attention_heads * head_dim (16 * 128 =
+    2048) and is not hidden (1024). The published attention is four
+    linears. The IR already stores q / k / v / o. The row stays outside
+    the first 60 catalog rows and is not moved. There is no FP8 twin.
+    ernie-4.5-0.3b-base-pt is the same width and the same config and is
+    not this id.
+    """
+    if spec.id != _ERNIE_0_3B:
+        raise ValueError("ernie 0.3b id is not the published row")
+    if c.get("model_type") != "ernie4_5":
+        raise ValueError("ernie 0.3b model_type is not ernie4_5")
+    if c.get("architectures") != ["Ernie4_5ForCausalLM"]:
+        raise ValueError("ernie 0.3b architecture is not ernie4_5")
+    if c.get("transformers_version") != "4.54.0.dev0":
+        raise ValueError("ernie 0.3b transformers_version is not 4.54.0.dev0")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("ernie 0.3b hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("ernie 0.3b swiglu_limit is set")
+    if "partial_rotary_factor" in c:
+        raise ValueError("ernie 0.3b partial_rotary_factor is set")
+    if "output_gate_type" in c:
+        raise ValueError("ernie 0.3b output_gate_type is set")
+    if "layer_types" in c:
+        raise ValueError("ernie 0.3b layer_types is set")
+    if "rope_parameters" in c:
+        raise ValueError("ernie 0.3b rope_parameters is set")
+    if "sage_decision_attention" in c:
+        raise ValueError("ernie 0.3b sage marker is set")
+    if "jev_prompt_attention" in c:
+        raise ValueError("ernie 0.3b jev prompt attention is set")
+    for key in ("vision_config", "text_config", "mtp_num_hidden_layers",
+                "num_nextn_predict_layers"):
+        if c.get(key):
+            raise ValueError("ernie 0.3b extra key is set")
+    for key in ("num_experts", "num_local_experts", "n_routed_experts",
+                "num_experts_per_tok", "moe_intermediate_size",
+                "num_shared_experts", "n_shared_experts",
+                "shared_expert_intermediate_size"):
+        if key in c:
+            raise ValueError("ernie 0.3b moe key is set")
+    if c.get("use_bias") is not False:
+        raise ValueError("ernie 0.3b use_bias is not false")
+    if "attention_bias" in c or "mlp_bias" in c:
+        raise ValueError("ernie 0.3b bias key is set")
+    if "rope_scaling" not in c or c.get("rope_scaling") is not None:
+        raise ValueError("ernie 0.3b rope_scaling is not null")
+    if c.get("rope_theta") != _ERNIE_0_3B_ROPE_THETA:
+        raise ValueError("ernie 0.3b rope_theta is not 500000")
+    if "sliding_window" in c or c.get("use_sliding_window") is True:
+        raise ValueError("ernie 0.3b sliding_window is set")
+    if "dtype" in c or c.get("torch_dtype") != "bfloat16":
+        raise ValueError("ernie 0.3b dtype is not bfloat16")
+    if c.get("tie_word_embeddings") is not True:
+        raise ValueError("ernie 0.3b tie_word_embeddings is not true")
+    if c.get("rms_norm_eps") != 1e-5:
+        raise ValueError("ernie 0.3b rms_norm_eps is not 1e-5")
+    if c.get("initializer_range") != 0.02:
+        raise ValueError("ernie 0.3b initializer_range is not 0.02")
+    if c.get("vocab_size") != 103424:
+        raise ValueError("ernie 0.3b vocab_size is not 103424")
+    if (c.get("bos_token_id"), c.get("eos_token_id"), c.get("pad_token_id")) != (1, 2, 0):
+        raise ValueError("ernie 0.3b token ids are not the published row")
+    if c.get("max_position_embeddings") != 131072:
+        raise ValueError("ernie 0.3b max_position_embeddings is not 131072")
+    if c.get("use_cache") is not True:
+        raise ValueError("ernie 0.3b use_cache is not true")
+    h, inter, depth, heads, hkv, hd = _ERNIE_0_3B_GEOM
+    if (c.get("hidden_size"), c.get("intermediate_size"), c.get("num_hidden_layers"),
+            c.get("num_attention_heads"), c.get("num_key_value_heads"),
+            c.get("head_dim")) != (h, inter, depth, heads, hkv, hd):
+        raise ValueError("ernie 0.3b geometry is not the published row")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("ernie 0.3b quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.fmt("mlp").fmt != "bf16"
+            or spec.fmt("attn").fmt != "bf16" or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16" or spec.kv_fmt != "bf16"):
+        raise ValueError("ernie 0.3b dtype is not bfloat16")
+    if len(spec.layers) != depth or spec.n_layers != depth:
+        raise ValueError("ernie 0.3b depth is not num_hidden_layers")
+    if spec.mtp_layers:
+        raise ValueError("ernie 0.3b mtp is set")
+    if spec.vision is not None:
+        raise ValueError("ernie 0.3b vision is set")
+    if spec.readout_rows:
+        raise ValueError("ernie 0.3b readout is set")
+    if spec.final_norm_params not in (None, h):
+        raise ValueError("ernie 0.3b final norm is not one")
+    if spec.vec_kind or any(L.vec_kind for L in spec.layers):
+        raise ValueError("ernie 0.3b vec_kind is already set")
+    if spec.hidden != h:
+        raise ValueError("ernie 0.3b geometry is not the published row")
+    q_n = heads * hd
+    kv_n = hkv * hd
+    for L in spec.layers:
+        f = L.ffn
+        if (f.kind != "dense" or not f.gated or f.d_ff != inter or f.n_experts or f.top_k
+                or f.d_expert or f.n_shared or f.d_shared or f.latent):
+            raise ValueError("ernie 0.3b mlp is not dense swiglu")
+        if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("ernie 0.3b mlp is not gate_up then down")
+        up, down = L.ffn_linears
+        if up.k != h or up.n != 2 * inter or down.k != inter or down.n != h:
+            raise ValueError("ernie 0.3b mlp is not gate_up then down")
+        if (L.core is None or L.core.kind != "gqa" or L.core.n_q != heads
+                or L.core.n_kv != hkv or L.core.qk_dim != hd or L.core.v_dim != hd
+                or L.core.window is not None or L.core.rope_dim != 0 or L.core.no_rope
+                or L.core.out_gate_fn or L.core.causal is not True):
+            raise ValueError("ernie 0.3b attention is not gqa head_dim")
+        if [ln.name for ln in L.attn_linears] != ["q", "k", "v", "o"]:
+            raise ValueError("ernie 0.3b attention is not q k v o")
+        q, k, v, o = L.attn_linears
+        if (q.k != h or q.n != q_n or k.n != kv_n or v.n != kv_n
+                or o.k != q_n or o.n != h or q.n == h):
+            raise ValueError("ernie 0.3b q width is not heads times head_dim")
+        if L.misc_params != 2 * h:
+            raise ValueError("ernie 0.3b norm width is not two hidden")
+    note = (
+        "0.509: ERNIE-4.5-0.3B-PT MLP is down(silu(gate) * up). "
+        "SiLU stays act. The product is mlp_mul. "
+        "a_fmt follows act_fmt. The class does not upcast. "
+        "vec_kind stays empty. product_rule is dense_silu_product. "
+        "This does not extend the ERNIE MoE dense-layer tag. "
+        "Block RMSNorm stays on the historical dtype. "
+        "head_dim is not hidden // heads, so there is no q/k RMSNorm. "
+        "Interleaved RoPE stays on the existing rope op. "
+        "There is no attention output gate. "
+        "The four attention linears stay the existing q / k / v / o GEMMs. "
+        "q width is heads times head_dim and is not hidden. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    layers = tuple(replace(L, product_rule=_RULE_DENSE) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
 def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
     """Point an unbound layer at an existing product rule.
 
@@ -11813,6 +11980,10 @@ def _apply_unbound_product_rule(spec: ModelSpec, c: dict) -> ModelSpec:
         if rule != _RULE_DENSE:
             raise RuntimeError("intern decision 0.8b product rule is not dense_silu_product")
         return _bill_intern_decision_0_8b_product(spec, c)
+    if spec.id == _ERNIE_0_3B:
+        if rule != _RULE_DENSE:
+            raise RuntimeError("ernie 0.3b product rule is not dense_silu_product")
+        return _bill_ernie_0_3b_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound product rule has no checker")
 
 
