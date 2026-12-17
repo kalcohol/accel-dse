@@ -55,6 +55,7 @@ _RULES = {
 }
 _GLM5 = frozenset({
     "glm-5", "glm-5.2", "glm-5.3", "atria-dawn", "atria-dawn-fp8",
+    "glm-5.1", "glm-5.1-fp8",
 })
 _TEXT = (
     "moe.shared_gate_up", "mlp_mul", "moe.shared_down", "moe.shared_expert_gate",
@@ -108,7 +109,7 @@ def _fpx(top):
 
 
 def test_version_allowlist_and_catalog():
-    assert __version__ == "0.514.0"
+    assert __version__ == "0.515.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[58:60] == ["wan2.1-14b", "wan2.1-1.3b"]

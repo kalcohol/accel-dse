@@ -348,10 +348,18 @@ GLM5_BF16_IDS = frozenset({
     "glm-5",
     "glm-5.2",
     "atria-dawn",
+    # 0.515: official GLM-5.1 bf16. Same glm_moe_dsa shape as the billed
+    # glm-5 / glm-5.2 rows (silu, L=78, first_k_dense_replace=3, hidden=6144,
+    # intermediate=12288, d_expert=2048, 256 experts, top-8, one shared
+    # expert). glm-4.7 stays off.
+    "glm-5.1",
 })
 GLM5_FP8_IDS = frozenset({
     "glm-5.3",
     "atria-dawn-fp8",
+    # 0.515: official GLM-5.1 block-128 FP8. Same shape as glm-5.3.
+    # glm-4.7-fp8 stays off.
+    "glm-5.1-fp8",
 })
 GLM5_IDS = GLM5_BF16_IDS | GLM5_FP8_IDS
 

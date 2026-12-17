@@ -64,7 +64,7 @@ def _patch(key: str, edit):
 
 
 def test_version_is_436():
-    assert __version__ == "0.514.0"
+    assert __version__ == "0.515.0"
 
 
 def test_llama_bills_rmsnorm_and_silu_and_keeps_gemm_tail():
