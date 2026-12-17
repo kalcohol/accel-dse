@@ -1,7 +1,8 @@
 """0.520: Qwen3-Omni thinker.visual is the Qwen3-VL deepstack ViT, with AuT attached.
 
-The three qwen3_omni_moe rows stay outside the front 60. qwen2_5_omni stays
-storage-only. vec_kind, RULES, and the product tables do not move.
+The three qwen3_omni_moe rows stay outside the front 60. 0.522 models
+qwen2_5_omni on the same pattern; this file no longer treats it as storage-only.
+vec_kind, RULES, and the product tables do not move.
 0.521 adds glm-4.7-flash, so the live multi table is 6.
 """
 from __future__ import annotations
@@ -113,7 +114,7 @@ def _raises(hf: str, cfg: dict, needle: str) -> None:
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.521.0"
+    assert __version__ == "0.522.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -225,22 +226,24 @@ def test_audio_only_stays_put_and_combined_adds_the_towers():
     assert audio_sweep["rows"][1]["ttft_ms"] > audio_sweep["rows"][0]["ttft_ms"]
 
 
-def test_qwen25_omni_is_unchanged():
+def test_qwen25_omni_bills_the_vit():
     rows = (
-        ("qwen2.5-omni-7b", 244, 676_550_144, 1_316_197_376),
-        ("qwen2.5-omni-3b", 245, 668_684_288, 1_306_360_832),
+        ("qwen2.5-omni-7b", 244, 676_550_144, 639_647_232, 1_316_197_376),
+        ("qwen2.5-omni-3b", 245, 668_684_288, 637_676_544, 1_306_360_832),
     )
     ids = [e["id"] for e in entries()]
-    for mid, idx, extra, params in rows:
+    for mid, idx, vit, audio, params in rows:
         m = get_model(mid)
         ents = {e["id"]: e for e in entries()}
         assert ids.index(mid) == idx
         assert ents[mid]["domain"] == "omni"
-        assert m.vision.family == "audio" and m.vision.extra == extra
+        assert m.vision.family == "qwen" and m.vision.extra == 0 and m.vision.approx == ""
         assert m.vision.params == params and m.vision_params == params
-        assert "thinker.visual" in m.vision.approx
+        assert m.vision.audio is not None and m.vision.audio.params == audio
+        assert m.vision.params - m.vision.audio.params == vit
+        assert m.vision.ln_mode == "qwen25vl"
         assert m.vec_kind == "qwen2_text"
-        assert m.coverage == "partial" and len(m.coverage_reasons) == 1
+        assert m.coverage == "full" and m.coverage_reasons == ()
 
 
 def test_omni_vision_refuses_a_different_tower():

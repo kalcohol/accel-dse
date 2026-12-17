@@ -6840,7 +6840,7 @@ Findings: (1) Whisper-v3 decode at batch is bound by the cross K/V, not the weig
   - Params: the sinusoid positions are a buffer, not in the checkpoint; `audio_bos_eos_token` (2 × 3584) is stored. 639,647,232, exact.
   - Tokens: the processor pads to 30 s with truncation, and feature_lens = ⌈samples / 160⌉ ≤ 3000. Tokens = (((L − 1)//2 + 1) − 2)//2 + 1, which is 25 / s and 750 at 30 s.
   - Code: `AudioSpec.maxf / stored`, `_omni_audio_spec`; the whisper ops are run with `pad = False`.
-- **ViT**: the Qwen2.5-VL ViT (`thinker.visual`, 676,550,144) is stored only (`VisionSpec.extra`). Image and video prompts are not costed, and that is the coverage reason (partial).
+- **ViT**: 0.522 models the Qwen2.5-VL ViT (`thinker.visual`, 676,550,144 on 7B) on the same `VisionSpec` as the Whisper encoder. See §386. Image and video prompts are costed. `extra` is 0 and coverage is full.
 - **Release roles**: `talker.*` and `token2wav.*` are their own roles (`params_talker` 1,351,360,256 bf16; `params_token2wav` 449,051,296 fp32). LLM + vision + talker + token2wav = the header total.
 
 ### §216.2 Qwen2.5-Omni speech output: Talker → DiT → BigVGAN (`core/omni.py`)
@@ -10380,4 +10380,12 @@ ROSA 不在这两个检查点里。TypeSafe Jev、Microsoft-Decision-1 仍没有
 
 三条 `qwen3_omni_moe` 都在前 60 行之外：`qwen3-omni-30b-a3b`、`qwen3-omni-30b-a3b-thinking`、`qwen3-omni-30b-a3b-captioner`。`thinker.visual` 不再只计存储。它是 `Qwen3OmniMoeVisionEncoder`，与 Qwen3-VL 的 deepstack ViT 同一套权重公式：Conv3d patch embed、位置表、27 个 pre-LN 块、一个 pre-shuffle merger、三个 post-shuffle deepstack merger（索引 8 / 16 / 24）。发布 JSON 省略 `num_position_embeddings`；配置类默认值和 `pos_embed.weight` 是 2304。ViT 是 538,631,408 个参数，等于 `qwen3-vl-30b-a3b` 的视觉塔。AuT 仍是 647,927,168。两者相加等于 `params_vision` 1,186,558,576，`extra` 为 0。
 
-图像处理器是 `Qwen2VLImageProcessor`（3136 .. 12,845,056，factor 32）。没有单独的视频预处理器文件。视频按 `Qwen2VLVideoProcessor` 逐帧缩放到 131,072 .. 786,432，再把帧数补到 temporal patch 的倍数。不走 Qwen3-VL 的整段像素预算。只有音频时不跑 ViT。`qwen2.5-omni-7b` 与 `qwen2.5-omni-3b` 的 Qwen2.5-VL 塔这一轮仍只计存储。
+图像处理器是 `Qwen2VLImageProcessor`（3136 .. 12,845,056，factor 32）。没有单独的视频预处理器文件。视频按 `Qwen2VLVideoProcessor` 逐帧缩放到 131,072 .. 786,432，再把帧数补到 temporal patch 的倍数。不走 Qwen3-VL 的整段像素预算。只有音频时不跑 ViT。`qwen2.5-omni-7b` 与 `qwen2.5-omni-3b` 的 Qwen2.5-VL 塔在 0.520 仍只计存储，0.522 起入账，见 §386。
+
+## §386 Qwen2.5-Omni 视觉塔（0.522）
+
+两条 `qwen2_5_omni` 都在前 60 行之外：`qwen2.5-omni-7b`（下标 244）、`qwen2.5-omni-3b`（下标 245）。`thinker.visual` 不再只计存储。它是 `Qwen2_5OmniVisionEncoder`：Conv3d patch embed 没有 bias，也没有学习的位置表。32 个块是 `Qwen2_5OmniRMSNorm`、分开的 q / k / v（按一次 GEMM 计，参数与三条线性层相同）、proj，以及 SwiGLU（`hidden_act` 是 silu）。`fullatt_block_indexes` 是 `[7, 15, 23, 31]`，这些层看整帧；其余层按 `window_size // merge // patch` 的合并 token 窗口计注意力，不走 MiMo 的带状掩码。merger 是 hidden 上的 RMSNorm，然后 Linear(5120, 5120)、`nn.GELU()`、Linear(5120, out)。
+
+几何两边相同：depth 32，hidden 1280，intermediate 3420，num_heads 16，patch 14，temporal patch 2，spatial merge 2，window 112，`in_channels` 3。`out_hidden_size` 是 3584（7B）和 2048（3B）。7B 的 ViT 是 676,550,144，加上 Whisper-v3 的 639,647,232，等于 `params_vision` 1,316,197,376。3B 的 ViT 是 668,684,288，加上 637,676,544，等于 1,306,360,832。`extra` 为 0。`approx` 清空，覆盖是 full，`domain` 仍是 omni。
+
+图像处理器是 `Qwen2VLImageProcessor`（3136 .. 12,845,056，factor 28）。没有单独的视频预处理器文件。`Qwen2_5OmniProcessor` 把视频 size 覆盖成逐帧 100,352 .. 602,112。末帧重复到 temporal patch 的倍数。只有音频时不跑 ViT，时延与入账前相同。图像、视频、图像加音频一起评估时权重只计一份。改过的 `hidden_act`、`model_type`、窗口和 full-attention 索引会被拒绝。Qwen3-Omni 的 deepstack 塔不改。
