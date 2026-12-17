@@ -13488,6 +13488,27 @@ _QWEN3_CODER_NEXT_FP8_QKEYS = frozenset({
 _QWEN3_CODER_NEXT_FP8_IGNORE_SHA = (
     "713d239051e675feb24d0715dba5b2aefe1e54811941818314eda9d864a2e5c7")
 
+# 0.521: GLM-4.7-Flash only. Official BF16 glm4_moe_lite. The row stays
+# outside the front 60. One dense SwiGLU layer plus 46 MoE layers need
+# dense_silu_product and the two shared-one MoE rules. The shared expert
+# has no shared_expert_gate. ir.py dispatches by ffn.kind, so every main
+# layer stores the tuple. glm-4.5, glm-4.6, and GLM5_IDS stay off.
+_GLM47_FLASH = "glm-4.7-flash"
+_GLM47_FLASH_H = 2048
+_GLM47_FLASH_DEPTH = 47
+_GLM47_FLASH_DENSE_N = 1
+_GLM47_FLASH_INNER = 10240
+_GLM47_FLASH_DE = 1536
+_GLM47_FLASH_EXP = 64
+_GLM47_FLASH_TOPK = 4
+_GLM47_FLASH_HEADS = 20
+_GLM47_FLASH_KV = 20
+_GLM47_FLASH_QL = 768
+_GLM47_FLASH_KVL = 512
+_GLM47_FLASH_NOPE = 192
+_GLM47_FLASH_ROPE = 64
+_GLM47_FLASH_VD = 256
+
 
 def _glm47_ignore_sha(names: object) -> str:
     if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
@@ -13531,6 +13552,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "qwen3 coder next multi product rules are not routed and shared silu")
         return _bill_qwen3_coder_next_product(spec, c)
+    if spec.id == _GLM47_FLASH:
+        if rules != _GLM47_RULES:
+            raise RuntimeError(
+                "glm 4.7 flash multi product rules are not dense routed and shared silu")
+        return _bill_glm47_flash_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -13674,8 +13700,8 @@ def _bill_glm47_product(spec: ModelSpec, c: dict) -> ModelSpec:
     MTP layers stay untagged. The official FP8 row is compressed-tensors
     W8A8, so act_fmt is fp8 and mlp_mul follows it. expert_act stays
     bf16. GEMM names, shapes, and FLOPs stay as released. Both rows
-    stay outside the front 60. glm-4.5, glm-4.6, and glm-4.7-flash are
-    not these ids and are not tagged.
+    stay outside the front 60. glm-4.5 and glm-4.6 are not these ids.
+    glm-4.7-flash is glm4_moe_lite and is not tagged here.
     """
     if spec.id not in _GLM47_IDS:
         raise ValueError("glm 4.7 id is not the published row")
@@ -13931,6 +13957,158 @@ def _bill_qwen3_coder_next_product(spec: ModelSpec, c: dict) -> ModelSpec:
         "qwen3.8-flash-next-fp4-local stay unbound."
     )
     layers = tuple(replace(L, product_rules=_QWEN3_CODER_NEXT_RULES) for L in spec.layers)
+    return replace(spec, layers=layers, notes=spec.notes + (note,))
+
+
+def _bill_glm47_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.521: bill published GLM-4.7-Flash silu(gate)*up on dense and MoE sites.
+
+    Glm4MoeLiteMLP and the routed experts are down(silu(gate) * up). The
+    shared expert is one SwiGLU of width moe_intermediate_size. MoE linears
+    are router, shared_gate_up, and shared_down. There is no
+    shared_expert_gate. hidden_act is silu. The class does not upcast the
+    product. Dense SiLU stays act. Routed SiLU stays expert_act and moves
+    before expert.down. Shared SiLU stays unbilled. Each billed site inserts
+    mlp_mul. Dense width is tokens * 10240. Routed width is
+    tokens * 4 * 1536. Shared width is tokens * 1536. The main stack
+    is 1 * 10240 + 46 * (4 + 1) * 1536 = 363,520 elements per token.
+
+    vec_kind stays empty. product_rule stays empty. Every main layer
+    stores product_rules (dense_silu_product, routed_shared_one_silu_product,
+    shared_one_silu_product). ir.py applies the dense rule only when
+    ffn.kind is dense and the two MoE rules only when ffn.kind is moe.
+    MTP stays untagged. The published row is BF16 (config dtype, not
+    torch_dtype), so act_fmt is bf16 and mlp_mul follows it. expert_act
+    stays bf16. GEMM names, shapes, and FLOPs stay as released. The row
+    stays outside the front 60. glm-4.5, glm-4.6, and GLM5_IDS are not
+    this id and are not tagged.
+    """
+    if spec.id != _GLM47_FLASH:
+        raise ValueError("glm 4.7 flash id is not the published row")
+    if c.get("model_type") != "glm4_moe_lite":
+        raise ValueError("glm 4.7 flash model_type is not glm4_moe_lite")
+    if c.get("architectures") != ["Glm4MoeLiteForCausalLM"]:
+        raise ValueError("glm 4.7 flash architecture is not Glm4MoeLiteForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("glm 4.7 flash hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError("glm 4.7 flash swiglu_limit is set")
+    if c.get("dtype") != "bfloat16" or "torch_dtype" in c:
+        raise ValueError("glm 4.7 flash dtype is not bfloat16")
+    if c.get("first_k_dense_replace") != _GLM47_FLASH_DENSE_N:
+        raise ValueError("glm 4.7 flash first_k_dense_replace is not 1")
+    if c.get("num_nextn_predict_layers") != 1:
+        raise ValueError("glm 4.7 flash num_nextn_predict_layers is not 1")
+    if c.get("mlp_only_layers") not in (None, []):
+        raise ValueError("glm 4.7 flash mlp_only_layers is not empty")
+    if (c.get("hidden_size"), c.get("num_hidden_layers"), c.get("intermediate_size"),
+            c.get("moe_intermediate_size"), c.get("n_routed_experts"),
+            c.get("num_experts_per_tok"), c.get("n_shared_experts"),
+            c.get("n_group"), c.get("topk_group")) != (
+                _GLM47_FLASH_H, _GLM47_FLASH_DEPTH, _GLM47_FLASH_INNER, _GLM47_FLASH_DE,
+                _GLM47_FLASH_EXP, _GLM47_FLASH_TOPK, 1, 1, 1):
+        raise ValueError("glm 4.7 flash moe geometry is not the published row")
+    if (c.get("num_attention_heads"), c.get("num_key_value_heads"),
+            c.get("q_lora_rank"), c.get("kv_lora_rank"),
+            c.get("qk_nope_head_dim"), c.get("qk_rope_head_dim"),
+            c.get("v_head_dim")) != (
+                _GLM47_FLASH_HEADS, _GLM47_FLASH_KV, _GLM47_FLASH_QL, _GLM47_FLASH_KVL,
+                _GLM47_FLASH_NOPE, _GLM47_FLASH_ROPE, _GLM47_FLASH_VD):
+        raise ValueError("glm 4.7 flash attention is not the published row")
+    if (c.get("norm_topk_prob") is not True or c.get("routed_scaling_factor") != 1.8
+            or c.get("topk_method") != "noaux_tc"):
+        raise ValueError("glm 4.7 flash router is not the published row")
+    if any(k in c for k in ("scoring_func", "moe_router_dtype")):
+        raise ValueError("glm 4.7 flash router is not the published row")
+    qcfg = c.get("quantization_config")
+    if qcfg is not None or spec.quantized_release:
+        raise ValueError("glm 4.7 flash quantization_config is set")
+    if (spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+            or spec.fmt("mlp").fmt != "bf16" or spec.fmt("expert").fmt != "bf16"
+            or spec.fmt("shared_expert").fmt != "bf16" or spec.fmt("attn").fmt != "bf16"
+            or spec.fmt("router").fmt != "bf16"):
+        raise ValueError("glm 4.7 flash dtype is not bfloat16")
+    if (len(spec.layers) != _GLM47_FLASH_DEPTH or spec.hidden != _GLM47_FLASH_H
+            or spec.n_layers != _GLM47_FLASH_DEPTH):
+        raise ValueError("glm 4.7 flash moe geometry is not the published row")
+    if spec.vec_kind or any(L.vec_kind or L.product_rule or L.product_rules for L in spec.layers):
+        raise ValueError("glm 4.7 flash vec_kind is already set")
+    if len(spec.mtp_layers) != 1:
+        raise ValueError("glm 4.7 flash mtp is not one layer")
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError("glm 4.7 flash mtp product rule is set")
+        f = L.ffn
+        if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != _GLM47_FLASH_EXP
+                or f.top_k != _GLM47_FLASH_TOPK or f.d_expert != _GLM47_FLASH_DE
+                or f.n_shared != 1 or f.d_shared != _GLM47_FLASH_DE):
+            raise ValueError("glm 4.7 flash mtp is not one layer")
+        if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+            raise ValueError("glm 4.7 flash mtp is not one layer")
+    h = _GLM47_FLASH_H
+    nope = _GLM47_FLASH_NOPE
+    rope = _GLM47_FLASH_ROPE
+    vd = _GLM47_FLASH_VD
+    qd = nope + rope
+    for i, L in enumerate(spec.layers):
+        core = L.core
+        if (core.kind != "mla" or core.n_q != _GLM47_FLASH_HEADS or core.n_kv != 1
+                or core.qk_dim != qd or core.v_dim != vd or core.kv_lora != _GLM47_FLASH_KVL
+                or core.rope_dim != rope or core.idx_heads):
+            raise ValueError("glm 4.7 flash attention is not mla")
+        if [ln.name for ln in L.attn_linears] != ["q_a", "q_b", "kv_a", "kv_b", "o"]:
+            raise ValueError("glm 4.7 flash attention is not mla")
+        qa, qb, kva, kvb, o = L.attn_linears
+        if (qa.k != h or qa.n != _GLM47_FLASH_QL or qa.split != "rep"
+                or qb.k != _GLM47_FLASH_QL or qb.n != _GLM47_FLASH_HEADS * qd or qb.split != "col"
+                or kva.k != h or kva.n != _GLM47_FLASH_KVL + rope or kva.split != "rep"
+                or kvb.k != _GLM47_FLASH_KVL or kvb.n != _GLM47_FLASH_HEADS * (nope + vd)
+                or kvb.split != "col"
+                or o.k != _GLM47_FLASH_HEADS * vd or o.n != h or o.split != "row"):
+            raise ValueError("glm 4.7 flash attention is not mla")
+        f = L.ffn
+        if i < _GLM47_FLASH_DENSE_N:
+            if (f.kind != "dense" or not f.gated or f.d_ff != _GLM47_FLASH_INNER
+                    or f.n_experts or f.n_shared or f.d_shared or f.latent
+                    or f.n_experts_b or f.d_expert_b or f.zero_experts or f.groups
+                    or f.expert_role):
+                raise ValueError("glm 4.7 flash dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError("glm 4.7 flash dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != h or up.n != 2 * _GLM47_FLASH_INNER or up.split != "col"
+                    or down.k != _GLM47_FLASH_INNER or down.n != h or down.split != "row"):
+                raise ValueError("glm 4.7 flash dense mlp is not swiglu")
+        else:
+            if (f.kind != "moe" or not f.gated or f.d_ff or f.n_experts != _GLM47_FLASH_EXP
+                    or f.top_k != _GLM47_FLASH_TOPK or f.d_expert != _GLM47_FLASH_DE
+                    or f.n_shared != 1 or f.d_shared != _GLM47_FLASH_DE or f.latent
+                    or f.n_experts_b or f.d_expert_b or f.zero_experts or f.groups
+                    or f.expert_role):
+                raise ValueError("glm 4.7 flash expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError("glm 4.7 flash expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != h or router.n != _GLM47_FLASH_EXP or router.split != "rep"
+                    or shared_up.k != h or shared_up.n != 2 * _GLM47_FLASH_DE
+                    or shared_up.split != "col"
+                    or shared_down.k != _GLM47_FLASH_DE or shared_down.n != h
+                    or shared_down.split != "row"):
+                raise ValueError("glm 4.7 flash expert is not swiglu")
+    note = (
+        "0.521: GLM-4.7-Flash is down(silu(gate) * up) on the dense MLP, the "
+        "routed experts, and the one shared expert. The shared expert has no "
+        "shared_expert_gate. Dense SiLU stays act. Routed SiLU stays expert_act. "
+        "Shared SiLU stays unbilled. Each billed site inserts mlp_mul. "
+        "a_fmt follows act_fmt. expert_act stays bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product, routed_shared_one_silu_product, "
+        "and shared_one_silu_product on every main layer. ir.py bills the "
+        "dense rule on the dense layer and the two MoE rules on MoE layers. "
+        "MTP stays untagged. The row stays outside the front 60. "
+        "glm-4.5, glm-4.6, and GLM5_IDS stay unbound."
+    )
+    layers = tuple(replace(L, product_rules=_GLM47_RULES) for L in spec.layers)
     return replace(spec, layers=layers, notes=spec.notes + (note,))
 
 

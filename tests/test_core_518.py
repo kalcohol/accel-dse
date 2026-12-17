@@ -5,9 +5,10 @@ stays empty and product_rule stays empty. ir.py bills dense_silu_product
 on the 3 dense layers and routed_shared_one_silu_product plus
 shared_one_silu_product on the 89 MoE layers. MTP stays untagged.
 No new vec_kind and no new RULES id. UNBOUND_PRODUCT_RULES stays at 40.
-UNBOUND_MULTI_PRODUCT_RULES grows from 2 to 4. glm-4.5 / glm-4.6 /
-glm-4.7-flash and GLM5_IDS stay unbound from this table.
-0.519 adds qwen3-coder-next-fp8, so the live table is 5.
+UNBOUND_MULTI_PRODUCT_RULES grows from 2 to 4. glm-4.5 / glm-4.6 and
+GLM5_IDS stay unbound from this table.
+0.519 adds qwen3-coder-next-fp8. 0.521 adds glm-4.7-flash, so the live
+table is 6. glm-4.5 / glm-4.6 and GLM5_IDS stay unbound.
 """
 from __future__ import annotations
 
@@ -100,7 +101,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.520.0"
+    assert __version__ == "0.521.0"
     assert WIDTH == 1_267_200
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -110,14 +111,16 @@ def test_version_catalog_and_tables():
     assert _BF not in ids[:60] and _FP not in ids[:60]
     assert ids.index("glm-4.5") < 60 and ids.index("glm-4.6") < 60
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 5
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 6
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
         _BF, _FP, "qwen4-35b-a3b", "qwen4-35b-a3b-fp8", "qwen3-coder-next-fp8",
+        "glm-4.7-flash",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_BF] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_FP] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["qwen4-35b-a3b"] == _QWEN4
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["qwen4-35b-a3b-fp8"] == _QWEN4
+    assert vr.UNBOUND_MULTI_PRODUCT_RULES["glm-4.7-flash"] == _RULES
     assert _BF not in vr.UNBOUND_PRODUCT_RULES
     assert _FP not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
@@ -137,7 +140,7 @@ def test_version_catalog_and_tables():
     assert vr.GLM5_IDS == _GLM5
     assert len(vr.GLM5_IDS) == 7
     assert _BF not in vr.GLM5_IDS and _FP not in vr.GLM5_IDS
-    for mid in ("glm-4.5", "glm-4.6", "glm-4.7-flash"):
+    for mid in ("glm-4.5", "glm-4.6"):
         assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
         assert mid not in vr.UNBOUND_PRODUCT_RULES
         assert mid not in vr.GLM5_IDS
@@ -311,9 +314,9 @@ def test_perturbed_configs_are_refused():
                     "glm 4.7 router is not the published row")
 
 
-def test_glm45_glm46_flash_and_glm5_stay_unbound():
+def test_glm45_glm46_and_glm5_stay_unbound():
     ph = Phase("prefill", 1, _T, 0)
-    for mid in ("glm-4.5", "glm-4.6", "glm-4.7-flash"):
+    for mid in ("glm-4.5", "glm-4.6"):
         m = get_model(mid)
         assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
         assert mid not in vr.UNBOUND_PRODUCT_RULES

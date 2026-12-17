@@ -6,6 +6,8 @@ outside every frozen kind. No new vec_kind and no new RULES id.
 glm-4.5 / glm-4.6 and qwen3.6-27b plus FP8 stay unbound.
 0.518 bills glm-4.7 through the same table.
 0.519 bills qwen3-coder-next-fp8 through the same two rules.
+0.521 bills glm-4.7-flash through the same three rules as glm-4.7,
+so the live table is 6.
 """
 from __future__ import annotations
 
@@ -86,7 +88,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.520.0"
+    assert __version__ == "0.521.0"
     assert WIDTH == 184_320
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -95,9 +97,10 @@ def test_version_catalog_and_tables():
     assert ids.index(_FP) == 378
     assert _BF not in ids[:60] and _FP not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 5
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 6
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
         _BF, _FP, "glm-4.7", "glm-4.7-fp8", "qwen3-coder-next-fp8",
+        "glm-4.7-flash",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_BF] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_FP] == _RULES
