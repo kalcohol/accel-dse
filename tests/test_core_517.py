@@ -5,6 +5,7 @@ still wins. The two Qwen4 rows stay outside UNBOUND_PRODUCT_RULES and
 outside every frozen kind. No new vec_kind and no new RULES id.
 glm-4.5 / glm-4.6 and qwen3.6-27b plus FP8 stay unbound.
 0.518 bills glm-4.7 through the same table.
+0.519 bills qwen3-coder-next-fp8 through the same two rules.
 """
 from __future__ import annotations
 
@@ -85,7 +86,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.518.0"
+    assert __version__ == "0.519.0"
     assert WIDTH == 184_320
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -94,9 +95,9 @@ def test_version_catalog_and_tables():
     assert ids.index(_FP) == 378
     assert _BF not in ids[:60] and _FP not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 4
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 5
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == {
-        _BF, _FP, "glm-4.7", "glm-4.7-fp8",
+        _BF, _FP, "glm-4.7", "glm-4.7-fp8", "qwen3-coder-next-fp8",
     }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_BF] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_FP] == _RULES
@@ -293,7 +294,7 @@ def test_glm_and_qwen36_27b_stay_unbound():
         assert "mlp_mul" not in _names(build_rank_ops(m, li, Phase("prefill", 1, 16, 0), Shard()))
     assert get_model("qwen3.6-35b-a3b").vec_kind == "qwen35_moe"
     assert get_model("glm-5").vec_kind == "glm5_swiglu"
-    assert "qwen3-coder-next-fp8" not in vr.UNBOUND_MULTI_PRODUCT_RULES
+    assert vr.UNBOUND_MULTI_PRODUCT_RULES["qwen3-coder-next-fp8"] == _RULES
 
 
 def test_fingerprints_unchanged():
