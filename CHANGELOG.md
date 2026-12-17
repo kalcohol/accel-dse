@@ -6,6 +6,53 @@
 
 
 
+## [0.509.0] — 2026-12-16
+
+### ERNIE-4.5-0.3B-PT 按发布的稠密 SwiGLU 相乘入账
+
+`baidu/ERNIE-4.5-0.3B-PT`（目录第 125 行，`entries()` 下标 124，前 60 行之外）。`model_type` 是 `ernie4_5`，`architectures` 是 `Ernie4_5ForCausalLM`，`transformers_version` 是 `4.54.0.dev0`。仓库不带 modeling 文件。核对的是 transformers `modeling_ernie4_5.py` 的 `Ernie4_5MLP.forward`（v4.55.0 与 v5.6.0 的函数体相同）：`down_proj(act_fn(gate_proj(x)) * up_proj(x))`。三个线性层的 bias 跟 `use_bias`，发布值是 false。`hidden_act` 是 `silu`。`ACT2FN["silu"]` 是 `x * sigmoid(x)`。乘积本身不上转，没有 clamp，也没有缩放。18 层，`d_ff` 是 3072，宽度 `18 * 3072 = 55,296`。`hidden_size` 是 1024，注意力头 16 / 2，`head_dim` 是 128。`hidden // heads` 是 64，所以 q 宽是 `16 * 128 = 2048`，不是 hidden 1024。k / v 宽是 `2 * 128 = 256`。`torch_dtype` 是 `bfloat16`，配置里没有 `dtype`。`tie_word_embeddings` 是 true。`rms_norm_eps` 是 1e-5。`rope_scaling` 是 null，`rope_theta` 是 500000。没有 `rope_parameters`，没有 `layer_types`，没有 `sliding_window`，没有 `swiglu` / `clamp`，没有专家键，没有 `output_gate_type`，没有 `partial_rotary_factor`。词表 103424，bos 1，eos 2，pad 0，`max_position_embeddings` 是 131072，`use_cache` 是 true，`initializer_range` 是 0.02。公开类没有 MTP，也没有视觉塔。没有量化，没有 FP8 孪生。`params()` 是 360,748,032，相对误差 0。发布 `bytes_llm` 与 `bytes_total` 都是 721,496,064 字节（0.671946 GiB）。`n_tensors` 是 164。`evaluate` 的 `stored_w` 是 721,494,016 字节（0.671944 GiB），比 `bytes_llm` 少 2,048 字节，正好是最后一份 RMSNorm（hidden 1024，bf16）。块范数已经在 `misc_params` 里。打标前后 `stored_w` 相同。
+
+`vec_kind` 保持空。不打 0.458 的 ERNIE MoE 标签。那个标签要求 `head_dim` 等于 `hidden // heads`，这一行是 128 对 64，所以原来就不打。`UNBOUND_PRODUCT_RULES["ernie-4.5-0.3b-pt"]` 是已有的 `dense_silu_product`。表从 34 条到 35 条。不新增 `vec_kind`，也不新增 `product_rule`。同宽克隆 `ernie-4.5-0.3b-base-pt`（下标 125，同样 `18 * 3072 = 55,296`，配置与这一行相同）不进这张表，也不打标。目录里没有另一行的主栈相乘宽度是 55,296。`glm-4.5` / `glm-4.6` 的 Phase C 与 `glm5_swiglu` 不动。
+
+#### 入账
+
+主栈 18 层各加一个 `mlp_mul`。SiLU 仍叫 `act`，挪到 `mlp.down` 前面。`mlp_mul` 的 `vec` 是 `tokens * 3072`，`sfu` 是 0，FLOPs 是 0，`a_fmt` 跟 `act` 的 `a_fmt`。`mlp.gate_up`、`mlp.down` 的名字、形状、FLOPs 不变。顺序是 `mlp.gate_up`、`act`、`mlp_mul`、`mlp.down`。未打标时是 `mlp.gate_up`、`mlp.down`、`act`。向量差等于 `mlp_mul.vec`，SFU 差是 0。prompt 4096、batch 1 时每层向量差是 `4096 * 3072`，18 层合计等于宽度 55,296。块 RMSNorm 仍是每个 token 一次 rsqrt，`a_fmt` 仍是 bf16。`Ernie4_5RMSNorm` 在类里升到 fp32，这次不改历史账单。交错 RoPE 仍走原有的 `rope`。`apply_rotary_pos_emb` 把 q / k 升到 float，那次转换不在乘积里面。没有 q / k RMSNorm，也没有注意力输出门。q / k / v / o 仍是原来的四份 GEMM。TP 2 / 4 / 8 时 `mlp_mul.vec` 与 `mlp.down` 的 K 按卡均分（3072 能被 8 整除）。请求级 `("act", "fp8")` 把 `act` 和 `mlp_mul` 的 `a_fmt` 改成 fp8，权重仍是 bf16，norm 仍是 bf16。`product_rule` 只写在主栈层上。
+
+门：id 必须是 `ernie-4.5-0.3b-pt`，规则必须是 `dense_silu_product`。几何、`use_bias`、RoPE、词表、格式（act / mlp / attn / embed / lm_head / kv 都是 bf16）、`torch_dtype`、`vec_kind` 为空、没有 MTP、没有视觉塔、`readout_rows` 是 0、没有 sage 标记、没有 `jev_prompt_attention`、没有注意力输出门、每层都是因果 GQA、q 宽是 2048 且不等于 hidden、每层都是稠密门控且 `gate_up` 后接 `down`、`misc_params` 是 `2 * 1024`。任一不符就拒绝，发布行保持未打标。同宽的 base 行 id 不同，直接调用入账函数也会拒绝。
+
+#### 默认窗口
+
+100T 芯片（向量通道 `4 * 56 * 16 = 3584`，1 GHz）。映射 `os` 与 `reconf`。默认内存是 LPDDR（`lpddr5x_4x64_8533_16g`，64 GiB）。HBM3E 用 `hbm3e_4s_8h24g_9200`（96 GiB，4 组 24 GiB）。H100-like 用默认 HBM3（`hbm3_5s_8h16g_5234`，80 GiB），映射 `reconf`，预填充 8192。元素时间按全部暴露在关键路径上：预填充 batch 1、prompt 4096 是 `4096 * 55296 / (3584 * 1e9) = 0.000063195429` 秒；batch 2 是两倍 `0.000126390857` 秒；单 token 是 `0.000000015429` 秒；H100-like 8192 是 `8192 * 55296 / (16384 * 1.83e9) = 0.000015108197` 秒。这一行是稠密 GEMM，预填充增量与元素时间逐位相同，TP 也按卡均分。HBM3E `os` 的解码也落在 MAC 上，增量同样露出来。LPDDR 解码和 HBM3E `reconf` 解码仍是 DRAM，增量是 0。
+
+实测（打标减未打标，`tick`）：
+
+- LPDDR `os` 预填充 batch 1：0.038304916751 → 0.038368112180，差 0.000063195429，MAC / MAC，都放得下。`round(tick, 1)` 都是 0.0。
+- LPDDR `os` 预填充 batch 2：0.074852589037 → 0.074978979894，差 0.000126390857。`round` 都是 0.1。
+- LPDDR `os` 解码 batch 1 与 batch 2：逐位相同（DRAM 绑定），差 0。分别是 0.003830091096 与 0.004225368105。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 1：0.037497176957 → 0.037560372385，差 0.000063195429。`round` 都是 0.0。
+- HBM3E `os` 预填充 batch 2：0.074003505913 → 0.074129896770，差 0.000126390857。`round` 都是 0.1。
+- HBM3E `os` 解码 batch 1：0.000459471262 → 0.000459486690，差 0.000000015429，MAC / MAC。六位小数都是 0.000459。`round` 都是 0.0。
+- HBM3E `os` 解码 batch 2：0.000508521026 → 0.000508551883，差 0.000000030857，MAC / MAC。六位小数都是 0.000509。
+- LPDDR `reconf` 预填充 batch 1：0.035606623265 → 0.035669818693，差 0.000063195429。`round` 都是 0.0。
+- LPDDR `reconf` 预填充 batch 2：0.070148375857 → 0.070274766715，差 0.000126390857。`round` 都是 0.1。
+- LPDDR `reconf` 解码 batch 1 与 batch 2：逐位相同。分别是 0.003829576353 与 0.004224853515。
+- HBM3E `reconf` 预填充 batch 1：0.034732520178 → 0.034795715607，差 0.000063195429。`round` 都是 0.0。
+- HBM3E `reconf` 预填充 batch 2：0.069232929442 → 0.069359320299，差 0.000126390857。`round` 都是 0.1。
+- HBM3E `reconf` 解码 batch 1 与 batch 2：逐位相同（DRAM）。分别是 0.000222146355 与 0.000245141775。
+- HBM3E `os` 预填充 batch 1、TP 1 / 2 / 4 / 8 的增量按卡均分：0.000063195429、0.000031597714、0.000015798857、0.000007899429。`round` 都是 0.0，打标前后不变。
+- H100-like、默认 HBM3、`reconf`、预填充 8192：0.009718597696 → 0.009733705892，差 0.000015108197。`round` 都是 0.0。
+- 请求级 fp8、LPDDR `os` 预填充 batch 1：差仍是 0.000063195429。权重 `stored_w` 不变。
+
+这一笔没有 0.1 秒改档。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。目录仍是 388 行，前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。不重排、不重基线。
+
+#### 不改
+
+不改 GEMM 名字和 FLOPs。不改 `vec_kind`。不把同宽克隆写进 `UNBOUND_PRODUCT_RULES`。不改 `glm-4.5` / `glm-4.6`。不改 `README.md` / `README.en.md`。
+
+#### 未纳入
+
+`ernie-4.5-0.3b-base-pt` 仍未打标。它的发布配置与这一行逐项相同，差在目录 id。`Ernie4_5RMSNorm` 的 fp32 归约、交错 RoPE 里 q / k 的 float 转换、softmax 的 fp32，仍走原来的算子，不折进 `mlp_mul`。`glm-4.5` / `glm-4.6` 仍是三条既有规则，不是 `glm5_swiglu`。
+
 ## [0.508.0] — 2026-12-16
 
 ### Intern-Decision-0.8B 按发布的稠密 SwiGLU 相乘入账
