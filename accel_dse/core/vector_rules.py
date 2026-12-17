@@ -705,6 +705,27 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "hy-memory-30b-a3b": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "hy-memory-30b-a3b-fp8": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
     "hy3": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.530: official InclusionAI bailing_hybrid rows (BailingMoeV3ForCausalLM).
+    # Dense MLP, routed experts, and the one shared expert are
+    # down(silu(gate) * up). MoE linears are router, shared_gate_up,
+    # shared_down. There is no shared_expert_gate. The router is
+    # group-limited (n_group 8, topk_group 4), so the routed rule is
+    # routed_gated_silu_product. The shared expert is one SwiGLU of width
+    # moe_intermediate_size.
+    # tiny: 1 * 4608 + 23 * (8 + 1) * 512 = 110,592.
+    # flash: 2 * 6144 + 40 * (8 + 1) * 768 = 288,768.
+    # 3.1-flash: 4 * 10240 + 68 * (8 + 1) * 1280 = 824,320.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # ir.py bills dense_silu_product only when ffn.kind is dense, and the
+    # routed and shared rules only when ffn.kind is moe. Flash and
+    # 3.1-flash each ship one MTP layer and it stays untagged. Tiny ships
+    # no MTP. expert_swiglu_limit_list stays unbilled.
+    # The rows stay outside the front 60 (indices 314, 315, and 96).
+    # bailing_moe_v3_vl wrappers, the UBTree draft pair, ling-flash-2.0
+    # (bailing_moe), and Ming rows stay off.
+    "ling-3.0-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    "ling-3.0-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    "ling-3.1-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
 }
 
 

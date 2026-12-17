@@ -101,7 +101,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.529.0"
+    assert __version__ == "0.530.0"
     assert 1 * 6912 + 47 * (8 + 1) * 768 == 331776
     assert 1 * 13312 + 79 * (8 + 1) * 1536 == 1105408
     ids = [e["id"] for e in entries()]
@@ -111,8 +111,10 @@ def test_version_catalog_and_tables():
         assert ids.index(mid) == idx
         assert mid not in ids[:60]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 17
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 20
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
+        "ling-3.0-tiny", "ling-3.0-flash", "ling-3.1-flash",
+    }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES
         assert mid not in vr.UNBOUND_PRODUCT_RULES

@@ -6,6 +6,28 @@
 
 
 
+## [0.530.0] — 2026-12-17
+
+### Ling-3 `bailing_hybrid` 按三条已有规则入账
+
+三条官方顶层 `bailing_hybrid` 权重，都在前 60 行之外。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `ling-3.0-tiny`（下标 314，`inclusionAI/Ling-3.0-tiny`，官方 BF16）
+- `ling-3.0-flash`（315，`inclusionAI/Ling-3.0-flash`，官方 BF16）
+- `ling-3.1-flash`（96，`inclusionAI/Ling-3.1-flash`，官方 FP8）
+
+`model_type` 是 `bailing_hybrid`，架构是 `BailingMoeV3ForCausalLM`，`hidden_act` 是 `silu`。前面几层是稠密 SwiGLU（tiny 1 层宽 4608，flash 2 层宽 6144，3.1-flash 4 层宽 10240）。后面是 MoE（top-8，一个共享专家，专家宽等于 `moe_intermediate_size`）。路由是分组限制的（`n_group` 8，`topk_group` 4）。MoE 线性层是 `router` / `shared_gate_up` / `shared_down`，没有 `shared_expert_gate`。
+
+主栈相乘宽度：tiny `1 * 4608 + 23 * (8 + 1) * 512 = 110,592`；flash `2 * 6144 + 40 * (8 + 1) * 768 = 288,768`；3.1-flash `4 * 10240 + 68 * (8 + 1) * 1280 = 824,320`。tiny 没有 MTP。flash 和 3.1-flash 各有一层 MTP，不打标。`expert_swiglu_limit_list` 和 `share_expert_swiglu_limit_list` 仍不单独入账。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 17 条到 20 条。这三行的值都是 `("dense_silu_product", "routed_gated_silu_product", "shared_one_silu_product")`。分组路由不能用 `routed_shared_one_silu_product`。`vec_kind` 和 `product_rule` 保持空。每个主栈层都存这个三元组。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计门控路由和一份共享专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。两条 BF16 行是 bf16。`ling-3.1-flash` 的 `quantization_config` 是 `quant_method=fp8`、`activation_scheme=dynamic`、`fmt=e4m3`、`weight_block_size=[128, 128]`。激活是 fp8，所以 `act_fmt` 和 `mlp_mul` 都是 fp8。`expert_act` 仍是 bf16。KV 是 bf16。注意力、专家、共享专家和稠密 MLP 的权重是 fp8，router、embedding 和 lm_head 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。
+
+不入账：`ling-3.2-air` / `ling-3.2-flash`（外层 `bailing_moe_v3_vl`，同宽语言栈加视觉塔）、`ling-3.0-flash-vl`（外层 `bailing_moe_v3_vl`，text 没有 `model_type`）、`ling-3.0-tiny-ubtree`（目标加 UBTree draft）、`ling-flash-2.0`（`bailing_moe`）、Ming-3.0 ASR / TTS（`ming_v3_asr`、`lingv3_tts` 或 qwen2）。目录里没有其他机构的 `bailing_hybrid` 量化行。改过的 `model_type`、架构、`hidden_act`、dtype、量化方案、几何、共享专家、稠密切分、分组路由、注意力和 MTP 层数都会被拒绝。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。不重排、不重基线。
+
 ## [0.529.0] — 2026-12-17
 
 ### 向量 ALU 与 SFU 选型诊断面板
