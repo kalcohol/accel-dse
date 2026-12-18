@@ -6,6 +6,36 @@
 
 
 
+## [0.540.0] — 2026-12-18
+
+### Beam `BeamForCausalLM` 按两条已有规则入账
+
+四条官方 `BeamForCausalLM`（`model_type` 是 `beam`）都在前 60 行之外，下标 214–217。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `beam-1.0-501b-a23b`（214，`reflection/Beam-1.0-501B-A23B`，官方 BF16）入账
+- `beam-1.0-501b-a23b-fp8`（215，`reflection/Beam-1.0-501B-A23B-FP8`，compressed-tensors W8A8）入账
+- `beam-1.0-501b-a23b-nvfp4`（216，`reflection/Beam-1.0-501B-A23B-NVFP4`，ModelOpt NVFP4）不入账
+- `beam-1.0-501b-a23b-nvfp4-dflash2`（217，同一 NVFP4 目标加 DFlash2 草稿）不入账
+
+几何四行相同。`hidden_act` 是 `silu`。隐藏宽 5120，52 层。前 3 层是稠密 SwiGLU，中间宽 `intermediate_size` 20480。后 49 层是 MoE，256 个专家，top-8，专家宽 2560。稠密前缀是 `mlp_layer_types`（dense×3 + sparse×49），没有 `first_k_dense_replace`。没有共享专家。路由器是分组路由：`n_group` 8，`topk_group` 4。`routed_plain_silu_product` 在 `ffn.groups` 非空时失败，`routed_shared_one_silu_product` 要求恰好一个共享专家，所以路由规则用 `routed_gated_silu_product`。`routed_latent_silu_product` 要求 `latent > 0`，这里 latent 是 0，不能改用它。
+
+主栈相乘宽度两行相同：`3 * 20480 + 49 * 8 * 2560 = 1,064,960`。每个 token、ep = 1 时，稠密层 `mlp_mul` 是 20480，MoE 层是 `8 * 2560 = 20480`。`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`。`expert_act` 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 28 条到 30 条。入账两行的值都是 `("dense_silu_product", "routed_gated_silu_product")`。`product_rule` 保持空。每个主栈层都存这个二元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。两行都没有 MTP。
+
+BF16 行的稠密 GEMM 和专家 GEMM 都是 bf16，`act_fmt` 是 bf16，`mlp_mul` 跟得上。router 权重是 fp32。
+
+FP8 行入账，因为 ignore 只有 `lm_head`、`model.embed_tokens` 和 `re:.*mlp\.gate$`。专家投影和稠密 MLP 投影都没有被忽略，所以这些 GEMM 是 fp8，和 `act_fmt` fp8 一致。注意力 GEMM 也是 fp8。52 层 × 48 个门偏置共 2496 个 bf16 参数，不是 GEMM，不是相乘位点。router 权重是 fp32，router 激活跟 `act_fmt`，也不是相乘位点。`expert_act` 仍是 bf16。
+
+不绑的行：
+
+- `beam-1.0-501b-a23b-nvfp4` 是 ModelOpt `quant_algo` NVFP4，专家是 W4A4。ignore 有 103 项：`lm_head`、`model.embed_tokens`、`model.layers.0*`、`model.layers.1.*`、`model.layers.2.*`（三层稠密整层保持 bf16，稠密 MLP 参数仍是 943718400），以及每个 MoE 层的 `self_attn*` 和 `mlp.gate`。`act_fmt` 仍是 bf16，`act_expert` 是 nvfp4，专家 GEMM 的 `a_fmt` 是 nvfp4。`routed_gated_silu_product` 的 `mlp_mul` 跟 `act_fmt` bf16，和专家 GEMM 对不上。稠密层的 `mlp_mul` 会是 bf16，和稠密 GEMM 一致，但整行不能只绑一半。
+- `beam-1.0-501b-a23b-nvfp4-dflash2` 是同一份 NVFP4 目标，再加上 DFlash2 草稿。目录 `hf_id` 是目标加草稿。草稿 `model_type` 是 `qwen3`，架构是 `DFlash2BeamDraftModel`，`hidden_act` 是 `silu`，5 层，中间宽 17408。建成的 spec 里 `draft` 是 `dspark`，`draft_dflash2` 是 `(2, 16, 256, 16, 16)`，`draft_block` 是 8，5 层 MTP。草稿按惯例不打标。主栈仍有上面的 nvfp4 激活对不上，所以这一行保持不入账。
+
+改过的 hidden、intermediate、专家数、`mlp_layer_types`、`first_k_dense_replace`、分组、dtype、量化 ignore，以及已经打过标的层，都会在入账前被拒绝。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.539.0] — 2026-12-17
 
 ### 服务 SLA 良吞吐前沿与 batch 选型

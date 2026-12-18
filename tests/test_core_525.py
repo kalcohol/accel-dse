@@ -87,12 +87,12 @@ def _raises(fn, needle: str) -> None:
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.539.0"
+    assert __version__ == "0.540.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 30
     for mid, _hf, idx, *_rest in ROWS:
         assert ids.index(mid) == idx
         assert idx > 59

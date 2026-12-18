@@ -795,6 +795,26 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "longcat-flash-thinking-2601": (RULE_DENSE, RULE_ROUTED_GATED),
     "longcat-flash-prover": (RULE_DENSE, RULE_ROUTED_GATED),
     "longcat-flash-thinking-2601-fp8": (RULE_DENSE, RULE_ROUTED_GATED),
+    # 0.540: official Reflection BeamForCausalLM rows (model_type beam).
+    # Dense SwiGLU is intermediate_size. Routed experts are gated SwiGLU.
+    # The router is group-limited (n_group 8, topk_group 4), so
+    # routed_plain_silu_product fails. There is no shared expert, so
+    # routed_shared_one_silu_product fails. The routed rule is
+    # routed_gated_silu_product.
+    # 3 * 20480 + 49 * 8 * 2560 = 1,064,960.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. ir.py bills dense_silu_product only when
+    # ffn.kind is dense, and the routed rule only when ffn.kind is moe.
+    # Neither row ships MTP. The rows stay outside the front 60
+    # (indices 214 and 215).
+    # BF16 has bf16 dense and expert GEMMs, so mlp_mul follows act_fmt bf16.
+    # FP8 is compressed-tensors W8A8. Ignore is the head, the embedding,
+    # and the router. Dense and expert GEMMs are fp8 and match act_fmt fp8.
+    # NVFP4 keeps expert GEMMs at nvfp4 while act_fmt stays bf16, and
+    # routed_gated_silu_product follows act_fmt, not the expert role.
+    # That row and the DFlash2 pair stay off.
+    "beam-1.0-501b-a23b": (RULE_DENSE, RULE_ROUTED_GATED),
+    "beam-1.0-501b-a23b-fp8": (RULE_DENSE, RULE_ROUTED_GATED),
 }
 
 

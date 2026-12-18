@@ -14027,10 +14027,10 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
     ``product_rule`` stays empty and ``product_rules`` selects the rules.
     Every row except the 0.532 ERNIE-4.5 21B rows leaves ``vec_kind``
     empty. Those three rows keep ``carbon_llama`` from 0.458 so the fp32
-    RMSNorm stays, and the tuple selects the product sites. The 0.534
-    LongCat-Flash rows and the 0.538 LongcatCausalLM rows also leave
-    ``vec_kind`` empty. The predicate dispatcher is not extended. No new
-    vec_kind and no new swiglu tagger.
+    RMSNorm stays, and the tuple selects the product sites.     The 0.534
+    LongCat-Flash rows, the 0.538 LongcatCausalLM rows, and the 0.540
+    BeamForCausalLM rows also leave ``vec_kind`` empty. The predicate
+    dispatcher is not extended. No new vec_kind and no new swiglu tagger.
     """
     rules = _UNBOUND_MULTI_PRODUCT_RULES.get(spec.id)
     if rules is None:
@@ -14093,6 +14093,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "longcat causal multi product rules are not dense and routed gated silu")
         return _bill_longcat_causal_product(spec, c)
+    if spec.id in _BEAM_IDS:
+        if rules != _BEAM_RULES:
+            raise RuntimeError(
+                "beam multi product rules are not dense and routed gated silu")
+        return _bill_beam_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -16816,6 +16821,419 @@ def _bill_longcat_causal_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+# 0.540: official Reflection BeamForCausalLM rows. Both stay outside the
+# front 60. Three dense SwiGLU layers plus 49 group-limited MoE layers
+# need dense_silu_product and routed_gated_silu_product. There is no
+# shared expert. ir.py dispatches by ffn.kind, so every main layer stores
+# the tuple. NVFP4 and the DFlash2 pair stay off this table.
+_BEAM_BF16 = "beam-1.0-501b-a23b"
+_BEAM_FP8 = "beam-1.0-501b-a23b-fp8"
+_BEAM_IDS = frozenset({_BEAM_BF16, _BEAM_FP8})
+_BEAM_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED)
+_BEAM_H = 5120
+_BEAM_DEPTH = 52
+_BEAM_DENSE_N = 3
+_BEAM_INNER = 20480
+_BEAM_DE = 2560
+_BEAM_EXP = 256
+_BEAM_TOPK = 8
+_BEAM_HEADS = 48
+_BEAM_KV = 8
+_BEAM_HD = 128
+_BEAM_GROUPS = (8, 4)
+_BEAM_WIN = 512
+_BEAM_VOCAB = 151936
+_BEAM_CTX = 1048576
+_BEAM_ATTN_MISC = 4 * _BEAM_H + 2 * _BEAM_HD + _BEAM_HEADS
+_BEAM_KEYS = frozenset({
+    "architectures", "attention_bias", "attention_dropout", "bos_token_id",
+    "eos_token_id", "final_logit_softcapping", "head_dim", "hidden_act",
+    "hidden_size", "initializer_range", "intermediate_size", "layer_types",
+    "max_position_embeddings", "mlp_layer_types", "model_type",
+    "moe_intermediate_size", "n_group", "norm_topk_prob", "num_attention_heads",
+    "num_experts", "num_experts_per_tok", "num_hidden_layers",
+    "num_key_value_heads", "output_router_logits", "pad_token_id",
+    "rms_norm_eps", "rope_parameters", "routed_scaling_factor",
+    "sliding_window", "tie_word_embeddings", "topk_group", "use_cache",
+    "vocab_size",
+})
+_BEAM_FP8_KEYS = _BEAM_KEYS | {"quantization_config"}
+_BEAM_FP8_QKEYS = frozenset({
+    "config_groups", "format", "global_compression_ratio", "ignore",
+    "kv_cache_scheme", "quant_method", "quantization_status",
+    "transform_config", "version",
+})
+_BEAM_FP8_ACT = {
+    "actorder": None,
+    "block_structure": None,
+    "dynamic": True,
+    "group_size": None,
+    "num_bits": 8,
+    "observer": None,
+    "observer_kwargs": {},
+    "scale_dtype": None,
+    "strategy": "token",
+    "symmetric": True,
+    "type": "float",
+    "zp_dtype": None,
+}
+_BEAM_FP8_W = {
+    "actorder": None,
+    "block_structure": None,
+    "dynamic": False,
+    "group_size": None,
+    "num_bits": 8,
+    "observer": "memoryless_minmax",
+    "observer_kwargs": {},
+    "scale_dtype": None,
+    "strategy": "channel",
+    "symmetric": True,
+    "type": "float",
+    "zp_dtype": None,
+}
+_BEAM_FP8_GROUP = {
+    "format": "float-quantized",
+    "input_activations": _BEAM_FP8_ACT,
+    "output_activations": None,
+    "targets": ["Linear"],
+    "weights": _BEAM_FP8_W,
+}
+_BEAM_FP8_IGNORE = ["lm_head", "model.embed_tokens", "re:.*mlp\\.gate$"]
+_BEAM_SHARED_KEYS = (
+    "num_shared_experts", "n_shared_experts", "moe_num_shared_experts",
+    "shared_expert_intermediate_size", "moe_shared_expert_intermediate_size",
+    "n_routed_experts", "num_local_experts",
+)
+
+
+def _beam_layer_types() -> tuple[str, ...]:
+    types = ["sliding_attention"] * _BEAM_DEPTH
+    for i in range(5, _BEAM_DEPTH, 6):
+        types[i] = "full_attention"
+    types[-1] = "full_attention"
+    return tuple(types)
+
+
+_BEAM_LAYER_TYPES = _beam_layer_types()
+_BEAM_MLP_TYPES = tuple(
+    ["dense"] * _BEAM_DENSE_N + ["sparse"] * (_BEAM_DEPTH - _BEAM_DENSE_N))
+_BEAM_FULL = frozenset(
+    i for i, kind in enumerate(_BEAM_LAYER_TYPES) if kind == "full_attention")
+
+
+def _beam_int(value: object, want: int) -> bool:
+    return type(value) is int and value == want
+
+
+def _beam_ignore_fault(names: object) -> str:
+    """Empty when ignore is the published FP8 list, else a refuse message."""
+    if names == _BEAM_FP8_IGNORE:
+        return ""
+    if not isinstance(names, list):
+        return "beam quantization_config is not fp8"
+    for name in names:
+        if not isinstance(name, str) or name in _BEAM_FP8_IGNORE:
+            continue
+        low = name.lower()
+        if "expert" in low:
+            return "beam ignored expert projections are not the published row"
+        if any(part in low for part in (
+                "gate_proj", "up_proj", "down_proj", "gate_up",
+                "mlp.down", "mlp.gate_up")):
+            return "beam ignored dense projections are not the published row"
+    return "beam ignore is not the published row"
+
+
+def _beam_fp8_config(c: dict) -> None:
+    """Refuse a Beam FP8 quant block that is not compressed-tensors W8A8.
+
+    Ignore is the head, the embedding, and the router. Dense MLP and
+    expert projections stay quantized, so those GEMMs are fp8 and match
+    act_fmt.
+    """
+    qc = c.get("quantization_config")
+    if not isinstance(qc, dict) or set(qc) != _BEAM_FP8_QKEYS:
+        raise ValueError("beam quantization_config is not fp8")
+    if (qc.get("quant_method") != "compressed-tensors"
+            or qc.get("format") != "float-quantized"
+            or qc.get("quantization_status") != "compressed"
+            or qc.get("version") != "0.18.0"
+            or qc.get("global_compression_ratio") is not None
+            or qc.get("kv_cache_scheme") is not None
+            or qc.get("transform_config") != {}):
+        raise ValueError("beam quantization_config is not fp8")
+    groups = qc.get("config_groups")
+    if not isinstance(groups, dict) or set(groups) != {"FP8_DYNAMIC"}:
+        raise ValueError("beam quantization_config is not fp8")
+    if groups.get("FP8_DYNAMIC") != _BEAM_FP8_GROUP:
+        raise ValueError("beam quantization_config is not fp8")
+    fault = _beam_ignore_fault(qc.get("ignore"))
+    if fault:
+        raise ValueError(fault)
+
+
+def _beam_rope_ok(rope: object) -> bool:
+    if not isinstance(rope, dict) or set(rope) != {"full_attention", "sliding_attention"}:
+        return False
+    if rope.get("full_attention") is not None:
+        return False
+    sliding = rope.get("sliding_attention")
+    if not isinstance(sliding, dict) or set(sliding) != {"rope_theta", "rope_type"}:
+        return False
+    theta = sliding.get("rope_theta")
+    return type(theta) is float and theta == 10000.0 and sliding.get("rope_type") == "default"
+
+
+def _beam_release_config(model_id: str, c: dict) -> bool:
+    """Refuse a BeamForCausalLM release that is not one published billable row.
+
+    Returns True for the official FP8 row. The dense prefix is
+    ``mlp_layer_types``, not ``first_k_dense_replace``. The router is
+    group-limited, so a change to ``n_group`` or ``topk_group`` must not
+    reach the product rules.
+    """
+    if model_id not in _BEAM_IDS:
+        raise ValueError("beam id is not the published row")
+    fp8 = model_id == _BEAM_FP8
+    if c.get("model_type") != "beam":
+        raise ValueError("beam model_type is not beam")
+    if c.get("architectures") != ["BeamForCausalLM"]:
+        raise ValueError("beam architecture is not BeamForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError("beam hidden_act is not silu")
+    if any("swiglu" in key or "clamp" in key for key in c):
+        raise ValueError("beam swiglu_limit is set")
+    if any(key in c for key in _BEAM_SHARED_KEYS):
+        raise ValueError("beam shared expert is not the published row")
+    if "first_k_dense_replace" in c or tuple(c.get("mlp_layer_types") or ()) != _BEAM_MLP_TYPES:
+        raise ValueError("beam dense_replace is not the published row")
+    for key in ("torch_dtype", "dtype"):
+        if key in c and c[key] != "bfloat16":
+            raise ValueError("beam dtype is not bfloat16")
+    if not (
+            _beam_int(c.get("hidden_size"), _BEAM_H)
+            and _beam_int(c.get("intermediate_size"), _BEAM_INNER)
+            and _beam_int(c.get("moe_intermediate_size"), _BEAM_DE)
+            and _beam_int(c.get("num_experts"), _BEAM_EXP)
+            and _beam_int(c.get("num_experts_per_tok"), _BEAM_TOPK)
+            and _beam_int(c.get("num_hidden_layers"), _BEAM_DEPTH)
+            and _beam_int(c.get("vocab_size"), _BEAM_VOCAB)
+            and _beam_int(c.get("max_position_embeddings"), _BEAM_CTX)):
+        raise ValueError("beam geometry is not the published row")
+    if (not _beam_int(c.get("num_attention_heads"), _BEAM_HEADS)
+            or not _beam_int(c.get("num_key_value_heads"), _BEAM_KV)
+            or not _beam_int(c.get("head_dim"), _BEAM_HD)
+            or not _beam_int(c.get("sliding_window"), _BEAM_WIN)
+            or tuple(c.get("layer_types") or ()) != _BEAM_LAYER_TYPES
+            or not _beam_rope_ok(c.get("rope_parameters"))):
+        raise ValueError("beam attention is not the published row")
+    scale = c.get("routed_scaling_factor")
+    if (not _beam_int(c.get("n_group"), _BEAM_GROUPS[0])
+            or not _beam_int(c.get("topk_group"), _BEAM_GROUPS[1])
+            or c.get("norm_topk_prob") is not True
+            or type(scale) is not float or scale != 2.5
+            or c.get("output_router_logits") is not False):
+        raise ValueError("beam router is not the published row")
+    if (c.get("attention_bias") is not False
+            or c.get("tie_word_embeddings") is not False
+            or c.get("use_cache") is not True
+            or c.get("bos_token_id") is not None
+            or c.get("eos_token_id") is not None
+            or c.get("pad_token_id") is not None
+            or type(c.get("attention_dropout")) is not float
+            or c.get("attention_dropout") != 0.0
+            or type(c.get("rms_norm_eps")) is not float or c.get("rms_norm_eps") != 1e-6
+            or type(c.get("initializer_range")) is not float
+            or c.get("initializer_range") != 0.02
+            or type(c.get("final_logit_softcapping")) is not float
+            or c.get("final_logit_softcapping") != 30.0):
+        raise ValueError("beam config is not the published row")
+    if fp8:
+        _beam_fp8_config(c)
+    elif "quantization_config" in c:
+        raise ValueError("beam quantization_config is set")
+    expect = _BEAM_FP8_KEYS if fp8 else _BEAM_KEYS
+    if set(c) != expect:
+        raise ValueError("beam config is not the published row")
+    return fp8
+
+
+def _beam_attn_ok(layer: Layer, window: int | None) -> bool:
+    core = layer.core
+    if (core is None or core.kind != "gqa" or core.n_q != _BEAM_HEADS
+            or core.n_kv != _BEAM_KV or core.qk_dim != _BEAM_HD
+            or core.v_dim != _BEAM_HD or core.window != window
+            or core.kv_lora or core.rope_dim or core.out_gate_fn
+            or core.topk is not None or core.idx_heads):
+        return False
+    if [ln.name for ln in layer.attn_linears] != ["q", "k", "v", "o"]:
+        return False
+    q, k, v, o = layer.attn_linears
+    q_n = 2 * _BEAM_HEADS * _BEAM_HD
+    kv_n = _BEAM_KV * _BEAM_HD
+    return (
+        q.k == _BEAM_H and q.n == q_n and q.split == "col" and q.role == ""
+        and k.k == _BEAM_H and k.n == kv_n and k.split == "head"
+        and k.unit == _BEAM_HD and k.role == ""
+        and v.k == _BEAM_H and v.n == kv_n and v.split == "head"
+        and v.unit == _BEAM_HD and v.role == ""
+        and o.k == _BEAM_HEADS * _BEAM_HD and o.n == _BEAM_H
+        and o.split == "row" and o.role == ""
+    )
+
+
+def _beam_dense_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "dense" or not ffn.gated or ffn.d_ff != _BEAM_INNER
+            or ffn.n_experts or ffn.top_k or ffn.d_expert or ffn.n_shared
+            or ffn.d_shared or ffn.latent or ffn.groups or ffn.zero_experts
+            or ffn.n_experts_b or ffn.d_expert_b or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+        return False
+    up, down = layer.ffn_linears
+    return (
+        up.k == _BEAM_H and up.n == 2 * _BEAM_INNER and up.split == "col"
+        and up.role == ""
+        and down.k == _BEAM_INNER and down.n == _BEAM_H and down.split == "row"
+        and down.role == ""
+        and layer.misc_params == _BEAM_ATTN_MISC
+    )
+
+
+def _beam_moe_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "moe" or not ffn.gated or ffn.d_ff or ffn.n_experts != _BEAM_EXP
+            or ffn.top_k != _BEAM_TOPK or ffn.d_expert != _BEAM_DE
+            or ffn.n_shared or ffn.d_shared or ffn.latent
+            or ffn.groups != _BEAM_GROUPS or ffn.zero_experts
+            or ffn.n_experts_b or ffn.d_expert_b or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["router"]:
+        return False
+    router = layer.ffn_linears[0]
+    return (
+        router.k == _BEAM_H and router.n == _BEAM_EXP and router.split == "rep"
+        and router.role == "" and router.groups == 1 and router.rows == "tok"
+        and layer.misc_params == _BEAM_ATTN_MISC + _BEAM_EXP
+    )
+
+
+def _bill_beam_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.540: bill published BeamForCausalLM silu(gate)*up on the main stack.
+
+    Dense MLP and the routed experts are down(silu(gate) * up). The
+    router is group-limited (n_group 8, topk_group 4), so
+    routed_plain_silu_product fails. There is no shared expert, so
+    routed_shared_one_silu_product fails. The routed rule is
+    routed_gated_silu_product. hidden_act is silu. Dense SiLU stays act.
+    Routed SiLU stays expert_act and moves before expert.down. Each
+    billed site inserts mlp_mul. mlp_mul a_fmt follows act_fmt.
+    expert_act stays bf16.
+
+    Width is 3 * 20480 + 49 * 8 * 2560 = 1,064,960 elements per token.
+    Every main layer stores the two-rule tuple. ir.py bills the dense
+    rule only when ffn.kind is dense and the routed rule only when
+    ffn.kind is moe. Neither row has MTP. vec_kind stays empty.
+    product_rule stays empty. The rows stay outside the front 60.
+
+    The FP8 row is compressed-tensors W8A8. Ignore is the head, the
+    embedding, and the router, so dense and expert GEMMs are fp8 and
+    match act_fmt fp8. NVFP4 keeps expert GEMMs at nvfp4 while act_fmt
+    stays bf16. routed_gated_silu_product follows act_fmt, not the
+    expert role, so that row and the DFlash2 pair stay unbound.
+    """
+    fp8 = _beam_release_config(spec.id, c)
+    fm = dict(spec.formats)
+    if fp8:
+        if not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16":
+            raise ValueError("beam activation is not fp8")
+        if (spec.fmt("expert").fmt != "fp8" or spec.fmt("mlp").fmt != "fp8"
+                or spec.fmt("attn").fmt != "fp8"
+                or spec.act_fmt_for("expert") != "fp8"
+                or spec.act_fmt_for("mlp") != "fp8"
+                or spec.act_fmt_for("attn") != "fp8"
+                or spec.fmt("router").fmt != "fp32"
+                or spec.fmt("embed").fmt != "bf16"
+                or spec.fmt("lm_head").fmt != "bf16"):
+            raise ValueError("beam activation is not fp8")
+        if any(key in fm for key in (
+                "act_expert", "act_mlp", "act_attn", "expert_bf16", "mlp_bf16",
+                "act_expert_bf16", "act_mlp_bf16")):
+            raise ValueError("beam gemm activation does not match act_fmt")
+    else:
+        if spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16":
+            raise ValueError("beam activation is not bf16")
+        if any(spec.fmt(role).fmt != "bf16"
+               for role in ("attn", "embed", "expert", "lm_head", "mlp")):
+            raise ValueError("beam activation is not bf16")
+        if spec.fmt("router").fmt != "fp32":
+            raise ValueError("beam activation is not bf16")
+        if any(key in fm for key in (
+                "act_expert", "act_mlp", "act_attn", "expert_bf16", "mlp_bf16",
+                "act_expert_bf16", "act_mlp_bf16")):
+            raise ValueError("beam gemm activation does not match act_fmt")
+    if (spec.vec_kind or spec.hidden != _BEAM_H or spec.n_layers != _BEAM_DEPTH
+            or len(spec.layers) != _BEAM_DEPTH or spec.max_ctx != _BEAM_CTX
+            or spec.vocab != _BEAM_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None or spec.lookup_params != 0
+            or spec.final_norm_params is not None or spec.ngram_dim != 0
+            or spec.draft != "" or spec.draft_dflash2):
+        raise ValueError("beam id is not the published row")
+    if spec.mtp_layers or spec.mtp_eh_params or spec.mtp_eh_role:
+        raise ValueError("beam mtp is set")
+    if any(layer.ffn.expert_role or any(ln.role for ln in (*layer.ffn_linears, *layer.attn_linears))
+           for layer in spec.layers):
+        raise ValueError("beam gemm activation does not match act_fmt")
+    out: list[Layer] = []
+    n_moe = 0
+    n_dense = 0
+    for i, layer in enumerate(spec.layers):
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError("beam vec_kind is already set")
+        window = None if i in _BEAM_FULL else _BEAM_WIN
+        if not _beam_attn_ok(layer, window):
+            raise ValueError("beam attention is not the published row")
+        if i < _BEAM_DENSE_N:
+            n_dense += 1
+            if not _beam_dense_ok(layer):
+                raise ValueError("beam dense mlp is not swiglu")
+        else:
+            n_moe += 1
+            if not _beam_moe_ok(layer):
+                raise ValueError("beam expert is not swiglu")
+        out.append(replace(layer, product_rules=_BEAM_RULES))
+    if n_dense != _BEAM_DENSE_N or n_moe != _BEAM_DEPTH - _BEAM_DENSE_N:
+        raise ValueError("beam geometry is not the published row")
+    if fp8:
+        act_note = (
+            "FP8 is compressed-tensors W8A8. Ignore is the head, the "
+            "embedding, and the router, so dense and expert GEMMs are fp8 "
+            "and match act_fmt fp8. Attention GEMMs are fp8. The bf16 gate "
+            "bias is not a product site. Router weights stay fp32. "
+        )
+    else:
+        act_note = "Weights and activations are bf16. Router weights stay fp32. "
+    note = (
+        "0.540: beam is down(silu(gate) * up) on the dense SwiGLU and on "
+        "the routed experts. The router is group-limited, so "
+        "routed_plain_silu_product fails. There is no shared expert, so "
+        "routed_shared_one_silu_product fails. The routed rule is "
+        "routed_gated_silu_product. Dense SiLU stays act. Routed SiLU "
+        "stays expert_act. Each billed site inserts mlp_mul. mlp_mul "
+        "a_fmt follows act_fmt. expert_act stays bf16. "
+        + act_note
+        + "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product and routed_gated_silu_product "
+        "on every main layer. ir.py bills the dense rule on dense layers "
+        "and the routed rule on MoE layers. This row has no MTP. "
+        "The row stays outside the front 60. NVFP4 keeps expert GEMMs at "
+        "nvfp4 while mlp_mul would follow act_fmt bf16, so it stays "
+        "unbound. The DFlash2 draft pair stays unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -16977,6 +17395,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # as identity.
     if model_id in _LONGCAT_CAUSAL_IDS:
         _longcat_causal_release_config(model_id, c)
+    # 0.540: refuse a perturbed BeamForCausalLM release before the builder
+    # drops the group-limited router or accepts a shared expert.
+    if model_id in _BEAM_IDS:
+        _beam_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):
