@@ -154,6 +154,8 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_vec": {"phases"},
                "insight_kv": {"ctx_points", "kv_dtypes"},
                "insight_parallel": {"n_chips", "max_chips", "chip_counts", "bw_scales", "topology"},
+               "insight_sla": {"max_tpot_ms", "max_ttft_ms", "batches", "tpot_targets_ms", "prompt_regimes",
+                               "max_batch"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1831,6 +1833,39 @@ def api_insight_parallel(body: dict) -> dict:
     try:
         return {**insight_parallel(scn, n_chips=n, max_chips=mx, chip_counts=counts, bw_scales=scales,
                                    topology=top), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_sla(body: dict) -> dict:
+    """0.539: serving SLA goodput frontier and batch size (core/sla_insight.insight_sla)."""
+    from .core.sla_insight import insight_sla
+    _check_keys(body, "insight_sla")
+    scn = scenario_from_body(body)
+    mt = body.get("max_tpot_ms", 35.0)
+    if isinstance(mt, bool) or not isinstance(mt, (int, float)):
+        raise ApiError("max_tpot_ms must be a finite number > 0")
+    tt = body.get("max_ttft_ms")
+    if tt is not None and (isinstance(tt, bool) or not isinstance(tt, (int, float))):
+        raise ApiError("max_ttft_ms must be a finite number > 0 or null")
+    mx = body.get("max_batch", 1024)
+    if isinstance(mx, bool) or not isinstance(mx, int):
+        raise ApiError("max_batch must be an integer")
+    bs = body.get("batches")
+    if bs is not None and (not isinstance(bs, list) or not bs or len(bs) > 64
+                           or not all(isinstance(x, int) and not isinstance(x, bool) for x in bs)):
+        raise ApiError("batches must be a list of 1 to 64 integers")
+    targets = body.get("tpot_targets_ms")
+    if targets is not None and (not isinstance(targets, list) or not targets or len(targets) > 64
+                                or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in targets)):
+        raise ApiError("tpot_targets_ms must be a list of 1 to 64 numbers")
+    regimes = body.get("prompt_regimes")
+    if regimes is not None and (not isinstance(regimes, list) or not regimes or len(regimes) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in regimes)):
+        raise ApiError("prompt_regimes must be a list of 1 to 64 integers")
+    try:
+        return {**insight_sla(scn, max_tpot_ms=mt, max_ttft_ms=tt, batches=bs, tpot_targets_ms=targets,
+                              prompt_regimes=regimes, max_batch=mx), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 
