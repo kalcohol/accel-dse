@@ -52,12 +52,12 @@ PH_FIELDS = {
 
 
 def test_version_catalog_rules():
-    assert __version__ == "0.539.0"
+    assert __version__ == "0.540.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 30
 
 
 def test_insight_vec_panel_wiring():

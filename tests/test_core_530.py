@@ -121,7 +121,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.539.0"
+    assert __version__ == "0.540.0"
     assert 1 * 4608 + 23 * (8 + 1) * 512 == 110592
     assert 2 * 6144 + 40 * (8 + 1) * 768 == 288768
     assert 4 * 10240 + 68 * (8 + 1) * 1280 == 824320
@@ -135,13 +135,14 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 28
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 30
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
         "ernie-4.5-21b-a3b-pt", "ernie-4.5-21b-a3b-base-pt", "ernie-4.5-21b-a3b-thinking",
         "longcat-flash-chat", "longcat-flash-thinking",
         "longcat-flash-thinking-2601", "longcat-flash-prover",
         "longcat-flash-thinking-2601-fp8",
-    }
+        "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
+        }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES
         assert mid not in vr.UNBOUND_PRODUCT_RULES

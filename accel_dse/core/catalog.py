@@ -284,6 +284,8 @@ EXTRA_TAIL = [
     ("dory1.0-4b-nvfp4", "nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-NVFP4"),
     ("mai-gym-9b", "Tongyi-MAI/MAI-Gym-9B"),
     # 0.254 Reflection Beam-1.0 (2026-10-07 / 10-10; BF16 / FP8 / NVFP4 as released) + its DFlash2 draft (10-13)
+    # 0.540: BF16 and FP8 bill dense_silu_product and routed_gated_silu_product.
+    # NVFP4 and the DFlash2 pair stay out of UNBOUND_MULTI_PRODUCT_RULES.
     ("beam-1.0-501b-a23b", "reflection/Beam-1.0-501B-A23B"),
     ("beam-1.0-501b-a23b-fp8", "reflection/Beam-1.0-501B-A23B-FP8"),
     ("beam-1.0-501b-a23b-nvfp4", "reflection/Beam-1.0-501B-A23B-NVFP4"),
