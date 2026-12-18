@@ -6,6 +6,20 @@
 
 
 
+## [0.539.0] — 2026-12-17
+
+### 服务 SLA 良吞吐前沿与 batch 选型
+
+新增 `accel_dse/core/sla_insight.py`。`insight_sla` 的每个 batch、每个 TPOT 目标和每个 prompt 长度都是真实 `evaluate()`（decode 与 prefill 各一次），不拟合，也不用另外的解析模型。
+
+- `max_batch_no_oom` 是 `1..max_batch` 里 decode 和 prefill 都放得进 HBM 的最大整数 batch（对 `evaluate().fits` 做精确二分）。`max_batch_under_sla` 是 `1..max_batch_no_oom` 里同时满足 `tpot_ms <= max_tpot_ms`、以及给出 `max_ttft_ms` 时 `ttft_ms <= max_ttft_ms` 的最大整数 batch。在该 batch 上报告 goodput（达标 decode 的 tok/s 与 tok/s/芯片）、TPOT、TTFT、HBM 占用与余量、瓶颈。`energy_j_per_tok` 只在 `evaluate()` 自己带回焦耳数时给出，否则为 null。没有任何 batch 达标时，`sla_failed` 为 `oom`、`tpot_exceeded` 或 `ttft_exceeded`。
+- `batch_sweep` 默认 1、2、4、8、16、32、64、128、256、512（不超过 `max_batch`），并加入场景 batch 和达标 batch。每个点给出是否可行、是否 OOM、是否达标，以及上面的时延、吞吐和显存。
+- `sla_sweep` 默认 TPOT 目标 5、10、20、35、50、100 ms，并加入用户的 `max_tpot_ms`。每个目标再二分出最大达标 batch，限制因素是 `sla_tpot`、`hbm_oom`、`sla_ttft`、`max_batch` 或 `infeasible`。放宽 TPOT 目标时 goodput 不下降。
+- `regime_sweep` 默认 prompt 1024、8192、32768，并加入场景 prompt。每个长度在同一组 SLA 下给出容量、达标 batch、goodput 和限制因素。
+- `POST /api/insight_sla` 与 CLI `insight-sla`。非法 SLA、batch 或 prompt（负数、零、NaN、inf、非数字）返回 HTTP 400，而不是 500。静态构建把该接口放进慢车道，挨着 `/api/insight_parallel`。已有 `/api/eval`、`/api/insight_parallel`、`/api/insight_kv`、`/api/insight_vec` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 28。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.538.0] — 2026-12-17
 
 ### LongCat `LongcatCausalLM` 按两条已有规则入账

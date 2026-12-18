@@ -121,7 +121,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.538.0"
+    assert __version__ == "0.539.0"
     assert 1 * 4608 + 23 * (8 + 1) * 512 == 110592
     assert 2 * 6144 + 40 * (8 + 1) * 768 == 288768
     assert 4 * 10240 + 68 * (8 + 1) * 1280 == 824320

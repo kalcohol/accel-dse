@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla."""
 
 from __future__ import annotations
 
@@ -721,6 +721,61 @@ def cmd_insight_parallel(a) -> dict:
     return {}
 
 
+def cmd_insight_sla(a) -> dict:
+    """Serving SLA goodput frontier and batch size (same numbers as /api/insight_sla)."""
+    body = _body(a)
+    if getattr(a, "max_tpot_ms", None) is not None:
+        body["max_tpot_ms"] = a.max_tpot_ms
+    if getattr(a, "max_ttft_ms", None) is not None:
+        body["max_ttft_ms"] = a.max_ttft_ms
+    if getattr(a, "max_batch", None) is not None:
+        body["max_batch"] = a.max_batch
+    if getattr(a, "batches", None):
+        try:
+            body["batches"] = [int(x) for x in a.batches.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batches: expected comma-separated integers") from None
+    if getattr(a, "tpot_targets_ms", None):
+        try:
+            body["tpot_targets_ms"] = [float(x) for x in a.tpot_targets_ms.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--tpot-targets: expected comma-separated numbers") from None
+    if getattr(a, "prompt_regimes", None):
+        try:
+            body["prompt_regimes"] = [int(x) for x in a.prompt_regimes.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--prompt-regimes: expected comma-separated integers") from None
+    out = api.api_insight_sla(body)
+    if a.json:
+        return out
+    s = out["summary"]
+    tt = "none" if out["max_ttft_ms"] is None else f"{out['max_ttft_ms']:g} ms"
+    gp = s["goodput_tok_s"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  ctx {out['ctx']}  "
+          f"prompt {out['prompt']}  TPOT {out['max_tpot_ms']:g} ms  TTFT {tt}  max_batch {out['max_batch']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"max_batch_no_oom {s['max_batch_no_oom']}  max_batch_under_sla {s['max_batch_under_sla']}  "
+          f"goodput {None if gp is None else round(gp, 4)} tok/s  "
+          f"limit {s['limiting_factor']}  sla_failed {s['sla_failed']}")
+    for row in out["batch_sweep"]:
+        print(f"  batch {row['batch']:<4} feasible {row['feasible']}  oom {row['oom']}  "
+              f"sla {row['meets_sla']}  TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"{None if row['throughput_tok_s'] is None else round(row['throughput_tok_s'], 4)} tok/s  "
+              f"bound {row['bottleneck']}")
+    for row in out["sla_sweep"]:
+        print(f"  TPOT<={row['tpot_target_ms']:g} ms  feasible {row['feasible']}  "
+              f"batch {row['opt_batch']}  goodput {None if row['goodput_tok_s'] is None else round(row['goodput_tok_s'], 4)}  "
+              f"limit {row['limiting_factor']}")
+    for row in out["regime_sweep"]:
+        print(f"  prompt {row['prompt']:<6} no_oom {row['max_batch_no_oom']}  "
+              f"sla {row['max_batch_under_sla']}  "
+              f"goodput {None if row['goodput_tok_s'] is None else round(row['goodput_tok_s'], 4)}  "
+              f"limit {row['limiting_factor']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1172,6 +1227,20 @@ def main(argv: list[str] | None = None) -> int:
                     help="comma-separated link.GBps multipliers (default 0.25,0.5,1,2,4)")
     ip.add_argument("--topology", default=None, metavar="TP,PP,EP",
                     help="tp,pp,ep used for the bandwidth sweep (default: best throughput)")
+    isl = sub.add_parser("insight-sla", help="serving SLA goodput frontier and batch size for one scenario")
+    _scenario_args(isl)
+    isl.add_argument("--max-tpot-ms", dest="max_tpot_ms", type=float, default=None,
+                     help="decode TPOT cap in ms (default 35)")
+    isl.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
+                     help="prefill TTFT cap in ms (default: no TTFT cap)")
+    isl.add_argument("--max-batch", dest="max_batch", type=int, default=None,
+                     help="largest batch the bisection may return (default 1024)")
+    isl.add_argument("--batches", default=None,
+                     help="comma-separated batch sizes (default powers of two through 512, capped at max-batch)")
+    isl.add_argument("--tpot-targets", dest="tpot_targets_ms", default=None,
+                     help="comma-separated TPOT targets in ms (default 5,10,20,35,50,100 plus max-tpot-ms)")
+    isl.add_argument("--prompt-regimes", dest="prompt_regimes", default=None,
+                     help="comma-separated prompt lengths (default 1024,8192,32768 plus the scenario prompt)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1189,7 +1258,7 @@ def main(argv: list[str] | None = None) -> int:
     fn = {"models": cmd_models, "eval": cmd_eval, "search": cmd_search, "compare": cmd_compare,
           "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
           "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
-          "insight-parallel": cmd_insight_parallel}[a.cmd]
+          "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
