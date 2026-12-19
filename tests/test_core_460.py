@@ -71,7 +71,7 @@ def _nv(model, ph, shard):
 
 
 def test_version_is_460():
-    assert __version__ == "0.550.0"
+    assert __version__ == "0.551.0"
 
 
 def test_template_output_multiply():

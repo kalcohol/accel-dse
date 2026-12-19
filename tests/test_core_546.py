@@ -142,7 +142,7 @@ def _walk_mimo_v2_flash(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.550.0"
+    assert __version__ == "0.551.0"
     assert _WIDTH == 786432
     assert _TOPK * _DE == 16384
     assert len(_PRIOR) == 32

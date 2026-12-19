@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd."""
 
 from __future__ import annotations
 
@@ -884,6 +884,71 @@ def cmd_insight_spec(a) -> dict:
     return {}
 
 
+def cmd_insight_pd(a) -> dict:
+    """Prefill-decode disaggregation ratio sizing (same numbers as /api/insight_pd)."""
+    body = _body(a)
+    if getattr(a, "total_chips", None) is not None:
+        body["total_chips"] = a.total_chips
+    if getattr(a, "total_instances", None) is not None:
+        body["total_instances"] = a.total_instances
+    if getattr(a, "pd_ratios", None):
+        try:
+            body["pd_ratios"] = [[int(p) for p in part.split(":")] for part in a.pd_ratios.split(",") if part.strip()]
+        except ValueError:
+            raise SystemExit("--pd-ratios: expected comma-separated prefill:decode pairs") from None
+    if getattr(a, "prefill_shares", None):
+        try:
+            body["prefill_shares"] = [float(x) for x in a.prefill_shares.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--prefill-shares: expected comma-separated numbers") from None
+    if getattr(a, "kv_bw_gbps_list", None):
+        try:
+            body["kv_bw_gbps_list"] = [float(x) for x in a.kv_bw_gbps_list.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--kv-bw-gbps-list: expected comma-separated numbers") from None
+    if getattr(a, "prompt_lens", None):
+        try:
+            body["prompt_lens"] = [int(x) for x in a.prompt_lens.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--prompt-lens: expected comma-separated integers") from None
+    out = api.api_insight_pd(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  "
+          f"prompt {out['prompt']}  out {out['output_len']}  kv {out['kv_bw_gbps']:g} GB/s")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"colocated TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"eff TPOT {None if b['tpot_eff_ms'] is None else round(b['tpot_eff_ms'], 4)} ms  "
+          f"{None if b['throughput_tok_s'] is None else round(b['throughput_tok_s'], 4)} tok/s  "
+          f"decode share {None if b['decode_share'] is None else round(b['decode_share'], 4)}")
+    for row in out["ratio_sweep"]:
+        print(f"  P {row['n_prefill_instances']:<3} D {row['n_decode_instances']:<3} feasible {row['feasible']}  "
+              f"{None if row['throughput_tok_s'] is None else round(row['throughput_tok_s'], 4)} tok/s  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"加速 {None if row['speedup_vs_colocated'] is None else round(row['speedup_vs_colocated'], 4)}  "
+              f"bottleneck {row['bottleneck']}")
+    print(f"kv_bw_floor_gbps {out['kv_bw_floor_gbps']}")
+    for row in out["kv_sweep"]:
+        print(f"  kv {row['kv_bw_gbps']:<7} t_kv {None if row['kv_transfer_ms'] is None else round(row['kv_transfer_ms'], 4)} ms  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"share {None if row['kv_share_of_ttft'] is None else round(row['kv_share_of_ttft'], 4)}  "
+              f"bottleneck {row['bottleneck']}")
+    xo = out["workload_crossover"]
+    print(f"crossover_prompt_len {xo['crossover_prompt_len']}  "
+          f"throughput {xo['throughput_crossover_prompt_len']}  "
+          f"isolation {xo['isolation_crossover_prompt_len']}")
+    for row in xo["curve"]:
+        print(f"  prompt {row['prompt_len']:<6} coloc {None if row['colocated_tok_s'] is None else round(row['colocated_tok_s'], 4)}  "
+              f"pd {None if row['pd_tok_s'] is None else round(row['pd_tok_s'], 4)}  "
+              f"加速 {None if row['speedup_vs_colocated'] is None else round(row['speedup_vs_colocated'], 4)}  "
+              f"wins {row['pd_wins']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1376,6 +1441,20 @@ def main(argv: list[str] | None = None) -> int:
                      help="comma-separated batch sizes (default 1,2,4,8,16,32,64,128)")
     isp.add_argument("--reference-accept", dest="reference_accept", type=float, default=None,
                      help="acceptance rate used for the batch curve and the optimal point (default scenario spec_accept)")
+    ipd = sub.add_parser("insight-pd", help="prefill-decode disaggregation ratio sizing for one scenario")
+    _scenario_args(ipd)
+    ipd.add_argument("--total-chips", dest="total_chips", type=int, default=None,
+                     help="total cards in the PD / colocated pool (default 8)")
+    ipd.add_argument("--total-instances", dest="total_instances", type=int, default=None,
+                     help="total replicas; converted with the decode layout card count")
+    ipd.add_argument("--pd-ratios", dest="pd_ratios", default=None,
+                     help="comma-separated prefill:decode instance splits (default: every feasible split)")
+    ipd.add_argument("--prefill-shares", dest="prefill_shares", default=None,
+                     help="comma-separated prefill instance shares in (0, 1)")
+    ipd.add_argument("--kv-bw-gbps-list", dest="kv_bw_gbps_list", default=None,
+                     help="comma-separated KV transfer GB/s values (default 25,50,100,200,400)")
+    ipd.add_argument("--prompt-lens", dest="prompt_lens", default=None,
+                     help="comma-separated prompt lengths (default 512,2048,8192,32768 plus the scenario prompt)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1394,7 +1473,8 @@ def main(argv: list[str] | None = None) -> int:
           "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
           "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
           "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla,
-          "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec}[a.cmd]
+          "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec,
+          "insight-pd": cmd_insight_pd}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

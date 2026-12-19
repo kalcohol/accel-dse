@@ -161,6 +161,9 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_spec": {"draft_lengths", "acceptance_rates", "accept_model", "draft_cost_ratio",
                                 "draft_model", "spec_topk", "spec_draft_tokens", "batch_sizes", "batches",
                                 "reference_accept", "seq_len", "context_len", "batch_size"},
+               "insight_pd": {"total_chips", "total_instances", "pd_ratios", "prefill_shares",
+                              "kv_bw_gbps_list", "kv_bw_gbps", "prompt_lens", "io_ratios",
+                              "prompt_len", "S_in", "output_len", "S_out", "batch_size"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1934,6 +1937,70 @@ def api_insight_spec(body: dict) -> dict:
             draft_cost_ratio=ratio, draft_model=dm, spec_topk=topk, spec_draft_tokens=n_draft,
             batch_sizes=sizes, batches=batches, reference_accept=ref, seq_len=seq,
             context_len=ctx, batch_size=bsz), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_pd(body: dict) -> dict:
+    """0.551: prefill-decode disaggregation ratio sizing (core/pd_insight.compute_pd_insight)."""
+    from .core.pd_insight import DEFAULT_MODEL, compute_pd_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_pd")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    chips = body.get("total_chips")
+    inst = body.get("total_instances")
+    for name, raw in (("total_chips", chips), ("total_instances", inst)):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise ApiError(f"{name} must be an integer")
+    ratios = body.get("pd_ratios")
+    if ratios is not None and (not isinstance(ratios, list) or not ratios or len(ratios) > 64):
+        raise ApiError("pd_ratios must be a list of 1 to 64 splits")
+    shares = body.get("prefill_shares")
+    if shares is not None and (not isinstance(shares, list) or not shares or len(shares) > 64
+                               or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in shares)):
+        raise ApiError("prefill_shares must be a list of 1 to 64 numbers")
+    bws = body.get("kv_bw_gbps_list")
+    if bws is not None and (not isinstance(bws, list) or not bws or len(bws) > 64
+                            or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in bws)):
+        raise ApiError("kv_bw_gbps_list must be a list of 1 to 64 numbers")
+    bw = body.get("kv_bw_gbps")
+    if bw is not None and (isinstance(bw, bool) or not isinstance(bw, (int, float))):
+        raise ApiError("kv_bw_gbps must be a finite number > 0")
+    prompts = body.get("prompt_lens")
+    if prompts is not None and (not isinstance(prompts, list) or not prompts or len(prompts) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in prompts)):
+        raise ApiError("prompt_lens must be a list of 1 to 64 integers")
+    ios = body.get("io_ratios")
+    if ios is not None and (not isinstance(ios, list) or not ios or len(ios) > 64
+                            or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in ios)):
+        raise ApiError("io_ratios must be a list of 1 to 64 numbers")
+    plen = body.get("prompt_len")
+    s_in = body.get("S_in")
+    olen = body.get("output_len")
+    s_out = body.get("S_out")
+    for name, raw in (("prompt_len", plen), ("S_in", s_in), ("output_len", olen), ("S_out", s_out)):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= SERVING_MAX):
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    bsz = body.get("batch_size")
+    if bsz is not None and (isinstance(bsz, bool) or not isinstance(bsz, int)):
+        raise ApiError("batch_size must be an integer")
+    table = None
+    if body.get("energy") is not None:
+        table = _energy_table(body)
+    try:
+        return {**compute_pd_insight(
+            scn, total_chips=chips, total_instances=inst, pd_ratios=ratios,
+            prefill_shares=shares, kv_bw_gbps_list=bws, kv_bw_gbps=bw,
+            prompt_lens=prompts, io_ratios=ios, prompt_len=plen, S_in=s_in,
+            output_len=olen, S_out=s_out, batch_size=bsz, energy_table=table),
+                "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 
