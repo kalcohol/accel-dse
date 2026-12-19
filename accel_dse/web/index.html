@@ -755,6 +755,28 @@
     <p class="small muted">Prompt 长度</p>
     <div class="chart" id="ins-sla-reg-chart"></div>
     <div class="scroll"><table class="tbl tight" id="ins-sla-reg"></table></div>
+    <h4 title="0.545：Quantization &amp; Precision Tradeoff。当前场景的量化精度与低比特算力配比。每个精度预设、每个低精度算力倍率和每个 KV 精度 / 上下文点都是一次真实评估。W4A4-FP4 使用 nvfp4。">量化精度与低比特算力配比选型</h4>
+    <div class="row">
+      <label title="精度预设，逗号分隔。留空则用 BF16、W8A8-FP8、W8A8-INT8、W8A16、W4A16、W4A8-FP8、W4A4-FP4。">精度预设<input type="text" id="ins-quant-presets" value="BF16, W8A8-FP8, W8A8-INT8, W8A16, W4A16, W4A8-FP8, W4A4-FP4" style="width:28em"></label>
+      <label title="低精度算力倍率扫描所针对的预设。默认 W8A8-FP8。">算力预设<select id="ins-quant-target"><option value="BF16">BF16</option><option value="W8A8-FP8" selected>W8A8-FP8</option><option value="W8A8-INT8">W8A8-INT8</option><option value="W8A16">W8A16</option><option value="W4A16">W4A16</option><option value="W4A8-FP8">W4A8-FP8</option><option value="W4A4-FP4">W4A4-FP4</option></select></label>
+      <label title="低精度张量核算力倍率，逗号分隔。留空则用 1、1.5、2、3、4。须为正有限数。">算力倍率<input type="text" id="ins-quant-ratios" value="1, 1.5, 2, 3, 4" style="width:12em"></label>
+      <label title="KV 精度，逗号分隔。留空则用 bf16、fp8、int8。">KV 精度<input type="text" id="ins-quant-dtypes" value="bf16, fp8, int8" style="width:10em"></label>
+      <label title="KV 扫描的上下文长度，逗号分隔。留空则用 4096、16384、32768、65536、131072，并加入场景 ctx。未改过该框时跟随场景 ctx。">上下文长度<input type="text" id="ins-quant-ctx" value="4096, 16384, 32768, 65536, 131072" style="width:18em"></label>
+      <label title="KV 相对 bf16 的加速阈值，单位 %。默认 10。须为非负有限数。">加速阈值 %<input type="number" id="ins-quant-speed" min="0" step="any" value="10" style="width:4em"></label>
+      <button class="btn" id="ins-quant-run">运行量化 / 精度选型</button>
+      <span class="small muted" id="ins-quant-status"></span>
+    </div>
+    <div class="kpis" id="ins-quant-kpis"></div>
+    <div class="note small" id="ins-quant-summary"></div>
+    <p class="small muted">精度预设对比</p>
+    <div class="chart" id="ins-quant-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-quant-tbl"></table></div>
+    <p class="small muted">低精度算力倍率</p>
+    <div class="chart" id="ins-quant-ratio-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-quant-ratio"></table></div>
+    <p class="small muted">KV 精度与上下文</p>
+    <div class="chart" id="ins-quant-kv-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-quant-kv"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>

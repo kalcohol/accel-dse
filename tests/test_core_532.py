@@ -114,7 +114,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.544.0"
+    assert __version__ == "0.545.0"
     assert _WIDTH == 344064
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388

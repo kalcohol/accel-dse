@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -583,6 +583,7 @@ function cardsNote() {
   if (c._sync && document.activeElement !== c) c._sync();
   syncParChips();
   syncSlaInputs();
+  syncQuantInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -732,7 +733,8 @@ function invalidate() {
   // 0.533: + the KV-cache / context panel
   // 0.537: + the TP/PP/EP panel (channel insight_parallel is the req() cancel key)
   // 0.541: + the serving SLA goodput panel (channel insight_sla is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.545: + the quantization / precision panel (channel insight_quant is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -4037,6 +4039,663 @@ async function runInsightSla() {
   }
 }
 
+
+/* 0.545: Quantization and precision tradeoff (/api/insight_quant, core/quant_insight.py).
+   Text goes through h() / textContent. The insight_quant channel aborts the previous run. */
+const QT_CTX_MAX = 16777216;
+const QT_CTX_DEFAULT = [4096, 16384, 32768, 65536, 131072];
+const QT_PRESETS = ['BF16', 'W8A8-FP8', 'W8A8-INT8', 'W8A16', 'W4A16', 'W4A8-FP8', 'W4A4-FP4'];
+const QT_KV_COLOR = { bf16: '#3d9cf0', fp8: '#34d399', int8: '#f59e0b', fp16: '#c4b5fd', int4: '#f472b6', nvfp4: '#fb923c' };
+function qtIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function qtList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function qtJoin(xs) {
+  const list = qtList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function qtBound(name) {
+  if (!name) return '—';
+  if (Object.prototype.hasOwnProperty.call(BOUND_ZH, name)) return boundTag(name);
+  return String(name);
+}
+function qtScaleLabel(kind) {
+  const zh = { compute_bound: '算力受限', memory_bound: '带宽受限', unknown: '未知' };
+  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(zh, kind)) return kind ? String(kind) : '—';
+  return zh[kind];
+}
+function qtDtypeText(w, a, kv) {
+  return (w || '—') + ' / ' + (a || '—') + ' / ' + (kv || '—');
+}
+function qtSpeedup(now, base) {
+  if (now == null || base == null || !(base > 0) || !isFinite(now) || !isFinite(base)) return null;
+  return now / base;
+}
+function qtSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function qtCross(x, y, color) {
+  const d = 4.5;
+  return qtSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function qtPrecClass(row, best, lean) {
+  const bits = [];
+  if (row.oom || row.feasible === false) bits.push('oom');
+  if (best && row.name === best) bits.push('best');
+  if (lean && row.name === lean) bits.push('lean');
+  return bits.join(' ') || null;
+}
+function qtPrecMarks(row, best, lean) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else if (row.oom) marks.push('OOM');
+  else marks.push('不可行');
+  if (best && row.name === best) marks.push('最快可行');
+  if (lean && row.name === lean) marks.push('最低 HBM');
+  if (row.bottleneck) marks.push(String(row.bottleneck));
+  return marks;
+}
+function qtPrecTable(rows, base, best, lean) {
+  const head = [];
+  if (base) {
+    head.push(h('tr', { class: 'base' },
+      h('td', { class: 'l' }, 'baseline'),
+      h('td', { class: 'l' }, qtDtypeText(base.weight_dtype, base.act_dtype, base.kv_dtype)),
+      h('td', {}, num(base.decode_tok_s)),
+      h('td', {}, num(base.prefill_tok_s)),
+      h('td', {}, num(base.tok_s_per_chip)),
+      h('td', {}, num(base.tpot_ms)),
+      h('td', {}, num(base.ttft_ms)),
+      h('td', {}, num(base.weights_GB)),
+      h('td', {}, num(base.kv_GB)),
+      h('td', { title: '已用 / 余量（GB）' }, num(base.hbm_used_GB) + ' / ' + num(base.hbm_headroom_GB)),
+      h('td', {}, '1×'),
+      h('td', {}, '0'),
+      h('td', {}, qtBound(base.bottleneck || base.limiting_factor)),
+      h('td', {}, base.energy_j_per_tok == null ? '—' : num(base.energy_j_per_tok)),
+      h('td', { class: 'l' }, [
+        base.feasible ? '可行' : (base.oom ? 'OOM' : '不可行'),
+        '场景基线',
+      ].map((lab) => h('span', { class: 'badge' }, lab)))));
+  }
+  const body = qtList(rows).map((row) => h('tr', { class: qtPrecClass(row, best, lean) },
+    h('td', { class: 'l' }, row.name || '—'),
+    h('td', { class: 'l' }, qtDtypeText(row.weight_dtype, row.act_dtype, row.kv_dtype)),
+    h('td', {}, num(row.decode_tok_s)),
+    h('td', {}, num(row.prefill_tok_s)),
+    h('td', {}, num(row.tok_s_per_chip)),
+    h('td', {}, num(row.tpot_ms)),
+    h('td', {}, num(row.ttft_ms)),
+    h('td', {}, num(row.weights_GB)),
+    h('td', {}, num(row.kv_GB)),
+    h('td', { title: '已用 / 余量（GB）' }, num(row.hbm_used_GB) + ' / ' + num(row.hbm_headroom_GB)),
+    h('td', {}, row.speedup_vs_baseline == null ? '—' : (num(row.speedup_vs_baseline) + '×')),
+    h('td', {}, row.hbm_reduction_GB == null ? '—' : (num(row.hbm_reduction_GB) + ' GB'
+      + (row.hbm_reduction_pct == null ? '' : (' · ' + num(row.hbm_reduction_pct) + '%')))),
+    h('td', {}, qtBound(row.bottleneck)),
+    h('td', {}, row.energy_j_per_tok == null ? '—' : num(row.energy_j_per_tok)),
+    h('td', { class: 'l' }, qtPrecMarks(row, best, lean).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['预设', '权重 / 激活 / KV', 'decode tok/s', 'prefill tok/s', 'tok/s/芯片', 'TPOT ms', 'TTFT ms',
+      '权重 GB', 'KV GB', 'HBM 已用 / 余量', '相对基线', 'HBM 节省', '瓶颈', 'J/tok', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 1 || i === 14 ? 'l' : '' }, x)))),
+  h('tbody', {}, head.concat(body))];
+}
+function qtPrecChart(rows, best, lean) {
+  const pts = qtList(rows).filter((row) => row && row.name);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 300, P = { l: 64, r: 72, t: 28, b: 52 };
+  const n = pts.length;
+  const rates = pts.map((row) => row.decode_tok_s).filter((v) => isFinite(v));
+  const hbms = pts.map((row) => row.hbm_used_GB).filter((v) => isFinite(v));
+  const yRate = (Math.max.apply(null, rates.concat([0])) * 1.12) || 1;
+  const yHbm = (Math.max.apply(null, hbms.concat([0])) * 1.12) || 1;
+  const slot = (W - P.l - P.r) / n;
+  const Xof = (i) => P.l + slot * (i + 0.5);
+  const Yr = (v) => H - P.b - (Math.max(0, Math.min(v, yRate)) / yRate) * (H - P.t - P.b);
+  const Yh = (v) => H - P.b - (Math.max(0, Math.min(v, yHbm)) / yHbm) * (H - P.t - P.b);
+  const svg = qtSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(qtSvg('title', {}, '精度预设：decode tok/s 与 HBM'));
+  svg.append(qtSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, 'decode tok/s'));
+  svg.append(qtSvg('text', { x: P.l + 96, y: 14, fill: '#f59e0b', 'font-size': 11 }, 'HBM GB'));
+  svg.append(qtSvg('text', { x: P.l + 156, y: 14, fill: '#34d399', 'font-size': 11 }, '绿 最快可行'));
+  svg.append(qtSvg('text', { x: P.l + 236, y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄框 最低 HBM'));
+  svg.append(qtSvg('text', { x: P.l + 328, y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 OOM'));
+  svg.append(qtSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(qtSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yr = (yRate * i) / 4;
+    const yh = (yHbm * i) / 4;
+    svg.append(qtSvg('line', { x1: P.l, x2: W - P.r, y1: Yr(yr), y2: Yr(yr), stroke: '#1f2b3b' }));
+    svg.append(qtSvg('text', { x: P.l - 6, y: Yr(yr) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yr)));
+    svg.append(qtSvg('text', { x: W - P.r + 6, y: Yh(yh) + 4, fill: '#f59e0b', 'font-size': 11 }, num(yh)));
+  }
+  const hbmPts = [];
+  pts.forEach((row, i) => {
+    const x = Xof(i);
+    const tip = (row.name || '—') + ' · ' + qtDtypeText(row.weight_dtype, row.act_dtype, row.kv_dtype)
+      + ' · ' + num(row.decode_tok_s) + ' tok/s'
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · HBM ' + num(row.hbm_used_GB) + ' GB'
+      + (row.speedup_vs_baseline == null ? '' : (' · ' + num(row.speedup_vs_baseline) + '×'))
+      + (row.oom ? ' · OOM' : (row.feasible ? ' · 可行' : ' · 不可行'));
+    if (row.oom || row.feasible === false || !isFinite(row.decode_tok_s)) {
+      const mark = qtCross(x, H - P.b, '#f87171');
+      mark.append(qtSvg('title', {}, tip));
+      svg.append(mark);
+    } else {
+      const barW = Math.max(10, Math.min(28, slot * 0.46));
+      const y = Yr(row.decode_tok_s);
+      const rect = qtSvg('rect', {
+        x: x - barW / 2, y: y, width: barW, height: Math.max(0, (H - P.b) - y),
+        fill: best && row.name === best ? '#34d399' : '#3d9cf0',
+        stroke: lean && row.name === lean ? '#fbbf24' : 'none',
+        'stroke-width': lean && row.name === lean ? 2 : 0,
+      });
+      rect.append(qtSvg('title', {}, tip));
+      svg.append(rect);
+    }
+    if (isFinite(row.hbm_used_GB)) {
+      hbmPts.push({ x: x, y: Yh(row.hbm_used_GB) });
+      const c = qtSvg('circle', { cx: x, cy: Yh(row.hbm_used_GB), r: 3.5, fill: 'none', stroke: '#f59e0b', 'stroke-width': 2 });
+      c.append(qtSvg('title', {}, tip));
+      svg.append(c);
+    }
+    svg.append(qtSvg('text', {
+      x: x, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: best && row.name === best ? '#34d399' : '#8fa3b8', 'font-size': 10,
+    }, row.name));
+  });
+  if (hbmPts.length > 1) {
+    svg.append(qtSvg('polyline', {
+      points: hbmPts.map((pt) => pt.x + ',' + pt.y).join(' '),
+      fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+    }));
+  }
+  svg.append(qtSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '精度预设（左轴 decode tok/s，右轴 HBM GB）'));
+  return svg;
+}
+function qtRatioClass(cr, knee) {
+  const bits = [];
+  if (cr.oom || cr.feasible === false) bits.push('oom');
+  if (knee != null && cr.ratio === knee) bits.push('knee');
+  return bits.join(' ') || null;
+}
+function qtRatioMarks(cr, knee) {
+  const marks = [];
+  if (cr.feasible) marks.push('可行');
+  else if (cr.oom) marks.push('OOM');
+  else marks.push('不可行');
+  if (knee != null && cr.ratio === knee) marks.push('收益拐点');
+  if (cr.bottleneck) marks.push(String(cr.bottleneck));
+  return marks;
+}
+function qtRatioTable(rows, knee) {
+  const body = qtList(rows).map((cr) => h('tr', { class: qtRatioClass(cr, knee) },
+    h('td', { class: 'l' }, num(cr.ratio) + '×'),
+    h('td', {}, num(cr.decode_tok_s)),
+    h('td', {}, num(cr.prefill_tok_s)),
+    h('td', {}, num(cr.tpot_ms)),
+    h('td', {}, num(cr.ttft_ms)),
+    h('td', {}, cr.decode_speedup_vs_1x == null ? '—' : (num(cr.decode_speedup_vs_1x) + '×')),
+    h('td', {}, cr.tpot_speedup_vs_1x == null ? '—' : (num(cr.tpot_speedup_vs_1x) + '×')),
+    h('td', {}, cr.ttft_speedup_vs_1x == null ? '—' : (num(cr.ttft_speedup_vs_1x) + '×')),
+    h('td', { title: '已用 / 余量（GB）' }, num(cr.hbm_used_GB) + ' / ' + num(cr.hbm_headroom_GB)),
+    h('td', {}, qtBound(cr.bottleneck)),
+    h('td', {}, qtBound(cr.prefill_bottleneck)),
+    h('td', {}, cr.energy_j_per_tok == null ? '—' : num(cr.energy_j_per_tok)),
+    h('td', { class: 'l' }, qtRatioMarks(cr, knee).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['倍率', 'decode tok/s', 'prefill tok/s', 'TPOT ms', 'TTFT ms', 'decode 相对 1×', 'TPOT 相对 1×',
+      'TTFT 相对 1×', 'HBM 已用 / 余量', 'decode 瓶颈', 'prefill 瓶颈', 'J/tok', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 12 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function qtRatioChart(rows, knee) {
+  const pts = qtList(rows).filter((cr) => cr && isFinite(cr.ratio) && cr.ratio > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 300, P = { l: 64, r: 72, t: 28, b: 46 };
+  const ratios = pts.map((cr) => cr.ratio);
+  let lo = Math.min.apply(null, ratios);
+  let hi = Math.max.apply(null, ratios);
+  if (knee > 0 && isFinite(knee)) {
+    lo = Math.min(lo, knee);
+    hi = Math.max(hi, knee);
+  }
+  if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
+  const pad = (hi - lo) * 0.08;
+  lo -= pad;
+  hi += pad;
+  const span = (hi - lo) || 1;
+  const rates = pts.map((cr) => cr.decode_tok_s).filter((v) => isFinite(v));
+  const ttfts = pts.map((cr) => cr.ttft_ms).filter((v) => isFinite(v));
+  const tpots = pts.map((cr) => cr.tpot_ms).filter((v) => isFinite(v));
+  const yRate = (Math.max.apply(null, rates.concat([0])) * 1.12) || 1;
+  const yMs = (Math.max.apply(null, ttfts.concat(tpots).concat([0])) * 1.12) || 1;
+  const Xof = (ratio) => P.l + ((ratio - lo) / span) * (W - P.l - P.r);
+  const Yr = (v) => H - P.b - (Math.max(0, Math.min(v, yRate)) / yRate) * (H - P.t - P.b);
+  const Ym = (v) => H - P.b - (Math.max(0, Math.min(v, yMs)) / yMs) * (H - P.t - P.b);
+  const svg = qtSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(qtSvg('title', {}, '低精度算力倍率：吞吐、TTFT、TPOT 与收益拐点'));
+  svg.append(qtSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, 'decode tok/s'));
+  svg.append(qtSvg('text', { x: P.l + 96, y: 14, fill: '#c4b5fd', 'font-size': 11 }, 'TTFT ms'));
+  svg.append(qtSvg('text', { x: P.l + 160, y: 14, fill: '#f59e0b', 'font-size': 11 }, 'TPOT ms'));
+  svg.append(qtSvg('text', { x: P.l + 224, y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 OOM'));
+  if (knee > 0) svg.append(qtSvg('text', { x: P.l + 292, y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄线 收益拐点'));
+  svg.append(qtSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(qtSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yr = (yRate * i) / 4;
+    const ym = (yMs * i) / 4;
+    svg.append(qtSvg('line', { x1: P.l, x2: W - P.r, y1: Yr(yr), y2: Yr(yr), stroke: '#1f2b3b' }));
+    svg.append(qtSvg('text', { x: P.l - 6, y: Yr(yr) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yr)));
+    svg.append(qtSvg('text', { x: W - P.r + 6, y: Ym(ym) + 4, fill: '#f59e0b', 'font-size': 11 }, num(ym)));
+  }
+  const ordered = pts.slice().sort((a, b) => a.ratio - b.ratio);
+  const rateSeg = [];
+  const ttftSeg = [];
+  const tpotSeg = [];
+  let curR = [];
+  let curF = [];
+  let curT = [];
+  const flush = () => {
+    if (curR.length > 1) rateSeg.push(curR);
+    if (curF.length > 1) ttftSeg.push(curF);
+    if (curT.length > 1) tpotSeg.push(curT);
+    curR = [];
+    curF = [];
+    curT = [];
+  };
+  ordered.forEach((cr) => {
+    if (cr.oom || cr.feasible === false || !isFinite(cr.decode_tok_s)) {
+      flush();
+      return;
+    }
+    curR.push(Xof(cr.ratio) + ',' + Yr(cr.decode_tok_s));
+    if (isFinite(cr.ttft_ms)) curF.push(Xof(cr.ratio) + ',' + Ym(cr.ttft_ms));
+    if (isFinite(cr.tpot_ms)) curT.push(Xof(cr.ratio) + ',' + Ym(cr.tpot_ms));
+  });
+  flush();
+  rateSeg.forEach((seg) => svg.append(qtSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#3d9cf0', 'stroke-width': 2,
+  })));
+  ttftSeg.forEach((seg) => svg.append(qtSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#c4b5fd', 'stroke-width': 2,
+  })));
+  tpotSeg.forEach((seg) => svg.append(qtSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+  })));
+  ordered.forEach((cr) => {
+    const x = Xof(cr.ratio);
+    const tip = num(cr.ratio) + '× · ' + num(cr.decode_tok_s) + ' tok/s'
+      + ' · TPOT ' + num(cr.tpot_ms) + ' ms · TTFT ' + num(cr.ttft_ms) + ' ms'
+      + (cr.decode_speedup_vs_1x == null ? '' : (' · decode ' + num(cr.decode_speedup_vs_1x) + '×'))
+      + (cr.oom ? ' · OOM' : '');
+    if (cr.oom || cr.feasible === false || !isFinite(cr.decode_tok_s)) {
+      const mark = qtCross(x, H - P.b, '#f87171');
+      mark.append(qtSvg('title', {}, tip));
+      svg.append(mark);
+    } else {
+      const c = qtSvg('circle', {
+        cx: x, cy: Yr(cr.decode_tok_s), r: knee != null && cr.ratio === knee ? 6 : 4,
+        fill: '#3d9cf0',
+        stroke: knee != null && cr.ratio === knee ? '#fbbf24' : 'none',
+        'stroke-width': knee != null && cr.ratio === knee ? 2 : 0,
+      });
+      c.append(qtSvg('title', {}, tip));
+      svg.append(c);
+    }
+    svg.append(qtSvg('text', {
+      x: x, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: knee != null && cr.ratio === knee ? '#fbbf24' : '#8fa3b8', 'font-size': 10,
+    }, num(cr.ratio) + '×'));
+  });
+  if (knee > 0 && isFinite(knee)) {
+    const t = (knee - lo) / span;
+    if (t >= -0.02 && t <= 1.02) {
+      const x = P.l + t * (W - P.l - P.r);
+      svg.append(qtSvg('line', {
+        x1: x, x2: x, y1: P.t, y2: H - P.b,
+        stroke: '#fbbf24', 'stroke-dasharray': '4 3', 'stroke-width': 1.5,
+      }));
+    }
+  }
+  svg.append(qtSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '低精度算力倍率（左轴 decode tok/s，右轴 TTFT / TPOT ms）'));
+  return svg;
+}
+function qtKvClass(kv, homeCtx) {
+  const bits = [];
+  if (kv.oom || kv.feasible === false) bits.push('oom');
+  if (kv.capacity_unlock) bits.push('unlock');
+  if (homeCtx != null && kv.ctx === homeCtx) bits.push('home');
+  return bits.join(' ') || null;
+}
+function qtKvMarks(kv, homeCtx) {
+  const marks = [];
+  if (kv.feasible) marks.push('可行');
+  else if (kv.oom) marks.push('OOM');
+  else marks.push('不可行');
+  if (kv.capacity_unlock) marks.push('容量解锁');
+  if (kv.baseline_fits === false) marks.push('bf16 放不下');
+  if (homeCtx != null && kv.ctx === homeCtx) marks.push('场景 ctx');
+  if (kv.bottleneck) marks.push(String(kv.bottleneck));
+  return marks;
+}
+function qtKvTable(rows, homeCtx) {
+  const body = qtList(rows).map((kv) => h('tr', { class: qtKvClass(kv, homeCtx) },
+    h('td', { class: 'l' }, qtIntText(kv.ctx)),
+    h('td', { class: 'l' }, kv.kv_dtype || '—'),
+    h('td', {}, num(kv.decode_tok_s)),
+    h('td', {}, num(kv.prefill_tok_s)),
+    h('td', {}, num(kv.tpot_ms)),
+    h('td', {}, num(kv.ttft_ms)),
+    h('td', {}, num(kv.weights_GB)),
+    h('td', {}, num(kv.kv_GB)),
+    h('td', { title: '已用 / 余量（GB）' }, num(kv.hbm_used_GB) + ' / ' + num(kv.hbm_headroom_GB)),
+    h('td', {}, kv.speedup_vs_bf16 == null ? '—' : (num(kv.speedup_vs_bf16) + '×')),
+    h('td', {}, kv.hbm_reduction_GB == null ? '—' : (num(kv.hbm_reduction_GB) + ' GB'
+      + (kv.hbm_reduction_pct == null ? '' : (' · ' + num(kv.hbm_reduction_pct) + '%')))),
+    h('td', {}, qtBound(kv.bottleneck)),
+    h('td', {}, kv.energy_j_per_tok == null ? '—' : num(kv.energy_j_per_tok)),
+    h('td', { class: 'l' }, qtKvMarks(kv, homeCtx).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['上下文', 'KV 精度', 'decode tok/s', 'prefill tok/s', 'TPOT ms', 'TTFT ms',
+      '权重 GB', 'KV GB', 'HBM 已用 / 余量', '相对 bf16', 'HBM 节省', '瓶颈', 'J/tok', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 1 || i === 13 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function qtKvChart(rows, homeCtx) {
+  const pts = qtList(rows).filter((kv) => kv && isFinite(kv.ctx) && kv.ctx > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 300, P = { l: 64, r: 72, t: 28, b: 46 };
+  const ctxs = pts.map((kv) => kv.ctx);
+  let lo = Math.log2(Math.min.apply(null, ctxs));
+  let hi = Math.log2(Math.max.apply(null, ctxs));
+  if (homeCtx > 0 && isFinite(homeCtx)) {
+    const g = Math.log2(homeCtx);
+    lo = Math.min(lo, g);
+    hi = Math.max(hi, g);
+  }
+  lo -= 0.12;
+  hi += 0.12;
+  const span = (hi - lo) || 1;
+  const rates = pts.map((kv) => kv.decode_tok_s).filter((v) => isFinite(v));
+  const hbms = pts.map((kv) => kv.hbm_used_GB).filter((v) => isFinite(v));
+  const yRate = (Math.max.apply(null, rates.concat([0])) * 1.12) || 1;
+  const yHbm = (Math.max.apply(null, hbms.concat([0])) * 1.12) || 1;
+  const Xof = (ctx) => P.l + ((Math.log2(ctx) - lo) / span) * (W - P.l - P.r);
+  const Yr = (v) => H - P.b - (Math.max(0, Math.min(v, yRate)) / yRate) * (H - P.t - P.b);
+  const Yh = (v) => H - P.b - (Math.max(0, Math.min(v, yHbm)) / yHbm) * (H - P.t - P.b);
+  const svg = qtSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(qtSvg('title', {}, 'KV 精度与上下文：decode tok/s、容量解锁与长上下文加速'));
+  svg.append(qtSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, 'bf16'));
+  svg.append(qtSvg('text', { x: P.l + 40, y: 14, fill: '#34d399', 'font-size': 11 }, 'fp8'));
+  svg.append(qtSvg('text', { x: P.l + 76, y: 14, fill: '#f59e0b', 'font-size': 11 }, 'int8'));
+  svg.append(qtSvg('text', { x: P.l + 116, y: 14, fill: '#34d399', 'font-size': 11 }, '绿圈 容量解锁'));
+  svg.append(qtSvg('text', { x: P.l + 208, y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 OOM'));
+  if (homeCtx > 0) svg.append(qtSvg('text', { x: P.l + 276, y: 14, fill: '#93c5fd', 'font-size': 11 }, '蓝线 场景 ctx'));
+  svg.append(qtSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(qtSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yr = (yRate * i) / 4;
+    const yh = (yHbm * i) / 4;
+    svg.append(qtSvg('line', { x1: P.l, x2: W - P.r, y1: Yr(yr), y2: Yr(yr), stroke: '#1f2b3b' }));
+    svg.append(qtSvg('text', { x: P.l - 6, y: Yr(yr) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yr)));
+    svg.append(qtSvg('text', { x: W - P.r + 6, y: Yh(yh) + 4, fill: '#f59e0b', 'font-size': 11 }, num(yh)));
+  }
+  const dtypes = [];
+  pts.forEach((kv) => {
+    if (kv.kv_dtype && dtypes.indexOf(kv.kv_dtype) < 0) dtypes.push(kv.kv_dtype);
+  });
+  dtypes.forEach((dtype) => {
+    const color = QT_KV_COLOR[dtype] || '#8fa3b8';
+    const series = pts.filter((kv) => kv.kv_dtype === dtype).slice().sort((a, b) => a.ctx - b.ctx);
+    const segs = [];
+    let cur = [];
+    series.forEach((kv) => {
+      if (kv.oom || kv.feasible === false || !isFinite(kv.decode_tok_s)) {
+        if (cur.length > 1) segs.push(cur);
+        cur = [];
+        return;
+      }
+      cur.push(Xof(kv.ctx) + ',' + Yr(kv.decode_tok_s));
+    });
+    if (cur.length > 1) segs.push(cur);
+    segs.forEach((seg) => svg.append(qtSvg('polyline', {
+      points: seg.join(' '), fill: 'none', stroke: color, 'stroke-width': 2,
+    })));
+  });
+  pts.forEach((kv) => {
+    const x = Xof(kv.ctx);
+    const color = QT_KV_COLOR[kv.kv_dtype] || '#8fa3b8';
+    const tip = 'ctx ' + qtIntText(kv.ctx) + ' · ' + (kv.kv_dtype || '—')
+      + ' · ' + num(kv.decode_tok_s) + ' tok/s'
+      + ' · HBM ' + num(kv.hbm_used_GB) + ' GB'
+      + (kv.speedup_vs_bf16 == null ? '' : (' · ' + num(kv.speedup_vs_bf16) + '× vs bf16'))
+      + (kv.capacity_unlock ? ' · 容量解锁' : '')
+      + (kv.oom ? ' · OOM' : '');
+    if (kv.oom || kv.feasible === false || !isFinite(kv.decode_tok_s)) {
+      const mark = qtCross(x, H - P.b, '#f87171');
+      mark.append(qtSvg('title', {}, tip));
+      svg.append(mark);
+    } else {
+      const c = qtSvg('circle', {
+        cx: x, cy: Yr(kv.decode_tok_s), r: kv.capacity_unlock ? 6 : 4,
+        fill: color,
+        stroke: kv.capacity_unlock ? '#34d399' : (homeCtx != null && kv.ctx === homeCtx ? '#93c5fd' : 'none'),
+        'stroke-width': kv.capacity_unlock || (homeCtx != null && kv.ctx === homeCtx) ? 2 : 0,
+      });
+      c.append(qtSvg('title', {}, tip));
+      svg.append(c);
+    }
+  });
+  const seen = {};
+  for (const ctx of ctxs.slice().sort((a, b) => a - b)) {
+    if (seen[ctx]) continue;
+    seen[ctx] = true;
+    svg.append(qtSvg('text', {
+      x: Xof(ctx), y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: homeCtx != null && ctx === homeCtx ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, qtIntText(ctx)));
+  }
+  if (homeCtx > 0 && isFinite(homeCtx)) {
+    const t = (Math.log2(homeCtx) - lo) / span;
+    if (t >= -0.02 && t <= 1.02) {
+      const x = P.l + t * (W - P.l - P.r);
+      svg.append(qtSvg('line', {
+        x1: x, x2: x, y1: P.t, y2: H - P.b,
+        stroke: '#93c5fd', 'stroke-dasharray': '4 3', 'stroke-width': 1.5,
+      }));
+    }
+  }
+  svg.append(qtSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '上下文（对数；左轴 decode tok/s，右轴 HBM GB）'));
+  return svg;
+}
+function qtReadNames(el, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  return parts;
+}
+function qtReadRatios(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || n <= 0) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function qtReadCtx(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 1 || n > QT_CTX_MAX) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function qtReadPct(el) {
+  if (!el) return 10;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return 10;
+  const n = Number(raw);
+  if (!isFinite(n) || n < 0) return undefined;
+  return n;
+}
+function syncQuantInputs() {
+  const ctxEl = $('ins-quant-ctx');
+  if (!ctxEl || ctxEl.dataset.touched) return;
+  const vals = QT_CTX_DEFAULT.slice();
+  if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.ctx) && S.sc.serving.ctx >= 1
+      && S.sc.serving.ctx <= QT_CTX_MAX && vals.indexOf(S.sc.serving.ctx) < 0) {
+    vals.push(S.sc.serving.ctx);
+  }
+  vals.sort((a, b) => a - b);
+  ctxEl.value = vals.join(', ');
+}
+async function runInsightQuant() {
+  const v0 = S.ver;
+  const presetEl = $('ins-quant-presets');
+  const targetEl = $('ins-quant-target');
+  const ratioEl = $('ins-quant-ratios');
+  const kvEl = $('ins-quant-dtypes');
+  const ctxEl = $('ins-quant-ctx');
+  const speedEl = $('ins-quant-speed');
+  const presets = qtReadNames(presetEl, 16);
+  const ratios = qtReadRatios(ratioEl);
+  const kvs = qtReadNames(kvEl, 8);
+  const ctxs = qtReadCtx(ctxEl);
+  const pct = qtReadPct(speedEl);
+  const target = targetEl && targetEl.value ? String(targetEl.value) : 'W8A8-FP8';
+  if (presets === undefined || ratios === undefined || kvs === undefined || ctxs === undefined || pct === undefined) {
+    $('ins-quant-status').textContent = '错误：预设 / KV 列表、算力倍率、上下文长度或加速阈值不合法';
+    $('ins-quant-status').dataset.done = '1';
+    return;
+  }
+  if (speedEl && document.activeElement !== speedEl) speedEl.value = String(pct);
+  $('ins-quant-status').textContent = '计算中（量化精度与低比特算力）…';
+  delete $('ins-quant-status').dataset.done;
+  try {
+    const r = await track(req('insight_quant', '/api/insight_quant', body({
+      presets: presets, compute_ratios: ratios, compute_preset: target,
+      kv_dtypes: kvs, ctx_points: ctxs, speedup_pct: pct,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const bestRow = qtList(r.precision_sweep).find((row) => row && row.name === sum.best_precision) || null;
+    const leanRow = qtList(r.precision_sweep).find((row) => row && row.name === sum.lowest_hbm_precision) || null;
+    const bestSpd = bestRow ? bestRow.speedup_vs_baseline : qtSpeedup(sum.best_decode_tok_s, sum.baseline_decode_tok_s);
+    const leanSave = leanRow ? leanRow.hbm_reduction_GB : (
+      (sum.baseline_hbm_GB != null && sum.lowest_hbm_GB != null) ? (sum.baseline_hbm_GB - sum.lowest_hbm_GB) : null);
+    const leanPct = leanRow ? leanRow.hbm_reduction_pct : (
+      (sum.baseline_hbm_GB > 0 && leanSave != null) ? (100 * leanSave / sum.baseline_hbm_GB) : null);
+    const bits = [
+      sum.headline || '—',
+      sum.recommendation || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + qtIntText(r.n_chips) + ' 芯片',
+      '请求 ' + (r.requested_phase || '—') + ' · batch ' + qtIntText(r.batch)
+        + ' · ctx ' + qtIntText(r.ctx) + ' · prompt ' + qtIntText(r.prompt),
+      '预设 ' + qtJoin(r.presets),
+      '算力预设 ' + (r.compute_preset || '—') + ' · 倍率 ' + qtJoin(r.compute_ratios),
+      '放大格式 ' + qtJoin(r.scaled_formats),
+      'KV ' + qtJoin(r.kv_dtypes) + ' · 上下文 ' + qtJoin(r.ctx_points),
+      '加速阈值 ' + num(r.speedup_pct) + '%',
+      '评估 ' + qtIntText(r.evals) + ' 次',
+    ];
+    $('ins-quant-summary').textContent = bits.join(' · ');
+    const scaleBadge = h('span', { class: 'badge' }, qtScaleLabel(sum.decode_scaling));
+    const kvTake = (sum.kv_unlock_ctx == null ? '容量未解锁' : ('解锁 ctx ' + qtIntText(sum.kv_unlock_ctx)))
+      + (sum.kv_speedup_ctx == null ? '' : (' · ' + (sum.kv_speedup_dtype || 'KV')
+        + ' 超 ' + num(sum.speedup_pct) + '% @ ctx ' + qtIntText(sum.kv_speedup_ctx)));
+    put($('ins-quant-kpis'),
+      kpi('基线精度 / decode',
+        qtDtypeText(base.weight_dtype, base.act_dtype, base.kv_dtype),
+        (sum.baseline_decode_tok_s == null && base.decode_tok_s == null ? '—'
+          : (num(base.decode_tok_s != null ? base.decode_tok_s : sum.baseline_decode_tok_s) + ' tok/s'))
+          + ' · TPOT ' + num(base.tpot_ms) + ' ms · TTFT ' + num(base.ttft_ms) + ' ms'
+          + (base.feasible === false ? ' · 基线不可行' : ''),
+        base.feasible === false ? 'warn' : ''),
+      kpi('最快可行精度', sum.best_precision || '—',
+        (sum.best_decode_tok_s == null ? '没有可行预设' : (num(sum.best_decode_tok_s) + ' tok/s'))
+          + (bestSpd == null ? '' : (' · ' + num(bestSpd) + '× 相对基线')),
+        sum.best_precision ? 'good' : 'warn'),
+      kpi('最低 HBM 可行精度', sum.lowest_hbm_precision || '—',
+        (sum.lowest_hbm_GB == null ? '—' : (num(sum.lowest_hbm_GB) + ' GB'))
+          + (leanSave == null ? '' : (' · 节省 ' + num(leanSave) + ' GB'
+            + (leanPct == null ? '' : (' · ' + num(leanPct) + '%')))),
+        sum.lowest_hbm_precision ? '' : 'warn'),
+      kpi('算力放大 / KV 结论', scaleBadge,
+        h('span', {}, 'decode ' + qtScaleLabel(sum.decode_scaling)
+          + ' · prefill ' + qtScaleLabel(sum.prefill_scaling)
+          + (sum.compute_knee_ratio == null ? '' : (' · 拐点 ' + num(sum.compute_knee_ratio) + '×'))
+          + ' · ' + kvTake),
+        sum.decode_scaling === 'memory_bound' ? 'warn' : ''),
+      kpi('基线 HBM / 瓶颈',
+        sum.baseline_hbm_GB == null && base.hbm_used_GB == null ? '—'
+          : (num(base.hbm_used_GB != null ? base.hbm_used_GB : sum.baseline_hbm_GB) + ' GB'),
+        '余量 ' + num(base.hbm_headroom_GB) + ' GB · '
+          + (sum.baseline_bottleneck || base.bottleneck || base.limiting_factor || '—')
+          + (base.energy_j_per_tok == null ? '' : (' · ' + num(base.energy_j_per_tok) + ' J/tok'))));
+    put($('ins-quant-chart'), qtPrecChart(r.precision_sweep, sum.best_precision, sum.lowest_hbm_precision));
+    put($('ins-quant-tbl'), qtPrecTable(r.precision_sweep, base, sum.best_precision, sum.lowest_hbm_precision));
+    put($('ins-quant-ratio-chart'), qtRatioChart(r.compute_ratio_sweep, sum.compute_knee_ratio));
+    put($('ins-quant-ratio'), qtRatioTable(r.compute_ratio_sweep, sum.compute_knee_ratio));
+    put($('ins-quant-kv-chart'), qtKvChart(r.kv_precision_sweep, r.ctx));
+    put($('ins-quant-kv'), qtKvTable(r.kv_precision_sweep, r.ctx));
+    $('ins-quant-status').textContent = '完成 · ' + (r.model_id || '—') + ' · '
+      + (sum.best_precision ? ('最快 ' + sum.best_precision) : '无可行预设')
+      + staleTag(v0);
+    $('ins-quant-status').dataset.done = '1';
+  } catch (e) {
+    $('ins-quant-status').textContent = '错误：' + e.message;
+    $('ins-quant-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -4592,6 +5251,7 @@ function paintPanel() {
       +v('c-noc_link_Bpc') ? `NoC ${v('c-noc_link_Bpc')} B/周期` : ''].filter(Boolean).join(' · '));   // 0.306
   }
   for (const id of ['sec-budget', 'sec-energy']) { const n = filledIn(id); set(id + '-sum', n ? `已填 ${n} 项` : '未填（不计）'); }
+  syncQuantInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -4888,6 +5548,7 @@ async function init() {
   onPreset();
   onModel();
   syncInputs();
+  syncQuantInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -4919,6 +5580,8 @@ async function init() {
   $('ins-par-max').addEventListener('input', () => { $('ins-par-max').dataset.touched = '1'; });
   $('ins-sla-run').addEventListener('click', runInsightSla);   // 0.541
   $('ins-sla-max').addEventListener('input', () => { $('ins-sla-max').dataset.touched = '1'; });
+  $('ins-quant-run').addEventListener('click', runInsightQuant);   // 0.545
+  $('ins-quant-ctx').addEventListener('input', () => { $('ins-quant-ctx').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

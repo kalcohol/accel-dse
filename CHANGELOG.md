@@ -6,6 +6,21 @@
 
 
 
+## [0.545.0] — 2026-12-19
+
+### 量化精度与低比特算力配比选型面板
+
+Insight 页新增「量化精度与低比特算力配比选型」（Quantization & Precision Tradeoff）。按钮「运行量化 / 精度选型」调用 0.543 的 `POST /api/insight_quant`，提交当前场景，以及精度预设列表（默认 BF16、W8A8-FP8、W8A8-INT8、W8A16、W4A16、W4A8-FP8、W4A4-FP4）、算力预设 `compute_preset`（默认 W8A8-FP8）、低精度算力倍率（默认 1、1.5、2、3、4）、KV 精度（默认 bf16、fp8、int8）、上下文长度（默认 4K、16K、32K、64K、128K；未改过该框时加入并跟随场景 ctx），以及 KV 相对 bf16 的加速阈值 `speedup_pct`（默认 10）。
+
+- 摘要条：基线精度与 decode tok/s、最快可行精度及相对基线加速、最低 HBM 可行精度及显存节省，以及 `summary` 给出的 decode / prefill 算力放大结论、收益拐点和 KV 容量解锁 / 长上下文加速。
+- 精度预设：`precision_sweep` 上的 decode tok/s、TTFT、TPOT、HBM、相对基线加速和 HBM 节省，标出最快可行与最低 HBM，OOM 与不可行分行，并附扫描表。
+- 低精度算力倍率：`compute_ratio_sweep` 上吞吐、TTFT、TPOT 随倍率的变化，标出收益拐点，并附扫描表。
+- KV 精度与上下文：`kv_precision_sweep` 上 bf16 / fp8 / int8 在各上下文的 decode tok/s 与 HBM，标出容量解锁（bf16 放不下而量化 KV 放得下）和场景 ctx，并附扫描表。
+
+静态构建在 0.543 已把 `/api/insight_quant` 放进慢车道。已有 `insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 32。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.544.0] — 2026-12-19
 
 ### Ling `BailingMoeV2ForCausalLM` 按三条已有规则入账
