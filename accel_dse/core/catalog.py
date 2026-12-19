@@ -226,6 +226,11 @@ EXTRA_TAIL = [
     # Config head_dim is 64; MLA uses qk_nope 192 + rope 64 and v_head_dim 256.
     # indexer_types is 21 full / 57 shared. FP8 config adds scale_fmt ue8m0; stored
     # dtypes still match GLM-5.3, so the existing fp8 bill is unchanged.
+    # 0.548: both rows stay on glm5_swiglu. The FFN matches
+    # dense_silu_product, routed_shared_one_silu_product, and
+    # shared_one_silu_product, and the official FP8 ignore leaves dense
+    # and expert GEMMs in fp8. Allow-row ids cannot enter
+    # UNBOUND_MULTI_PRODUCT_RULES. MTP stays untagged.
     ("atria-dawn", "internlm/Atria-Dawn"),
     ("atria-dawn-fp8", "internlm/Atria-Dawn-FP8"),
     ("ling-3.0-flash-vl", "inclusionAI/Ling-3.0-flash-VL"),

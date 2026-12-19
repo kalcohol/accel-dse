@@ -393,6 +393,15 @@ GLM5_FP8_IDS = frozenset({
     # glm-4.7-fp8 stays off.
     "glm-5.1-fp8",
 })
+# 0.548 re-audited every glm_moe_dsa / GlmMoeDsaForCausalLM catalog row,
+# including atria-dawn (index 170) and atria-dawn-fp8 (index 171). The
+# FFN matches dense_silu_product, routed_shared_one_silu_product, and
+# shared_one_silu_product: n_group is 1, so groups is empty, and there
+# is one shared SwiGLU. Official FP8 ignore leaves dense, expert, and
+# shared GEMMs quantized, so mlp_mul matches act_fmt. These ids already
+# bill through glm5_swiglu. Allow-row ids cannot enter
+# UNBOUND_MULTI_PRODUCT_RULES. glm-5, glm-5.2, and glm-5.3 also sit
+# inside the front 60. glm-5.3-flash is glm5_next with a vision tower.
 GLM5_IDS = GLM5_BF16_IDS | GLM5_FP8_IDS
 
 # Catalog ids whose layers stay unbound. ``product_rule`` names an existing
@@ -870,6 +879,9 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # MiMo-V2.6-Pro) keep mxfp4 expert weights while act_fmt stays
     # fp8, and they ship a vision tower, so they stay off.
     "mimo-v2-flash": (RULE_DENSE, RULE_ROUTED_PLAIN),
+    # 0.548 audited official Atria-Dawn and every other glm_moe_dsa row.
+    # The matching tuple is the glm5_swiglu binding. Those ids stay on
+    # the allow row and are not added here.
 }
 
 
