@@ -6,6 +6,21 @@
 
 
 
+## [0.547.0] — 2026-12-19
+
+### 投机解码与 MTP 加速洞察
+
+新增 `accel_dse/core/spec_insight.py`。`compute_spec_insight` 的基线 decode、每个草稿长度 × 接受率、每个 batch 交叉点和每个盈亏平衡接受率都是真实 `evaluate()`，不拟合，也不用草稿成本比例。草稿开销来自目标模型的 MTP / DSpark 模块，或 `serving.draft_model` 独立草稿。没有 MTP、没有 DSpark、也没有独立草稿的模型会被拒绝。
+
+- `baseline` 把 `serving.spec_k` 置 0，记录 TPOT、decode tok/s、瓶颈、算术强度，以及计算 / 访存占用。
+- `sweep` 默认草稿长度 1、2、3、4、6、8，接受率 0.4、0.55、0.7、0.85。每个点给出引擎有效 TPOT、tok/s、相对基线加速、每步期望 token、验证步瓶颈，以及验证步是否从 memory-bound 转到 compute-bound。
+- `batch_crossover` 默认扫 batch 1、2、4、8、16、32、64、128，丢掉基线与投机都不满足 HBM 的点，标出投机解码不再快过基线的 batch；若可行范围内一直更快则 `crossover_batch` 为 null。
+- `breakeven` 在目标 batch 上对每个草稿长度二分 `serving.spec_accept`，得到 `speedup >= 1` 的最小接受率 `alpha_breakeven`；接受率为 1 仍不快过基线时为 null。
+- `summary` / `summary_zh` 给出参考接受率下的最优 `(draft_length, expected_tokens_per_step, speedup, tpot_ms)`，并说明低 batch 的 memory-bound decode 何时被 MTP 拉起来，以及高 batch 何时把算力喂饱。
+- `POST /api/insight_spec` 与 CLI `insight-spec`。未知模型、负 batch、越界接受率、空 `draft_lengths` 返回 HTTP 400，而不是 500。省略模型时用目录模型 `qwen3.8-27b`。静态构建把该接口放进慢车道，挨着 `/api/insight_quant`。已有 `/api/eval`、`/api/insight_quant`、`/api/insight_sla` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 33。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.546.0] — 2026-12-19
 
 ### MiMo `MiMoV2FlashForCausalLM` 按两条已有规则入账
