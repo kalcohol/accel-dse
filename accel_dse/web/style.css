@@ -367,3 +367,25 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-sla-sla-chart svg circle:hover,
 #ins-sla-reg-chart svg circle:hover,
 #ins-sla-reg-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+
+/* 0.545: quantization and precision tradeoff */
+#ins-quant-kpis { margin: 8px 0; }
+#ins-quant-kpis .badge { margin-right: 4px; }
+#ins-quant-tbl tr.best td { background: rgba(52, 211, 153, .12); }
+#ins-quant-tbl tr.lean td { box-shadow: inset 3px 0 0 #fbbf24; }
+#ins-quant-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-quant-tbl tr.oom td { color: var(--danger); }
+#ins-quant-tbl td .badge, #ins-quant-ratio td .badge, #ins-quant-kv td .badge { margin: 0 4px 2px 0; }
+#ins-quant-ratio tr.knee td { background: rgba(245, 158, 11, .14); }
+#ins-quant-ratio tr.oom td { color: var(--danger); }
+#ins-quant-kv tr.unlock td { background: rgba(52, 211, 153, .12); }
+#ins-quant-kv tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-quant-kv tr.oom td { color: var(--danger); }
+#ins-quant-chart svg circle,
+#ins-quant-chart svg rect,
+#ins-quant-ratio-chart svg circle,
+#ins-quant-kv-chart svg circle { cursor: pointer; }
+#ins-quant-chart svg circle:hover,
+#ins-quant-chart svg rect:hover,
+#ins-quant-ratio-chart svg circle:hover,
+#ins-quant-kv-chart svg circle:hover { stroke: #e7eef6; stroke-width: 2; }
