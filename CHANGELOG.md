@@ -6,6 +6,72 @@
 
 
 
+## [0.558.0] — 2026-12-19
+
+### ERNIE-4.5 / ERNIE-4.5-VL 审计：没有新的 Phase C 入账行
+
+这一轮按 0.546、0.550、0.552、0.554、0.556 的 Phase C 规则，把目录和发布 JSON 里每一条 `ernie` / ERNIE-4.5 都对过 `hidden_act`、门控 SwiGLU、稠密前缀、路由专家、文本 / 视觉双池、共享专家、`act_fmt`、量化、MTP 和视觉塔。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。发布目录里一共十四份 `baidu/ERNIE-4.5*` JSON，没有第十五份，也没有嵌在 `text_config` 或 `llm_config` 里的 `ernie4_5`。这十四行都在前 60 行之外。
+
+官方顶层一共十四行：
+
+- 文本 MoE `ernie4_5_moe` / `Ernie4_5_MoeForCausalLM`：`ernie-4.5-21b-a3b-pt`（下标 117）、`ernie-4.5-21b-a3b-base-pt`（118）、`ernie-4.5-21b-a3b-thinking`（119）、`ernie-4.5-300b-a47b-pt`（120）、`ernie-4.5-300b-a47b-base-pt`（121）、`ernie-4.5-300b-a47b-base`（122）
+- 稠密 `ernie4_5` / `Ernie4_5ForCausalLM`：`ernie-4.5-0.3b-pt`（124）、`ernie-4.5-0.3b-base-pt`（125）
+- VL 双池 MoE `ernie4_5_moe_vl` / `Ernie4_5_VLMoeForConditionalGeneration`：`ernie-4.5-vl-28b-a3b-pt`（162）、`ernie-4.5-vl-424b-a47b-pt`（163）、`ernie-4.5-vl-28b-a3b-thinking`（164）、`ernie-4.5-vl-28b-a3b`（165）、`ernie-4.5-vl-28b-a3b-base`（166）、`ernie-4.5-vl-424b-a47b`（167）
+
+`hidden_act` 都是 `silu`。实现是门控 SwiGLU：`down(silu(gate) * up)`。没有 `n_group` / `topk_group`。没有 latent。没有量化配置。语言权重和激活都是 bf16。router 权重是 fp32。`act_fmt` 是 bf16。挡住 28B VL 入账的是双池加共享专家对不上冻结规则，不是 dtype。
+
+21B 三行已经在 0.532 入账。隐藏宽 2560，28 层。`moe_layer_start_index` 是 1，第 0 层是稠密 SwiGLU，中间宽 12288。后 27 层是 MoE，64 个专家，top-6，专家宽 1536。`moe_num_shared_experts` 是 2，建成一份共享 SwiGLU，宽 3072，`n_shared` 是 1。没有第二专家池。元组仍是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。主栈相乘宽度仍是 `1 * 12288 + 27 * (6 * 1536 + 3072) = 344,064`。`vec_kind` 仍是 `carbon_llama`。PT 行有一层 MTP，不打标。本轮不改这三行。
+
+300B 三行已经在 `ernie300_swiglu`。隐藏宽 8192，54 层。前 3 层稠密，中间宽 28672。后 51 层是 MoE，64 个专家，top-8，专家宽 3584。没有共享专家，没有第二专家池。稠密层 `vec_kind` 是 `carbon_llama`，MoE 层是 `ernie300_swiglu`。主栈相乘宽度是 `3 * 28672 + 51 * 8 * 3584 = 1,548,288`。PT 行有一层稠密 MTP，不打标。如果只看几何，匹配的是 `dense_silu_product` 加 `routed_plain_silu_product`。allow row 不能再进 `UNBOUND_MULTI_PRODUCT_RULES`。本轮不改 `ERNIE300_IDS`。
+
+0.3B-PT 已经在 `UNBOUND_PRODUCT_RULES`，规则是单条 `dense_silu_product`。18 层稠密 SwiGLU，中间宽 3072，宽度 `18 * 3072 = 55,296`。`head_dim` 是 128，不是 `hidden // heads`。0.3B-Base-PT 是同宽克隆，历史上不进这张表。Phase C 至少要两条规则，稠密栈也凑不出第二条。`UNBOUND_PRODUCT_RULES` 仍冻结在 40，不能把克隆加进去。
+
+424B VL 两行已经在 `ernievl_swiglu`。隐藏宽 8192，54 层。前 3 层稠密，中间宽 28672。后 51 层是双池 MoE：文本池和视觉池都是 64 个专家，top-8，文本宽 3584，视觉宽 1536。没有共享专家。绑定规则是 `dense_silu_product` 加 `routed_vision_silu_product`。纯文本步只走文本池，主栈相乘宽度是 `3 * 28672 + 51 * 8 * 3584 = 1,548,288`。视觉 token 另走视觉池，不叠在文本 token 上。`vec_kind` 是 `ernievl_swiglu`，层上的 `product_rule` 和 `product_rules` 是空的。allow row 不能再进 Phase C 表。本轮不改 `ERNIEVL_IDS`。
+
+28B VL 四行几何相同，当前未绑定。隐藏宽 2560，28 层，头 20 / 4。`moe_layer_start_index` 是 `[1, 1]`，`moe_layer_end_index` 是 `[29, 28]`，`moe_layer_interval` 是 1。第 0 层是稠密 SwiGLU，中间宽 12288。后 27 层是双池 MoE：文本池 64 个专家，top-6，宽 1536；视觉池 64 个专家，top-6，宽 512。`moe_num_shared_experts` 是 2，建成一份共享 SwiGLU，宽 `1536 * 2 = 3072`，`n_shared` 是 1。MoE 线性层是 `router`、`router_b`、`shared_gate_up`、`shared_down`。没有 MTP。`moe_gate` 是 `topk`。
+
+精确规则对不上：
+
+- `routed_vision_silu_product` 要求第二专家池，并且 `n_shared` 为 0。28B 的 `n_shared` 是 1，这条失败。424B 能走这条，是因为没有共享专家。
+- `routed_shared_one_silu_product` 要求 `n_shared` 为 1，并且 `n_experts_b` 为 0。28B 有视觉池，这条失败。21B 能走这条，是因为没有第二专家池。
+- `routed_plain_silu_product` 在有共享专家或第二专家池时失败。
+- `routed_gated_silu_product` 只检查 `gated`。它不是双池的精确 profile。424B 的精确路由规则是 `routed_vision_silu_product`，不是 gated。
+- 共享专家本身对得上 `shared_one_silu_product`，稠密前缀对得上 `dense_silu_product`。缺的是一条能同时覆盖双池和一份共享专家的冻结路由规则。
+
+如果只看纯文本 FFN 宽度，28B 会是 `1 * 12288 + 27 * (6 * 1536 + 3072) = 344,064`，和已入账的 21B 相同。同宽不把 28B 加进 21B 表。视觉 token 还会走宽 512 的视觉池。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。
+
+视觉塔是 DFNRope ViT 加 resampler。`hidden_act` 是 `quick_gelu`，深度 32，宽 1280，`mlp_ratio` 4。28B 的 `params_vision` 是 774,658,560，424B 是 803,505,664。塔不在 `ModelSpec.layers` 里，走历史 quick_gelu 位点，不是 silu 乘积。塔 GEMM 的标签是 bf16。Thinking 行的视觉张量是 bf16；其余 VL 行是 fp16 塔加 bf16 resampler。这不改变语言栈的 `act_fmt`。
+
+当前未打标路径保持原样：28B 稠密层在 `mlp.down` 之后发历史 `act`，MoE 层在 `expert.down` 之后发 `expert_act`，多模态步再发 `expert_b.act`，没有 `mlp_mul`。`vec_kind`、`product_rule` 保持空，主栈 `product_rules` 保持 `()`。GEMM 的名字、形状、FLOPs 不变。
+
+本轮新绑定的行：无。N 是 0。
+
+已经入账、这一轮不改的行：
+
+- 21B 三行，Phase C 三元组，宽度 `344,064`
+- 300B 三行，`ernie300_swiglu`，宽度 `1,548,288`
+- 424B VL 两行，`ernievl_swiglu`，纯文本宽度 `1,548,288`
+- `ernie-4.5-0.3b-pt`，单条 `dense_silu_product`，宽度 `55,296`
+
+不绑的行：
+
+- 28B VL 四行：双池专家加一份共享专家，对不上任何现有 2+ 规则精确元组
+- `ernie-4.5-0.3b-base-pt`：稠密同宽克隆，单规则表冻结
+
+不是这一族、因此不进这张表的行：
+
+- 下标 116 的 `hunyuan-a13b-instruct` 是 `hunyuan_v1_moe`，0.523 已入账
+- 下标 123 的 `mistral-small-3.2-24b-instruct-2506` 是 `mistral3`
+- 下标 126 的 `lfm2.5-2.6b` 是 `lfm2`，已在 `UNBOUND_PRODUCT_RULES`
+- 下标 161 的 `granite-4.2-30b-nvfp4` 是 `granite`
+- 下标 168 的 `wevisone-vl-4b` 是 `qwen3_vl`
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.557.0] — 2026-12-19
 
 ### 片上 SRAM 与访存层次选型面板

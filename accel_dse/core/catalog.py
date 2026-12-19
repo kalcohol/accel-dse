@@ -117,6 +117,7 @@ EXTRA_TAIL = [
     # 0.376: Hunyuan-A13B-Instruct. Text MoE only (vit fields are null). Mixed shared MLP + q/k RMSNorm.
     ("hunyuan-a13b-instruct", "tencent/Hunyuan-A13B-Instruct"),
     # 0.377: ERNIE-4.5-21B-A3B-PT. Text MoE. Repo has no modeling file; transformers class + headers close rel_err.
+    # 0.558: already billed by the 0.532 Phase C tuple. This pass does not retag it.
     ("ernie-4.5-21b-a3b-pt", "baidu/ERNIE-4.5-21B-A3B-PT"),
     # 0.378: ERNIE-4.5-21B-A3B-Base-PT. Same language stack. Config omits num_nextn_predict_layers and the
     # headers have no mtp tensors, so this row does not invent an MTP module.
@@ -127,6 +128,8 @@ EXTRA_TAIL = [
     ("ernie-4.5-21b-a3b-thinking", "baidu/ERNIE-4.5-21B-A3B-Thinking"),
     # 0.379: ERNIE-4.5-300B-A47B-PT / Base-PT. Same public class. 54-layer GQA, no shared experts,
     # MoE from layer 3, untied lm_head. Full shard headers close rel_err. Base has no MTP tensors.
+    # 0.558: stays on ernie300_swiglu. Allow-row ids cannot enter
+    # UNBOUND_MULTI_PRODUCT_RULES.
     ("ernie-4.5-300b-a47b-pt", "baidu/ERNIE-4.5-300B-A47B-PT"),
     ("ernie-4.5-300b-a47b-base-pt", "baidu/ERNIE-4.5-300B-A47B-Base-PT"),
     # 0.397: ERNIE-4.5-300B-A47B-Base (no PT). Paddle fused qkv_proj / up_gate_proj.
@@ -138,6 +141,8 @@ EXTRA_TAIL = [
     ("mistral-small-3.2-24b-instruct-2506", "mistralai/Mistral-Small-3.2-24B-Instruct-2506"),
     # 0.381: ERNIE-4.5-0.3B-PT / Base-PT. Dense ernie4_5. head_dim 128 is not hidden/heads.
     # Both checkpoints share tensor names, dtypes, and shapes. No MTP field and no lm_head copy.
+    # 0.558: 0.3B-PT stays on dense_silu_product. The same-width clone
+    # stays off. UNBOUND_PRODUCT_RULES stays 40.
     ("ernie-4.5-0.3b-pt", "baidu/ERNIE-4.5-0.3B-PT"),
     ("ernie-4.5-0.3b-base-pt", "baidu/ERNIE-4.5-0.3B-Base-PT"),
     # 0.383: LFM2.5-2.6B. Dense lfm2 hybrid (22 conv + 8 GQA), not the 24B-A2B MoE.
@@ -207,14 +212,24 @@ EXTRA_TAIL = [
     # 0.384: ERNIE-4.5-VL dual-pool MoE. Text experts and vision experts have different widths.
     # Image tokens (merged patches plus start / end) use the vision pool.
     # 0.385: video frames are paired on a separate grid; temporal GEMMs see half the rows.
+    # 0.558: 28B has dual text/vision experts and one shared SwiGLU of
+    # width 3072. routed_vision_silu_product fails because n_shared is 1.
+    # routed_shared_one_silu_product fails because n_experts_b is 64.
+    # No frozen 2+ rule tuple matches, so the row stays unbound. Vision
+    # is quick_gelu and is not a catalog layer.
     ("ernie-4.5-vl-28b-a3b-pt", "baidu/ERNIE-4.5-VL-28B-A3B-PT"),
+    # 0.558: 424B stays on ernievl_swiglu. Allow-row ids cannot enter
+    # UNBOUND_MULTI_PRODUCT_RULES. There is no shared expert.
     ("ernie-4.5-vl-424b-a47b-pt", "baidu/ERNIE-4.5-VL-424B-A47B-PT"),
     # 0.396: ERNIE-4.5-VL-28B-A3B-Thinking. Same dual-pool geometry as the 28B PT row.
     # moe_gate is "topk" (VL TopKGate, k = moe_k). A stored tied lm_head is deducted.
     # Vision tensors are bf16. Tower GEMMs stay the published bf16 label (2 bytes/param).
+    # 0.558: same dual-pool plus shared-expert mismatch as the 28B PT row.
     ("ernie-4.5-vl-28b-a3b-thinking", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking"),
     # 0.397: non-PT VL rows. Tensor names, dtypes, and shapes match the PT rows
     # (unfused q/k/v and gate/up, bf16 language, fp32 routers, fp16+bf16 vision).
+    # 0.558: the two 28B rows stay unbound. The 424B row stays on
+    # ernievl_swiglu.
     ("ernie-4.5-vl-28b-a3b", "baidu/ERNIE-4.5-VL-28B-A3B"),
     ("ernie-4.5-vl-28b-a3b-base", "baidu/ERNIE-4.5-VL-28B-A3B-Base"),
     ("ernie-4.5-vl-424b-a47b", "baidu/ERNIE-4.5-VL-424B-A47B"),

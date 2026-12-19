@@ -366,11 +366,19 @@ JAIS3_IDS = frozenset({
     "jais-3-32b",
     "jais-3-32b-fp8",
 })
+# 0.558 re-audited every ernie4_5_moe_vl row. The 424B rows stay on
+# this allowlist. Allow-row ids cannot enter UNBOUND_MULTI_PRODUCT_RULES.
+# The 28B rows have a second expert pool and one shared expert, so
+# routed_vision_silu_product and routed_shared_one_silu_product both
+# fail. They stay off this allowlist and off the Phase C table.
 ERNIEVL_IDS = frozenset({
     "ernie-4.5-vl-424b-a47b-pt",
     "ernie-4.5-vl-424b-a47b",
 })
 MINIMAX_IDS = frozenset({"minimax-text-01", "minimax-m1-80k"})
+# 0.558: the 300B text MoE rows stay on ernie300_swiglu. The matching
+# tuple would be dense_silu_product plus routed_plain_silu_product, but
+# allow-row ids cannot enter UNBOUND_MULTI_PRODUCT_RULES.
 ERNIE300_IDS = frozenset({
     "ernie-4.5-300b-a47b-pt",
     "ernie-4.5-300b-a47b-base-pt",
@@ -933,6 +941,22 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # expert of width 768 and a shared_expert_gate; talker_ops stays
     # untagged. Thinking and Captioner ship no Talker. Index-Echo
     # reuses the AuT encoder only. Weights and activations are bf16.
+    # 0.558 audited every ernie / ERNIE-4.5 catalog row. The 21B text
+    # MoE rows keep the 0.532 tuple. The 300B rows stay on
+    # ernie300_swiglu. The 424B VL rows stay on ernievl_swiglu
+    # (dense_silu_product plus routed_vision_silu_product, no shared
+    # expert). Allow-row ids cannot enter this table. The four 28B VL
+    # rows are dual-pool MoE: text experts width 1536, vision experts
+    # width 512, plus one shared SwiGLU of width 3072. That shared
+    # expert makes routed_vision_silu_product fail. The vision pool
+    # makes routed_shared_one_silu_product and routed_plain_silu_product
+    # fail. routed_gated_silu_product only checks gated and is not the
+    # exact dual-pool profile. No frozen 2+ rule tuple covers dual-pool
+    # plus one shared expert, so the 28B rows stay off. The dense
+    # 0.3B-PT row stays on UNBOUND_PRODUCT_RULES. The same-width clone
+    # 0.3B-Base-PT stays off. Vision towers are quick_gelu and are not
+    # catalog layers. Weights and activations are bf16. There is no
+    # FP8 twin.
 }
 
 
