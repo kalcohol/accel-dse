@@ -457,6 +457,8 @@ EXTRA_TAIL = [
     ("nemotron-3.5-bolt-74b-a9b-bf16", "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-BF16"),
     # 0.389: Bolt-E4B-BF16 is Gemma4ForConditionalGeneration (same tensor names, dtypes, and
     # shapes as gemma-4-E4B). max_position_embeddings is 65536. The 4GB repo is GGUF only.
+    # 0.560: language hidden_activation is gelu_pytorch_tanh. Frozen
+    # silu product rules stay off. The row is gemma4, not nemotron_h.
     ("nemotron-3.5-bolt-e4b-bf16", "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"),
     # Lightning 30B-A3B (2026-08-01 / 04): nemotron_h text-only, 52 layers, 128 experts top-6 (no latent), 1 MTP layer;
     # NVFP4 = ModelOpt MIXED_PRECISION (W4A16 NVFP4 experts / shared / lm_head, FP8 attention, fp8 KV)
@@ -553,8 +555,15 @@ EXTRA_TAIL = [
     # 0.368 Gemma-4 (gemma4 / gemma4_unified). Hybrid sliding/full attention, not a Gemma-3 wrap.
     # 0.369 adds E2B / E4B (KV alias, PLE, gemma4_audio). Assistant drafts and DiffusionGemma stay out.
     # 0.382 wires the published video processor (max_soft_tokens 70, num_frames 32). No new checkpoint.
+    # 0.560: language hidden_activation is gelu_pytorch_tanh on every
+    # Gemma-4 row. Frozen silu product rules stay off. Dense stacks
+    # cannot enter Phase C. 26B-A4B stores the parallel dense GeGLU as
+    # one shared expert of width 2112; geometry would match
+    # routed_shared_one plus shared_one, but GeGLU is not SwiGLU.
     ("gemma-4-31b-it", "google/gemma-4-31B-it"),
     ("gemma-4-31b", "google/gemma-4-31B"),
+    # 0.560: 26B-A4B is the only Gemma-4 MoE. All 30 layers run a
+    # dense GeGLU of width 2112 and 128 experts top-8 of width 704.
     ("gemma-4-26b-a4b-it", "google/gemma-4-26B-A4B-it"),
     ("gemma-4-26b-a4b", "google/gemma-4-26B-A4B"),
     ("gemma-4-12b-it", "google/gemma-4-12B-it"),

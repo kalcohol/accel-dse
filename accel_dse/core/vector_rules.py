@@ -957,6 +957,25 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # 0.3B-Base-PT stays off. Vision towers are quick_gelu and are not
     # catalog layers. Weights and activations are bf16. There is no
     # FP8 twin.
+    # 0.560 audited every gemma4 / Gemma-4 catalog row, including
+    # Nemotron-3.5-Bolt-E4B. Language hidden_activation is
+    # gelu_pytorch_tanh. The FFN is gated GeGLU, not silu(gate)*up.
+    # Frozen product rules bill the silu product, so every Gemma-4
+    # row stays off this table. 26B-A4B is 30 MoE layers: a dense
+    # GeGLU of width 2112 runs on every token beside 128 experts,
+    # top-8, width 704. The builder stores that dense MLP as
+    # n_shared 1 and d_shared 2112. Geometry would match
+    # routed_shared_one_silu_product plus shared_one_silu_product,
+    # and routed_plain_silu_product fails because n_shared is 1.
+    # Same width does not bill GeGLU as SwiGLU. Dense 31B / 12B /
+    # E4B / E2B / Bolt-E4B stacks have only dense_silu_product, and
+    # Phase C needs two rule ids. UNBOUND_PRODUCT_RULES stays 40.
+    # E2B / E4B / Bolt-E4B also keep ple_gate and ple_up on the
+    # FFN linear list, so dense_silu_product fails the gate_up
+    # then down check. Vision towers are gelu_pytorch_tanh and
+    # are not catalog layers. E2B / E4B / Bolt-E4B audio is silu
+    # and is not a language FFN site. Weights and activations
+    # are bf16.
 }
 
 
