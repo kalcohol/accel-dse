@@ -389,3 +389,23 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-quant-chart svg rect:hover,
 #ins-quant-ratio-chart svg circle:hover,
 #ins-quant-kv-chart svg circle:hover { stroke: #e7eef6; stroke-width: 2; }
+
+/* 0.549: speculative decoding and MTP acceleration */
+#ins-spec-kpis { margin: 8px 0; }
+#ins-spec-kpis .badge { margin-right: 4px; }
+#ins-spec-hint { margin: 8px 0; }
+#ins-spec-hint .btn { margin: 4px 6px 0 0; }
+#ins-spec-tbl tr.best td { background: rgba(52, 211, 153, .12); }
+#ins-spec-tbl tr.shift td { box-shadow: inset 3px 0 0 #fbbf24; }
+#ins-spec-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-spec-tbl tr.oom td { color: var(--danger); }
+#ins-spec-tbl td .badge, #ins-spec-batch td .badge, #ins-spec-be td .badge { margin: 0 4px 2px 0; }
+#ins-spec-batch tr.cross td { background: rgba(245, 158, 11, .14); }
+#ins-spec-batch tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-spec-batch tr.oom td { color: var(--danger); }
+#ins-spec-be tr.best td { background: rgba(52, 211, 153, .12); }
+#ins-spec-be tr.miss td { color: var(--warn); }
+#ins-spec-chart svg rect,
+#ins-spec-batch-chart svg circle { cursor: pointer; }
+#ins-spec-chart svg rect:hover,
+#ins-spec-batch-chart svg circle:hover { stroke: #e7eef6; stroke-width: 2; }

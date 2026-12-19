@@ -777,6 +777,28 @@
     <p class="small muted">KV 精度与上下文</p>
     <div class="chart" id="ins-quant-kv-chart"></div>
     <div class="scroll"><table class="tbl tight" id="ins-quant-kv"></table></div>
+    <h4 title="0.549：Speculative Decoding &amp; MTP Acceleration。当前场景的投机解码与 MTP 加速。基线 decode、每个草稿长度 × 接受率、每个 batch 交叉点和每个盈亏平衡接受率都是一次真实评估。没有 MTP / DSpark、也没有草稿模型时，请选择草稿或改用带 MTP 的模型。">投机解码与 MTP 加速选型</h4>
+    <div class="row">
+      <label title="参考接受率 α，范围 (0, 1]。默认 0.7。未改过该框时跟随场景接受率。">参考接受率 α<input type="number" id="ins-spec-accept" min="0.01" max="1" step="0.05" value="0.7" style="width:4.5em"></label>
+      <label title="草稿长度，逗号分隔，每项 1 到 16。留空则用 1、2、3、4、6、8。">草稿长度<input type="text" id="ins-spec-lengths" value="1, 2, 3, 4, 6, 8" style="width:12em"></label>
+      <label title="接受率扫描，逗号分隔，每项在 (0, 1]。留空则用 0.4、0.55、0.7、0.85，并加入参考接受率。">接受率扫描<input type="text" id="ins-spec-rates" value="0.4, 0.55, 0.7, 0.85" style="width:12em"></label>
+      <label title="batch 交叉扫描，逗号分隔。留空则用 1、2、4、8、16、32、64、128，并加入场景 batch。">batch 扫描<input type="text" id="ins-spec-batches" value="1, 2, 4, 8, 16, 32, 64, 128" style="width:16em"></label>
+      <label title="独立草稿模型。空 = 自动检测目标自带的 MTP / DSpark。没有 MTP 的模型需要在这里选草稿。">草稿模型<select id="ins-spec-draft"><option value="">（自动检测 MTP / DSpark）</option></select></label>
+      <label title="接受模型。chain / iid 为线性链；rank / indep 用于树形草稿。默认 chain。">接受模型<select id="ins-spec-accept-model"><option value="chain" selected>chain</option><option value="iid">iid</option><option value="rank">rank</option><option value="indep">indep</option></select></label>
+      <button class="btn" id="ins-spec-run">运行投机 / MTP 选型</button>
+      <span class="small muted" id="ins-spec-status"></span>
+    </div>
+    <div class="note small" id="ins-spec-hint" hidden></div>
+    <div class="kpis" id="ins-spec-kpis"></div>
+    <div class="note small" id="ins-spec-summary"></div>
+    <p class="small muted">草稿长度 × 接受率</p>
+    <div class="chart" id="ins-spec-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-spec-tbl"></table></div>
+    <p class="small muted">Batch 交叉</p>
+    <div class="chart" id="ins-spec-batch-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-spec-batch"></table></div>
+    <p class="small muted">盈亏平衡接受率</p>
+    <div class="scroll"><table class="tbl tight" id="ins-spec-be"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
