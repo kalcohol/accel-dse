@@ -101,7 +101,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.562.0"
+    assert __version__ == "0.563.0"
     assert 1 * 6912 + 47 * (8 + 1) * 768 == 331776
     assert 1 * 13312 + 79 * (8 + 1) * 1536 == 1105408
     ids = [e["id"] for e in entries()]
