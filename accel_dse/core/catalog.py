@@ -64,6 +64,8 @@ EXTRA_TAIL = [
     ("mimo-v2.6-pro", "XiaomiMiMo/MiMo-V2.6-Pro-RL"),
     # 0.372: MiMo-V2-Flash (public config + safetensors headers, 2026-10-24). Text-only
     # mimo_v2_flash; Flash-Base has the same index total_size and tensor count.
+    # 0.546: bills dense_silu_product and routed_plain_silu_product. MTP stays
+    # untagged. Official FP8 ignore is o_proj only. There is no BF16 twin.
     ("mimo-v2-flash", "XiaomiMiMo/MiMo-V2-Flash"),
     # 0.373: Ling-flash-2.0 (public config + safetensors headers, 2026-10-24). bailing_moe GQA + grouped
     # sigmoid MoE. Ling-flash-base-2.0 is a different checkpoint and is not listed.

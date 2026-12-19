@@ -6,6 +6,27 @@
 
 
 
+## [0.546.0] — 2026-12-19
+
+### MiMo `MiMoV2FlashForCausalLM` 按两条已有规则入账
+
+目录 388 行里，官方顶层 `MiMoV2FlashForCausalLM`（`model_type` 是 `mimo_v2_flash`）只有一行：`mimo-v2-flash`（下标 102，`XiaomiMiMo/MiMo-V2-Flash`，官方 FP8）。没有第二份 `mimo_v2_flash` JSON，也没有嵌在 `text_config` 里的 `mimo_v2_flash`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。这一行在前 60 行之外。Flash-Base 是另一份检查点，目录未列。
+
+`hidden_act` 是 `silu`。隐藏宽 4096，48 层。第 0 层是稠密 SwiGLU，中间宽 `intermediate_size` 16384。后 47 层是 MoE，256 个专家，top-8，专家宽 2048。稠密前缀是 `moe_layer_freq`（第 0 层为 0，其后为 1），没有 `first_k_dense_replace`。`n_shared_experts` 是 null，没有共享专家。`n_group` 是 1，`topk_group` 是 1，路由不受分组限制。`routed_plain_silu_product` 在 `n_shared` 为 0、`groups` 为空、latent 为 0 时成立，所以路由规则用 `routed_plain_silu_product`。稠密层用 `dense_silu_product`。
+
+主栈相乘宽度：`1 * 16384 + 47 * 8 * 2048 = 786,432`。每个 token、ep = 1 时，稠密层 `mlp_mul` 是 16384，MoE 层是 `8 * 2048 = 16384`。`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（fp8）。`expert_act` 仍是 bf16。GEMM 的名字、形状、FLOPs 不变。官方 FP8 的 ignore 只有 48 层 `o_proj` 和 `model.decoder.self_attn.o_proj`。专家投影和稠密 MLP 投影都没有被忽略，所以这些 GEMM 是 fp8，和 `act_fmt` fp8 一致。`o_proj` 保持 bf16，不是相乘位点。注意力 q/k/v 是 fp8。router 权重是 fp32。`partial_rotary_factor` 0.334 不改变相乘宽度。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 32 条到 33 条。入账这一行的值是 `("dense_silu_product", "routed_plain_silu_product")`，和 0.526 的 LFM2 MoE 二元组相同。`product_rule` 保持空。每个主栈层都存这个二元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。三层 MTP 是稠密 SwiGLU，不打标。没有投机草稿。没有 BF16 孪生。
+
+不绑的行：
+
+- `mimo-v2.6-flash`（98，`XiaomiMiMo/MiMo-V2.6-Flash-RL`）是 `MiMoV2ForCausalLM`，`model_type` 是 `mimo_v2`。专家权重是 mxfp4，稠密 MLP 是 fp8，`act_fmt` 是 fp8。`mlp_mul` 会跟 `act_fmt`，和专家 GEMM 对不上。这一行还有视觉塔。
+- `mimo-v2.6-pro`（101，`XiaomiMiMo/MiMo-V2.6-Pro-RL`）同样是 `mimo_v2`，专家 mxfp4、`act_fmt` fp8，并带视觉塔。
+
+改过的 hidden、intermediate、专家数、`moe_layer_freq`、`hybrid_layer_pattern`、共享专家、分组、dtype、量化 ignore，以及已经打过标的层，都会在入账前被拒绝。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.545.0] — 2026-12-19
 
 ### 量化精度与低比特算力配比选型面板

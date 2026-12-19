@@ -849,6 +849,27 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # bailing_moe_v3_vl, bailing_moe_v3, the UBTree draft pair, and Ming
     # rows stay off.
     "ling-flash-2.0": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    # 0.546: official Xiaomi MiMo-V2-Flash (MiMoV2FlashForCausalLM,
+    # model_type mimo_v2_flash). Dense MLP and the routed experts are
+    # down(silu(gate) * up). moe_layer_freq is 0 on layer 0 and 1 after
+    # that, so the dense prefix is one layer of width intermediate_size.
+    # There is no shared expert (n_shared_experts is null). n_group is 1
+    # and topk_group is 1, so the router is unrestricted and the routed
+    # rule is routed_plain_silu_product. routed_gated still matches a
+    # gated expert, but plain is the exact profile: n_shared 0, groups
+    # empty, latent 0.
+    # 1 * 16384 + 47 * 8 * 2048 = 786,432.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. ir.py bills dense_silu_product only when
+    # ffn.kind is dense, and routed_plain_silu_product only when
+    # ffn.kind is moe. Three MTP layers are dense SwiGLU and stay
+    # untagged. The row stays outside the front 60 (index 102).
+    # Official FP8 ignore is every o_proj, so dense and expert GEMMs
+    # are fp8 and match act_fmt fp8. o_proj stays bf16 and is not a
+    # product site. Nearby mimo_v2 rows (MiMo-V2.6-Flash and
+    # MiMo-V2.6-Pro) keep mxfp4 expert weights while act_fmt stays
+    # fp8, and they ship a vision tower, so they stay off.
+    "mimo-v2-flash": (RULE_DENSE, RULE_ROUTED_PLAIN),
 }
 
 

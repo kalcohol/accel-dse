@@ -14029,8 +14029,9 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
     empty. Those three rows keep ``carbon_llama`` from 0.458 so the fp32
     RMSNorm stays, and the tuple selects the product sites.     The 0.534
     LongCat-Flash rows, the 0.538 LongcatCausalLM rows, the 0.540
-    BeamForCausalLM rows, the 0.542 Step3p5ForCausalLM row, and the
-    0.544 BailingMoeV2ForCausalLM row also leave ``vec_kind`` empty.
+    BeamForCausalLM rows, the 0.542 Step3p5ForCausalLM row, the
+    0.544 BailingMoeV2ForCausalLM row, and the 0.546
+    MiMoV2FlashForCausalLM row also leave ``vec_kind`` empty.
     The predicate dispatcher is not extended.
     No new vec_kind and no new swiglu tagger.
     """
@@ -14110,6 +14111,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "bailing moe multi product rules are not dense routed gated and shared silu")
         return _bill_bailing_moe_product(spec, c)
+    if spec.id in _MIMO_V2_FLASH_IDS:
+        if rules != _MIMO_V2_FLASH_RULES:
+            raise RuntimeError(
+                "mimo v2 flash multi product rules are not dense and routed plain silu")
+        return _bill_mimo_v2_flash_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -17917,6 +17923,438 @@ def _bill_bailing_moe_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+# 0.546: official Xiaomi MiMo-V2-Flash. The one catalog row stays
+# outside the front 60. One dense SwiGLU layer plus 47 plain routed
+# MoE layers need dense_silu_product and routed_plain_silu_product.
+# There is no shared expert. n_group is 1, so the router is
+# unrestricted. ir.py dispatches by ffn.kind, so every main layer
+# stores the tuple. Three MTP layers stay untagged. Official FP8
+# ignore is o_proj only.
+_MIMO_V2_FLASH_ID = "mimo-v2-flash"
+_MIMO_V2_FLASH_IDS = frozenset({_MIMO_V2_FLASH_ID})
+_MIMO_V2_FLASH_RULES = (_RULE_DENSE, _RULE_ROUTED_PLAIN)
+_MIMO_V2_FLASH_H = 4096
+_MIMO_V2_FLASH_DEPTH = 48
+_MIMO_V2_FLASH_DENSE_N = 1
+_MIMO_V2_FLASH_INNER = 16384
+_MIMO_V2_FLASH_DE = 2048
+_MIMO_V2_FLASH_EXP = 256
+_MIMO_V2_FLASH_TOPK = 8
+_MIMO_V2_FLASH_HEADS = 64
+_MIMO_V2_FLASH_KV = 4
+_MIMO_V2_FLASH_SWA_KV = 8
+_MIMO_V2_FLASH_HD = 192
+_MIMO_V2_FLASH_VD = 128
+_MIMO_V2_FLASH_WIN = 128
+_MIMO_V2_FLASH_VOCAB = 152576
+_MIMO_V2_FLASH_CTX = 262144
+_MIMO_V2_FLASH_MTP = 3
+_MIMO_V2_FLASH_AUTO = {
+    "AutoConfig": "configuration_mimo_v2_flash.MiMoV2FlashConfig",
+    "AutoModel": "modeling_mimo_v2_flash.MiMoV2FlashModel",
+    "AutoModelForCausalLM": "modeling_mimo_v2_flash.MiMoV2FlashForCausalLM",
+}
+_MIMO_V2_FLASH_HYBRID = (
+    0, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1,
+    1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1,
+    1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0,
+)
+_MIMO_V2_FLASH_MOE_FREQ = (0,) + (1,) * (_MIMO_V2_FLASH_DEPTH - 1)
+_MIMO_V2_FLASH_FULL = frozenset(
+    i for i, flag in enumerate(_MIMO_V2_FLASH_HYBRID) if flag == 0)
+_MIMO_V2_FLASH_IGNORE = tuple(
+    [f"model.layers.{i}.self_attn.o_proj" for i in range(_MIMO_V2_FLASH_DEPTH)]
+    + ["model.decoder.self_attn.o_proj"])
+_MIMO_V2_FLASH_QKEYS = frozenset({
+    "activation_scheme", "fmt", "ignored_layers", "packed_modules_mapping",
+    "quant_method", "weight_block_size",
+})
+_MIMO_V2_FLASH_KEYS = frozenset({
+    "add_full_attention_sink_bias", "add_swa_attention_sink_bias",
+    "architectures", "attention_bias", "attention_chunk_size",
+    "attention_dropout", "attention_value_scale", "auto_map", "head_dim",
+    "hidden_act", "hidden_size", "hybrid_layer_pattern", "initializer_range",
+    "intermediate_size", "layernorm_epsilon", "max_position_embeddings",
+    "model_type", "moe_intermediate_size", "moe_layer_freq", "n_group",
+    "n_routed_experts", "n_shared_experts", "norm_topk_prob",
+    "num_attention_heads", "num_experts_per_tok", "num_hidden_layers",
+    "num_key_value_heads", "partial_rotary_factor", "quantization_config",
+    "rope_theta", "routed_scaling_factor", "scoring_func", "sliding_window",
+    "sliding_window_size", "swa_head_dim", "swa_num_attention_heads",
+    "swa_num_key_value_heads", "swa_rope_theta", "swa_v_head_dim",
+    "tie_word_embeddings", "topk_group", "topk_method", "torch_dtype",
+    "transformers_version", "use_cache", "v_head_dim", "vocab_size",
+})
+_MIMO_V2_FLASH_DENSE_MISC = 2 * _MIMO_V2_FLASH_H
+_MIMO_V2_FLASH_MOE_FULL_MISC = _MIMO_V2_FLASH_DENSE_MISC + _MIMO_V2_FLASH_EXP
+_MIMO_V2_FLASH_MOE_SWA_MISC = (
+    _MIMO_V2_FLASH_MOE_FULL_MISC + _MIMO_V2_FLASH_HEADS)
+_MIMO_V2_FLASH_MTP_MISC = _MIMO_V2_FLASH_HEADS + 5 * _MIMO_V2_FLASH_H
+
+
+def _mimo_v2_flash_int(value: object, want: int) -> bool:
+    return type(value) is int and value == want
+
+
+def _mimo_v2_flash_seq_eq(got: object, want: tuple) -> bool:
+    if not isinstance(got, (list, tuple)) or len(got) != len(want):
+        return False
+    for item, expect in zip(got, want):
+        if type(item) is not type(expect) or item != expect:
+            return False
+    return True
+
+
+def _mimo_v2_flash_ignore_fault(names: object) -> str:
+    """Empty when ignored_layers is the published o_proj list."""
+    if names == list(_MIMO_V2_FLASH_IGNORE):
+        return ""
+    if not isinstance(names, list):
+        return "mimo v2 flash quantization_config is not fp8"
+    published = set(_MIMO_V2_FLASH_IGNORE)
+    for name in names:
+        if not isinstance(name, str) or name in published:
+            continue
+        low = name.lower()
+        if "expert" in low:
+            return "mimo v2 flash ignored expert projections are not the published row"
+        if any(part in low for part in (
+                "gate_proj", "up_proj", "down_proj", "gate_up",
+                "mlp.down", "mlp.gate_up")):
+            return "mimo v2 flash ignored dense projections are not the published row"
+    return "mimo v2 flash ignore is not the published row"
+
+
+def _mimo_v2_flash_fp8_config(c: dict) -> None:
+    """Refuse a MiMo-V2-Flash quant block that is not the published FP8.
+
+    Ignore is every o_proj. Dense MLP and expert projections stay
+    quantized, so those GEMMs are fp8 and match act_fmt.
+    """
+    tag = "mimo v2 flash"
+    qc = c.get("quantization_config")
+    if not isinstance(qc, dict) or set(qc) != _MIMO_V2_FLASH_QKEYS:
+        raise ValueError(f"{tag} quantization_config is not fp8")
+    block = qc.get("weight_block_size")
+    if (qc.get("quant_method") != "fp8"
+            or qc.get("fmt") != "e4m3"
+            or qc.get("activation_scheme") != "dynamic"
+            or qc.get("packed_modules_mapping") != {}
+            or not isinstance(block, list)
+            or tuple(block) != (128, 128)
+            or type(block[0]) is not int or type(block[1]) is not int):
+        raise ValueError(f"{tag} quantization_config is not fp8")
+    fault = _mimo_v2_flash_ignore_fault(qc.get("ignored_layers"))
+    if fault:
+        raise ValueError(fault)
+
+
+def _mimo_v2_flash_release_config(model_id: str, c: dict) -> None:
+    """Refuse a MiMoV2FlashForCausalLM release that is not the published row.
+
+    The dense prefix is moe_layer_freq, not first_k_dense_replace.
+    n_shared_experts is null. n_group is 1, so the router is unrestricted.
+    """
+    tag = "mimo v2 flash"
+    if model_id not in _MIMO_V2_FLASH_IDS:
+        raise ValueError(f"{tag} id is not the published row")
+    if c.get("model_type") != "mimo_v2_flash":
+        raise ValueError(f"{tag} model_type is not mimo_v2_flash")
+    if c.get("architectures") != ["MiMoV2FlashForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not MiMoV2FlashForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if (not _mimo_v2_flash_seq_eq(
+            c.get("moe_layer_freq"), _MIMO_V2_FLASH_MOE_FREQ)
+            or "first_k_dense_replace" in c or "mlp_only_layers" in c
+            or "mlp_layer_types" in c):
+        raise ValueError(f"{tag} dense layer is not the published row")
+    for key in ("torch_dtype", "dtype"):
+        if key in c and c[key] != "bfloat16":
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    if not (
+            _mimo_v2_flash_int(c.get("hidden_size"), _MIMO_V2_FLASH_H)
+            and _mimo_v2_flash_int(c.get("intermediate_size"), _MIMO_V2_FLASH_INNER)
+            and _mimo_v2_flash_int(
+                c.get("moe_intermediate_size"), _MIMO_V2_FLASH_DE)
+            and _mimo_v2_flash_int(c.get("n_routed_experts"), _MIMO_V2_FLASH_EXP)
+            and _mimo_v2_flash_int(
+                c.get("num_experts_per_tok"), _MIMO_V2_FLASH_TOPK)
+            and _mimo_v2_flash_int(
+                c.get("num_hidden_layers"), _MIMO_V2_FLASH_DEPTH)
+            and _mimo_v2_flash_int(c.get("vocab_size"), _MIMO_V2_FLASH_VOCAB)
+            and _mimo_v2_flash_int(
+                c.get("max_position_embeddings"), _MIMO_V2_FLASH_CTX)):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if ("n_shared_experts" not in c or c.get("n_shared_experts") is not None
+            or any(k in c for k in (
+                "num_shared_experts", "moe_num_shared_experts",
+                "shared_expert_intermediate_size",
+                "moe_shared_expert_intermediate_size", "num_experts",
+                "num_local_experts", "shared_expert_gate"))):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if (not _mimo_v2_flash_int(c.get("n_group"), 1)
+            or not _mimo_v2_flash_int(c.get("topk_group"), 1)
+            or c.get("norm_topk_prob") is not True
+            or c.get("scoring_func") != "sigmoid"
+            or c.get("topk_method") != "noaux_tc"
+            or c.get("routed_scaling_factor") is not None
+            or "score_function" in c):
+        raise ValueError(f"{tag} router is not the published row")
+    partial = c.get("partial_rotary_factor")
+    scale = c.get("attention_value_scale")
+    drop = c.get("attention_dropout")
+    if (not _mimo_v2_flash_int(c.get("num_attention_heads"), _MIMO_V2_FLASH_HEADS)
+            or not _mimo_v2_flash_int(
+                c.get("num_key_value_heads"), _MIMO_V2_FLASH_KV)
+            or not _mimo_v2_flash_int(c.get("head_dim"), _MIMO_V2_FLASH_HD)
+            or not _mimo_v2_flash_int(c.get("v_head_dim"), _MIMO_V2_FLASH_VD)
+            or not _mimo_v2_flash_int(
+                c.get("swa_num_attention_heads"), _MIMO_V2_FLASH_HEADS)
+            or not _mimo_v2_flash_int(
+                c.get("swa_num_key_value_heads"), _MIMO_V2_FLASH_SWA_KV)
+            or not _mimo_v2_flash_int(c.get("swa_head_dim"), _MIMO_V2_FLASH_HD)
+            or not _mimo_v2_flash_int(
+                c.get("swa_v_head_dim"), _MIMO_V2_FLASH_VD)
+            or not _mimo_v2_flash_int(
+                c.get("sliding_window"), _MIMO_V2_FLASH_WIN)
+            or not _mimo_v2_flash_int(
+                c.get("sliding_window_size"), _MIMO_V2_FLASH_WIN)
+            or not _mimo_v2_flash_seq_eq(
+                c.get("hybrid_layer_pattern"), _MIMO_V2_FLASH_HYBRID)
+            or type(partial) is not float or partial != 0.334
+            or type(scale) is not float or scale != 0.707
+            or type(drop) is not float or drop != 0.0
+            or not _mimo_v2_flash_int(c.get("rope_theta"), 5000000)
+            or not _mimo_v2_flash_int(c.get("swa_rope_theta"), 10000)
+            or not _mimo_v2_flash_int(c.get("attention_chunk_size"), 128)
+            or c.get("attention_bias") is not False
+            or c.get("add_swa_attention_sink_bias") is not True
+            or c.get("add_full_attention_sink_bias") is not False
+            or "rope_scaling" in c):
+        raise ValueError(f"{tag} attention is not the published row")
+    if "quantization_config" not in c:
+        raise ValueError(f"{tag} quantization_config is not fp8")
+    _mimo_v2_flash_fp8_config(c)
+    if "num_nextn_predict_layers" in c:
+        raise ValueError(f"{tag} mtp is not three layers")
+    eps = c.get("layernorm_epsilon")
+    init = c.get("initializer_range")
+    if (set(c) != _MIMO_V2_FLASH_KEYS
+            or c.get("auto_map") != _MIMO_V2_FLASH_AUTO
+            or type(eps) is not float or eps != 1e-5
+            or type(init) is not float or init != 0.02
+            or c.get("tie_word_embeddings") is not False
+            or c.get("use_cache") is not True
+            or c.get("transformers_version") != "4.40.1"):
+        raise ValueError(f"{tag} config is not the published row")
+
+
+def _mimo_v2_flash_attn_ok(layer: Layer, full: bool) -> bool:
+    core = layer.core
+    n_kv = _MIMO_V2_FLASH_KV if full else _MIMO_V2_FLASH_SWA_KV
+    window = None if full else _MIMO_V2_FLASH_WIN
+    sink = not full
+    if (core is None or core.kind != "gqa" or core.lin
+            or core.n_q != _MIMO_V2_FLASH_HEADS or core.n_kv != n_kv
+            or core.qk_dim != _MIMO_V2_FLASH_HD
+            or core.v_dim != _MIMO_V2_FLASH_VD
+            or core.window != window or core.rope_dim
+            or core.kv_lora or core.out_gate_fn or not core.qk_norm
+            or core.causal is not True or bool(core.sink) != sink
+            or core.v_experts or core.idx_heads or core.topk is not None
+            or core.no_rope):
+        return False
+    if [ln.name for ln in layer.attn_linears] != ["q", "k", "v", "o"]:
+        return False
+    q, k, v, o = layer.attn_linears
+    q_n = _MIMO_V2_FLASH_HEADS * _MIMO_V2_FLASH_HD
+    kv_n = n_kv * _MIMO_V2_FLASH_HD
+    v_n = n_kv * _MIMO_V2_FLASH_VD
+    o_k = _MIMO_V2_FLASH_HEADS * _MIMO_V2_FLASH_VD
+    return (
+        q.k == _MIMO_V2_FLASH_H and q.n == q_n and q.split == "col"
+        and q.role == ""
+        and k.k == _MIMO_V2_FLASH_H and k.n == kv_n and k.split == "head"
+        and k.unit == _MIMO_V2_FLASH_HD and k.role == ""
+        and v.k == _MIMO_V2_FLASH_H and v.n == v_n and v.split == "head"
+        and v.unit == _MIMO_V2_FLASH_VD and v.role == ""
+        and o.k == o_k and o.n == _MIMO_V2_FLASH_H and o.split == "row"
+        and o.role == "o_proj"
+    )
+
+
+def _mimo_v2_flash_dense_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "dense" or not ffn.gated or ffn.d_ff != _MIMO_V2_FLASH_INNER
+            or ffn.n_experts or ffn.top_k or ffn.d_expert or ffn.n_shared
+            or ffn.d_shared or ffn.latent or ffn.n_experts_b or ffn.d_expert_b
+            or ffn.zero_experts or ffn.groups or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+        return False
+    up, down = layer.ffn_linears
+    return (
+        up.k == _MIMO_V2_FLASH_H and up.n == 2 * _MIMO_V2_FLASH_INNER
+        and up.split == "col" and up.role == ""
+        and down.k == _MIMO_V2_FLASH_INNER and down.n == _MIMO_V2_FLASH_H
+        and down.split == "row" and down.role == ""
+        and layer.misc_params == _MIMO_V2_FLASH_DENSE_MISC
+    )
+
+
+def _mimo_v2_flash_moe_ok(layer: Layer, full: bool) -> bool:
+    ffn = layer.ffn
+    misc = (_MIMO_V2_FLASH_MOE_FULL_MISC if full
+            else _MIMO_V2_FLASH_MOE_SWA_MISC)
+    if (ffn.kind != "moe" or not ffn.gated or ffn.d_ff
+            or ffn.n_experts != _MIMO_V2_FLASH_EXP
+            or ffn.top_k != _MIMO_V2_FLASH_TOPK
+            or ffn.d_expert != _MIMO_V2_FLASH_DE or ffn.n_shared
+            or ffn.d_shared or ffn.latent or ffn.n_experts_b
+            or ffn.d_expert_b or ffn.zero_experts or ffn.groups
+            or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["router"]:
+        return False
+    router = layer.ffn_linears[0]
+    return (
+        router.k == _MIMO_V2_FLASH_H and router.n == _MIMO_V2_FLASH_EXP
+        and router.split == "rep" and router.role == ""
+        and router.groups == 1 and router.rows == "tok"
+        and layer.misc_params == misc
+    )
+
+
+def _mimo_v2_flash_mtp_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (layer.vec_kind or layer.product_rule or layer.product_rules):
+        return False
+    if not _mimo_v2_flash_attn_ok(layer, False):
+        return False
+    if (ffn.kind != "dense" or not ffn.gated or ffn.d_ff != _MIMO_V2_FLASH_INNER
+            or ffn.n_experts or ffn.n_shared or ffn.d_shared or ffn.latent
+            or ffn.groups or ffn.zero_experts or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+        return False
+    up, down = layer.ffn_linears
+    return (
+        up.k == _MIMO_V2_FLASH_H and up.n == 2 * _MIMO_V2_FLASH_INNER
+        and up.split == "col" and up.role == ""
+        and down.k == _MIMO_V2_FLASH_INNER and down.n == _MIMO_V2_FLASH_H
+        and down.split == "row" and down.role == ""
+        and layer.misc_params == _MIMO_V2_FLASH_MTP_MISC
+    )
+
+
+def _bill_mimo_v2_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.546: bill published MiMoV2FlashForCausalLM silu(gate)*up.
+
+    Dense MLP and the routed experts are down(silu(gate) * up).
+    hidden_act is silu. There is no shared expert. n_group is 1, so
+    the router is unrestricted and the routed rule is
+    routed_plain_silu_product. Dense SiLU stays act. Routed SiLU stays
+    expert_act and moves before expert.down. Each billed site inserts
+    mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act stays bf16.
+
+    Width is 1 * 16384 + 47 * 8 * 2048 = 786,432 elements per token.
+    Every main layer stores the two-rule tuple. ir.py bills the dense
+    rule only when ffn.kind is dense and the routed rule only when
+    ffn.kind is moe. Three MTP layers are dense SwiGLU and stay
+    untagged. vec_kind stays empty. product_rule stays empty. The row
+    stays outside the front 60.
+
+    Official FP8 ignore is every o_proj, so dense and expert GEMMs are
+    fp8 and match act_fmt fp8. o_proj stays bf16 and is not a product
+    site. Nearby mimo_v2 rows keep mxfp4 experts while act_fmt stays
+    fp8, so they stay unbound.
+    """
+    _mimo_v2_flash_release_config(spec.id, c)
+    fm = dict(spec.formats)
+    if (not spec.quantized_release or spec.act_fmt != "fp8"
+            or spec.kv_fmt != "bf16"):
+        raise ValueError("mimo v2 flash activation is not fp8")
+    if (spec.fmt("expert").fmt != "fp8" or spec.fmt("mlp").fmt != "fp8"
+            or spec.fmt("attn").fmt != "fp8"
+            or spec.act_fmt_for("expert") != "fp8"
+            or spec.act_fmt_for("mlp") != "fp8"
+            or spec.fmt("o_proj").fmt != "bf16"
+            or spec.fmt("router").fmt != "fp32"
+            or spec.fmt("embed").fmt != "bf16"
+            or spec.fmt("lm_head").fmt != "bf16"
+            or spec.fmt("mtp").fmt != "bf16"):
+        raise ValueError("mimo v2 flash activation is not fp8")
+    if any(key in fm for key in (
+            "act_expert", "act_mlp", "act_attn", "expert_bf16", "mlp_bf16",
+            "act_expert_bf16", "act_mlp_bf16")):
+        raise ValueError("mimo v2 flash gemm activation does not match act_fmt")
+    if (spec.vec_kind or spec.hidden != _MIMO_V2_FLASH_H
+            or spec.n_layers != _MIMO_V2_FLASH_DEPTH
+            or len(spec.layers) != _MIMO_V2_FLASH_DEPTH
+            or spec.max_ctx != _MIMO_V2_FLASH_CTX
+            or spec.vocab != _MIMO_V2_FLASH_VOCAB
+            or spec.tie_embeddings is not False
+            or spec.vision is not None or spec.lookup_params != 0
+            or spec.final_norm_params is not None or spec.ngram_dim != 0
+            or spec.draft != "" or spec.draft_dflash2):
+        raise ValueError("mimo v2 flash id is not the published row")
+    if (len(spec.mtp_layers) != _MIMO_V2_FLASH_MTP or spec.mtp_eh_params
+            or spec.mtp_eh_role):
+        raise ValueError("mimo v2 flash mtp is not three layers")
+    if any(layer.ffn.expert_role or any(ln.role for ln in layer.ffn_linears)
+           or any((ln.role != "o_proj") if ln.name == "o" else bool(ln.role)
+                  for ln in layer.attn_linears)
+           for layer in spec.layers):
+        raise ValueError("mimo v2 flash gemm activation does not match act_fmt")
+    for layer in spec.mtp_layers:
+        if not _mimo_v2_flash_mtp_ok(layer):
+            raise ValueError("mimo v2 flash mtp is not three layers")
+    out: list[Layer] = []
+    n_moe = 0
+    n_dense = 0
+    for i, layer in enumerate(spec.layers):
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError("mimo v2 flash vec_kind is already set")
+        full = i in _MIMO_V2_FLASH_FULL
+        if not _mimo_v2_flash_attn_ok(layer, full):
+            raise ValueError("mimo v2 flash attention is not the published row")
+        if i < _MIMO_V2_FLASH_DENSE_N:
+            n_dense += 1
+            if not _mimo_v2_flash_dense_ok(layer):
+                raise ValueError("mimo v2 flash dense mlp is not swiglu")
+        else:
+            n_moe += 1
+            if not _mimo_v2_flash_moe_ok(layer, full):
+                raise ValueError("mimo v2 flash expert is not swiglu")
+        out.append(replace(layer, product_rules=_MIMO_V2_FLASH_RULES))
+    if (n_dense != _MIMO_V2_FLASH_DENSE_N
+            or n_moe != _MIMO_V2_FLASH_DEPTH - _MIMO_V2_FLASH_DENSE_N):
+        raise ValueError("mimo v2 flash geometry is not the published row")
+    note = (
+        "0.546: mimo_v2_flash is down(silu(gate) * up) on the dense SwiGLU "
+        "and on the routed experts. There is no shared expert. n_group is "
+        "1, so the router is unrestricted and the routed rule is "
+        "routed_plain_silu_product. Dense SiLU stays act. Routed SiLU "
+        "stays expert_act. Each billed site inserts mlp_mul. mlp_mul "
+        "a_fmt follows act_fmt. expert_act stays bf16. Official FP8 "
+        "ignore is every o_proj, so dense and expert GEMMs are fp8 and "
+        "match act_fmt fp8. o_proj stays bf16 and is not a product site. "
+        "Router weights stay fp32. vec_kind stays empty. product_rule "
+        "stays empty. product_rules is dense_silu_product and "
+        "routed_plain_silu_product on every main layer. ir.py bills the "
+        "dense rule on dense layers and the routed rule on MoE layers. "
+        "Three MTP layers stay untagged. The row stays outside the front "
+        "60. Nearby mimo_v2 rows keep mxfp4 experts while act_fmt stays "
+        "fp8, so they stay unbound."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -18092,6 +18530,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # shared_expert_gate or drops the group-limited router.
     if model_id in _BAILING_MOE_IDS:
         _bailing_moe_release_config(model_id, c)
+    # 0.546: refuse a perturbed MiMoV2FlashForCausalLM release before the
+    # builder reads moe_layer_freq or treats a shared expert as present.
+    if model_id in _MIMO_V2_FLASH_IDS:
+        _mimo_v2_flash_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

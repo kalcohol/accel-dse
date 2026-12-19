@@ -151,7 +151,7 @@ def _walk_bailing_moe(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.545.0"
+    assert __version__ == "0.546.0"
     assert _WIDTH == 294912
     assert _TOPK * _DE == 8192
     assert (_TOPK + 1) * _DE == _INNER
@@ -174,8 +174,8 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 32
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID, "mimo-v2-flash"}
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert _MID not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)

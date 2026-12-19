@@ -117,7 +117,7 @@ def _reject(mid, hf, rel, cfg, patched, message):
 
 
 def test_version_catalog_and_rule():
-    assert __version__ == "0.545.0"
+    assert __version__ == "0.546.0"
     assert WIDTH == 131_072
     assert _lfm2_12_adjusted_ff(12288, 256, 1.0) == 8192
     assert int(2 * 12288 / 3) == 8192

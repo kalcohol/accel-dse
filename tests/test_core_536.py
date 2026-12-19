@@ -66,6 +66,7 @@ _PRIOR = {
     "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
     "step-3.5-flash",
     "ling-flash-2.0",
+    "mimo-v2-flash",
 }
 _RELEASE_FILES = {
     "zai-org__GLM-4.5.json",
@@ -131,7 +132,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.545.0"
+    assert __version__ == "0.546.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -147,7 +148,7 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 32
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
     for mid, *_rest in _FRONT:
         assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
