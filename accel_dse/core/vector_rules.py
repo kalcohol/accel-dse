@@ -882,6 +882,25 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # 0.548 audited official Atria-Dawn and every other glm_moe_dsa row.
     # The matching tuple is the glm5_swiglu binding. Those ids stay on
     # the allow row and are not added here.
+    # 0.550: official RecursiveSI Flint (FlintForCausalLM, model_type
+    # flint). Dense MLP, routed experts, and the one shared expert are
+    # down(silu(gate) * up). mlp_only_layers is [0, 1], so the dense
+    # prefix is two layers of width intermediate_size. decoder_sparse_step
+    # is 1. There is no first_k_dense_replace. MoE linears are router,
+    # shared_gate_up, shared_down. There is no shared_expert_gate. The
+    # shared width is shared_expert_intermediate_size 1024, not
+    # moe_intermediate_size 512. There is no n_group, so groups is empty
+    # and the routed rule is routed_shared_one_silu_product.
+    # routed_plain_silu_product fails because n_shared is 1.
+    # 2 * 6144 + 47 * (6 * 512 + 1024) = 204,800.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. ir.py bills dense_silu_product only when
+    # ffn.kind is dense, and the two MoE rules only when ffn.kind is moe.
+    # There is no MTP and no speculative draft. The row stays outside
+    # the front 60 (index 318). Weights and activations are bf16.
+    # The catalog has no second flint row, no nested text_config flint,
+    # and no VLM wrapper.
+    "flint": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 

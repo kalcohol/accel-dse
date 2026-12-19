@@ -55,12 +55,12 @@ def _ai(r) -> float | None:
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.549.0"
+    assert __version__ == "0.550.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
     assert DEFAULT_MODEL == "qwen3.8-27b"
     assert DEFAULT_DRAFT_LENGTHS == (1, 2, 3, 4, 6, 8)
     assert DEFAULT_ACCEPTANCE_RATES == (0.4, 0.55, 0.7, 0.85)

@@ -14035,8 +14035,9 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
     RMSNorm stays, and the tuple selects the product sites.     The 0.534
     LongCat-Flash rows, the 0.538 LongcatCausalLM rows, the 0.540
     BeamForCausalLM rows, the 0.542 Step3p5ForCausalLM row, the
-    0.544 BailingMoeV2ForCausalLM row, and the 0.546
-    MiMoV2FlashForCausalLM row also leave ``vec_kind`` empty.
+    0.544 BailingMoeV2ForCausalLM row, the 0.546
+    MiMoV2FlashForCausalLM row, and the 0.550 FlintForCausalLM
+    row also leave ``vec_kind`` empty.
     The predicate dispatcher is not extended.
     No new vec_kind and no new swiglu tagger.
     """
@@ -14121,6 +14122,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "mimo v2 flash multi product rules are not dense and routed plain silu")
         return _bill_mimo_v2_flash_product(spec, c)
+    if spec.id in _FLINT_IDS:
+        if rules != _FLINT_RULES:
+            raise RuntimeError(
+                "flint multi product rules are not dense routed and shared silu")
+        return _bill_flint_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -18360,6 +18366,328 @@ def _bill_mimo_v2_flash_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+# 0.550: official RecursiveSI Flint. The one catalog row stays outside
+# the front 60. Two dense SwiGLU layers plus 47 MoE layers with one
+# ungated shared expert need dense_silu_product,
+# routed_shared_one_silu_product, and shared_one_silu_product. The
+# shared width is 1024, not the expert width 512. There is no group
+# routing. ir.py dispatches by ffn.kind, so every main layer stores
+# the tuple. There is no MTP and no FP8 twin.
+_FLINT_ID = "flint"
+_FLINT_IDS = frozenset({_FLINT_ID})
+_FLINT_RULES = (_RULE_DENSE, _RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_FLINT_H = 2048
+_FLINT_DEPTH = 49
+_FLINT_DENSE_N = 2
+_FLINT_INNER = 6144
+_FLINT_DE = 512
+_FLINT_DSH = 1024
+_FLINT_EXP = 256
+_FLINT_TOPK = 6
+_FLINT_HEADS = 32
+_FLINT_KV = 4
+_FLINT_HD = 128
+_FLINT_WIN = 513
+_FLINT_VOCAB = 150144
+_FLINT_CTX = 262144
+_FLINT_MLP_ONLY = (0, 1)
+_FLINT_LAYER_TYPES = (
+    "full_attention", "full_attention", "sliding_attention",
+    "sliding_attention", "sliding_attention", "full_attention",
+    "sliding_attention", "sliding_attention", "sliding_attention",
+    "full_attention", "sliding_attention", "sliding_attention",
+    "sliding_attention", "full_attention", "sliding_attention",
+    "sliding_attention", "sliding_attention", "full_attention",
+    "sliding_attention", "sliding_attention", "sliding_attention",
+    "full_attention", "sliding_attention", "sliding_attention",
+    "sliding_attention", "full_attention", "sliding_attention",
+    "sliding_attention", "sliding_attention", "full_attention",
+    "sliding_attention", "sliding_attention", "sliding_attention",
+    "full_attention", "sliding_attention", "sliding_attention",
+    "sliding_attention", "full_attention", "sliding_attention",
+    "sliding_attention", "sliding_attention", "full_attention",
+    "sliding_attention", "sliding_attention", "sliding_attention",
+    "full_attention", "sliding_attention", "sliding_attention",
+    "full_attention",
+)
+_FLINT_NO_ROPE = (
+    0, 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 48,
+)
+_FLINT_FULL = frozenset(_FLINT_NO_ROPE)
+_FLINT_EOS = (150001, 150003, 150005, 150018)
+_FLINT_KEYS = frozenset({
+    "architectures", "attention_bias", "attention_dropout", "bos_token_id",
+    "decoder_sparse_step", "eos_token_id", "head_dim", "hidden_act",
+    "hidden_size", "initializer_range", "intermediate_size", "layer_types",
+    "max_position_embeddings", "mlp_only_layers", "model_type",
+    "moe_intermediate_size", "no_rope_layer_indices", "norm_topk_prob",
+    "num_attention_heads", "num_experts", "num_experts_per_tok",
+    "num_hidden_layers", "num_key_value_heads", "output_router_logits",
+    "pad_token_id", "rms_norm_eps", "rope_theta", "router_aux_loss_coef",
+    "router_score_function", "shared_expert_intermediate_size",
+    "sliding_window", "softmax_type", "tie_word_embeddings", "torch_dtype",
+    "transformers_version", "use_cache", "use_sliding_window", "vocab_size",
+})
+_FLINT_MISC = 2 * _FLINT_H + 2 * _FLINT_HD + _FLINT_HEADS
+
+
+def _flint_int(value: object, want: int) -> bool:
+    return type(value) is int and value == want
+
+
+def _flint_seq_eq(got: object, want: tuple) -> bool:
+    if not isinstance(got, (list, tuple)) or len(got) != len(want):
+        return False
+    for item, expect in zip(got, want):
+        if type(item) is not type(expect) or item != expect:
+            return False
+    return True
+
+
+def _flint_release_config(model_id: str, c: dict) -> None:
+    """Refuse a FlintForCausalLM release that is not the published row.
+
+    The dense prefix is mlp_only_layers [0, 1], not first_k_dense_replace.
+    decoder_sparse_step is 1. The shared expert is one SwiGLU of width
+    shared_expert_intermediate_size. There is no shared_expert_gate and
+    no group routing.
+    """
+    tag = "flint"
+    if model_id not in _FLINT_IDS:
+        raise ValueError(f"{tag} id is not the published row")
+    if c.get("model_type") != "flint":
+        raise ValueError(f"{tag} model_type is not flint")
+    if c.get("architectures") != ["FlintForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not FlintForCausalLM")
+    if c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any("swiglu" in k or "clamp" in k for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if (not _flint_seq_eq(c.get("mlp_only_layers"), _FLINT_MLP_ONLY)
+            or not _flint_int(c.get("decoder_sparse_step"), 1)
+            or "first_k_dense_replace" in c or "moe_layer_freq" in c
+            or "mlp_layer_types" in c or "moe_layers_enum" in c):
+        raise ValueError(f"{tag} dense layer is not the published row")
+    for key in ("torch_dtype", "dtype"):
+        if key in c and c[key] != "bfloat16":
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    if not (
+            _flint_int(c.get("hidden_size"), _FLINT_H)
+            and _flint_int(c.get("intermediate_size"), _FLINT_INNER)
+            and _flint_int(c.get("moe_intermediate_size"), _FLINT_DE)
+            and _flint_int(c.get("num_experts"), _FLINT_EXP)
+            and _flint_int(c.get("num_experts_per_tok"), _FLINT_TOPK)
+            and _flint_int(c.get("num_hidden_layers"), _FLINT_DEPTH)
+            and _flint_int(c.get("vocab_size"), _FLINT_VOCAB)
+            and _flint_int(c.get("max_position_embeddings"), _FLINT_CTX)):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if (not _flint_int(c.get("shared_expert_intermediate_size"), _FLINT_DSH)
+            or any(k in c for k in (
+                "n_shared_experts", "num_shared_experts",
+                "moe_num_shared_experts",
+                "moe_shared_expert_intermediate_size", "n_routed_experts",
+                "num_local_experts", "shared_expert_gate"))):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if (any(k in c for k in ("n_group", "topk_group", "scoring_func",
+                             "score_function", "topk_method"))
+            or c.get("router_score_function") != "sigmoid"
+            or c.get("norm_topk_prob") is not True
+            or c.get("output_router_logits") is not False):
+        raise ValueError(f"{tag} router is not the published row")
+    drop = c.get("attention_dropout")
+    theta = c.get("rope_theta")
+    if (not _flint_int(c.get("num_attention_heads"), _FLINT_HEADS)
+            or not _flint_int(c.get("num_key_value_heads"), _FLINT_KV)
+            or not _flint_int(c.get("head_dim"), _FLINT_HD)
+            or not _flint_int(c.get("sliding_window"), _FLINT_WIN)
+            or not _flint_seq_eq(c.get("layer_types"), _FLINT_LAYER_TYPES)
+            or not _flint_seq_eq(c.get("no_rope_layer_indices"), _FLINT_NO_ROPE)
+            or type(drop) is not float or drop != 0.0
+            or type(theta) is not float or theta != 10000.0
+            or c.get("attention_bias") is not False
+            or c.get("use_sliding_window") is not True
+            or c.get("softmax_type") != "learnable"
+            or "rope_scaling" in c):
+        raise ValueError(f"{tag} attention is not the published row")
+    if "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if any(k in c for k in (
+            "num_nextn_predict_layers", "num_mtp_layers",
+            "mtp_num_hidden_layers")):
+        raise ValueError(f"{tag} mtp is not the published row")
+    eps = c.get("rms_norm_eps")
+    init = c.get("initializer_range")
+    aux = c.get("router_aux_loss_coef")
+    if (set(c) != _FLINT_KEYS
+            or type(eps) is not float or eps != 1e-6
+            or type(init) is not float or init != 0.02
+            or type(aux) is not float or aux != 0.0005
+            or not _flint_int(c.get("bos_token_id"), 150000)
+            or not _flint_int(c.get("pad_token_id"), 150001)
+            or not _flint_seq_eq(c.get("eos_token_id"), _FLINT_EOS)
+            or c.get("tie_word_embeddings") is not False
+            or c.get("use_cache") is not True
+            or c.get("transformers_version") != "5.12.1"):
+        raise ValueError(f"{tag} config is not the published row")
+
+
+def _flint_attn_ok(layer: Layer, full: bool) -> bool:
+    core = layer.core
+    window = None if full else _FLINT_WIN
+    if (core is None or core.kind != "gqa" or core.lin
+            or core.n_q != _FLINT_HEADS or core.n_kv != _FLINT_KV
+            or core.qk_dim != _FLINT_HD or core.v_dim != _FLINT_HD
+            or core.window != window or core.rope_dim
+            or core.kv_lora or core.out_gate_fn or not core.qk_norm
+            or core.causal is not True or not core.sink
+            or core.v_experts or core.idx_heads or core.topk is not None
+            or core.no_rope):
+        return False
+    if [ln.name for ln in layer.attn_linears] != ["q", "k", "v", "o"]:
+        return False
+    q, k, v, o = layer.attn_linears
+    q_n = _FLINT_HEADS * _FLINT_HD
+    kv_n = _FLINT_KV * _FLINT_HD
+    return (
+        q.k == _FLINT_H and q.n == q_n and q.split == "col" and q.role == ""
+        and k.k == _FLINT_H and k.n == kv_n and k.split == "head"
+        and k.unit == _FLINT_HD and k.role == ""
+        and v.k == _FLINT_H and v.n == kv_n and v.split == "head"
+        and v.unit == _FLINT_HD and v.role == ""
+        and o.k == q_n and o.n == _FLINT_H and o.split == "row" and o.role == ""
+    )
+
+
+def _flint_dense_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "dense" or not ffn.gated or ffn.d_ff != _FLINT_INNER
+            or ffn.n_experts or ffn.top_k or ffn.d_expert or ffn.n_shared
+            or ffn.d_shared or ffn.latent or ffn.n_experts_b or ffn.d_expert_b
+            or ffn.zero_experts or ffn.groups or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+        return False
+    up, down = layer.ffn_linears
+    return (
+        up.k == _FLINT_H and up.n == 2 * _FLINT_INNER
+        and up.split == "col" and up.role == ""
+        and down.k == _FLINT_INNER and down.n == _FLINT_H
+        and down.split == "row" and down.role == ""
+        and layer.misc_params == _FLINT_MISC
+    )
+
+
+def _flint_moe_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "moe" or not ffn.gated or ffn.d_ff
+            or ffn.n_experts != _FLINT_EXP or ffn.top_k != _FLINT_TOPK
+            or ffn.d_expert != _FLINT_DE or ffn.n_shared != 1
+            or ffn.d_shared != _FLINT_DSH or ffn.latent or ffn.n_experts_b
+            or ffn.d_expert_b or ffn.zero_experts or ffn.groups
+            or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != [
+            "router", "shared_gate_up", "shared_down"]:
+        return False
+    router, shared_up, shared_down = layer.ffn_linears
+    return (
+        router.k == _FLINT_H and router.n == _FLINT_EXP
+        and router.split == "rep" and router.role == ""
+        and router.groups == 1 and router.rows == "tok"
+        and shared_up.k == _FLINT_H and shared_up.n == 2 * _FLINT_DSH
+        and shared_up.split == "col" and shared_up.role == ""
+        and shared_down.k == _FLINT_DSH and shared_down.n == _FLINT_H
+        and shared_down.split == "row" and shared_down.role == ""
+        and layer.misc_params == _FLINT_MISC
+    )
+
+
+def _bill_flint_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.550: bill published FlintForCausalLM silu(gate)*up on the main stack.
+
+    Dense MLP, routed experts, and the one shared expert are
+    down(silu(gate) * up). hidden_act is silu. There is no
+    shared_expert_gate and no group routing, so the routed rule is
+    routed_shared_one_silu_product. routed_plain_silu_product fails
+    because n_shared is 1. The shared width is 1024. Dense SiLU stays
+    act. Routed SiLU stays expert_act and moves before expert.down.
+    Shared SiLU stays unbilled. Each billed site inserts mlp_mul.
+    mlp_mul a_fmt follows act_fmt. expert_act stays bf16.
+
+    Width is 2 * 6144 + 47 * (6 * 512 + 1024) = 204,800 elements per
+    token. Every main layer stores the three-rule tuple. ir.py bills
+    the dense rule only when ffn.kind is dense and the two MoE rules
+    only when ffn.kind is moe. There is no MTP. vec_kind stays empty.
+    product_rule stays empty. The row stays outside the front 60.
+    Weights and activations are bf16.
+    """
+    _flint_release_config(spec.id, c)
+    fm = dict(spec.formats)
+    if spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16":
+        raise ValueError("flint activation is not bf16")
+    if any(spec.fmt(role).fmt != "bf16" for role in (
+            "attn", "embed", "expert", "lm_head", "mlp", "router",
+            "shared_expert")):
+        raise ValueError("flint activation is not bf16")
+    if any(key in fm for key in (
+            "act_expert", "act_mlp", "act_attn", "expert_bf16", "mlp_bf16",
+            "act_expert_bf16", "act_mlp_bf16")):
+        raise ValueError("flint gemm activation does not match act_fmt")
+    if (spec.vec_kind or spec.hidden != _FLINT_H
+            or spec.n_layers != _FLINT_DEPTH
+            or len(spec.layers) != _FLINT_DEPTH or spec.max_ctx != _FLINT_CTX
+            or spec.vocab != _FLINT_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None or spec.lookup_params != 0
+            or spec.final_norm_params is not None or spec.ngram_dim != 0
+            or spec.draft != "" or spec.draft_dflash2):
+        raise ValueError("flint id is not the published row")
+    if spec.mtp_layers or spec.mtp_eh_params or spec.mtp_eh_role:
+        raise ValueError("flint mtp is not the published row")
+    if any(layer.ffn.expert_role or any(
+            ln.role for ln in (*layer.ffn_linears, *layer.attn_linears))
+           for layer in spec.layers):
+        raise ValueError("flint gemm activation does not match act_fmt")
+    out: list[Layer] = []
+    n_moe = 0
+    n_dense = 0
+    for i, layer in enumerate(spec.layers):
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError("flint vec_kind is already set")
+        if not _flint_attn_ok(layer, i in _FLINT_FULL):
+            raise ValueError("flint attention is not the published row")
+        if i < _FLINT_DENSE_N:
+            n_dense += 1
+            if not _flint_dense_ok(layer):
+                raise ValueError("flint dense mlp is not swiglu")
+        else:
+            n_moe += 1
+            if not _flint_moe_ok(layer):
+                raise ValueError("flint expert is not swiglu")
+        out.append(replace(layer, product_rules=_FLINT_RULES))
+    if n_dense != _FLINT_DENSE_N or n_moe != _FLINT_DEPTH - _FLINT_DENSE_N:
+        raise ValueError("flint geometry is not the published row")
+    note = (
+        "0.550: flint is down(silu(gate) * up) on the dense SwiGLU, the "
+        "routed experts, and the one shared expert. hidden_act is silu. "
+        "There is no shared_expert_gate and no group routing, so the "
+        "routed rule is routed_shared_one_silu_product. "
+        "routed_plain_silu_product fails because n_shared is 1. The "
+        "shared width is 1024. Dense SiLU stays act. Routed SiLU stays "
+        "expert_act. Shared SiLU stays unbilled. Each billed site inserts "
+        "mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act stays bf16. "
+        "Weights and activations are bf16. Router weights stay bf16. "
+        "vec_kind stays empty. product_rule stays empty. product_rules "
+        "is dense_silu_product, routed_shared_one_silu_product, and "
+        "shared_one_silu_product on every main layer. ir.py bills the "
+        "dense rule on dense layers and the two MoE rules on MoE layers. "
+        "There is no MTP. The row stays outside the front 60. There is "
+        "no FP8 twin."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -18539,6 +18867,10 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # builder reads moe_layer_freq or treats a shared expert as present.
     if model_id in _MIMO_V2_FLASH_IDS:
         _mimo_v2_flash_release_config(model_id, c)
+    # 0.550: refuse a perturbed FlintForCausalLM release before the
+    # builder reads mlp_only_layers or adds a shared_expert_gate.
+    if model_id in _FLINT_IDS:
+        _flint_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):
