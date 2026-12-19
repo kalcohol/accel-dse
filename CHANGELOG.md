@@ -6,6 +6,21 @@
 
 
 
+## [0.543.0] — 2026-12-19
+
+### 量化与精度权衡洞察
+
+新增 `accel_dse/core/quant_insight.py`。`insight_quant` 的每个精度预设、每个低精度算力倍率和每个 KV 精度 / 上下文点都是真实 `evaluate()`（decode 与 prefill 各一次），不拟合，也不用另外的解析模型。引擎没有名为 `fp4` 的格式，`W4A4-FP4` 使用 `nvfp4`；请求里的 `fp4` 当作 `nvfp4`。
+
+- `baseline` 按场景当前的 `weight_dtype`、`act_dtype`、`kv_dtype` 评估，记录 TTFT、TPOT、decode tok/s、HBM GB、OOM 和 limiting factor。
+- `precision_sweep` 默认评估 `BF16`（`bf16`/`bf16`/`bf16`）、`W8A8-FP8`、`W8A8-INT8`、`W8A16`（`int8`/`bf16`/`bf16`）、`W4A16`（`int4`/`bf16`/`bf16`）、`W4A8-FP8`（`int4`/`fp8`/`fp8`）、`W4A4-FP4`（`nvfp4`/`nvfp4`/`nvfp4`）。每个预设给出是否可行 / OOM、TTFT、TPOT、decode tok/s、权重 + KV + 总 HBM、相对 baseline 的加速和 HBM 节省，以及瓶颈。dtype 通过 `formats_override` 写入权重角色、`act` 和 `kv`。
+- `compute_ratio_sweep` 默认在 `W8A8-FP8` 上把芯片已有的低精度 MAC 倍率乘以 1.0、1.5、2.0、3.0、4.0，用来看额外低精度 TOPS 何时还能降低 TTFT / TPOT，何时被 HBM 带宽或反量化卡住。
+- `kv_precision_sweep` 默认扫 `bf16`、`fp8`、`int8`，上下文 4K、16K、32K、64K、128K（并加入场景 ctx），给出容量解锁（bf16 放不下而量化 KV 放得下）以及相对 bf16 的 decode 加速和 HBM。
+- `summary` 只根据上述扫频给出：可行预设里 decode tok/s 最高的精度、HBM 最低的可行精度、低精度算力放大是 compute-bound 还是 memory-bound，以及量化 KV 开始解锁容量或超过阈值加速的上下文。`energy_j_per_tok` 只在 `evaluate()` 自己带回焦耳数时给出，否则为 null。
+- `POST /api/insight_quant` 与 CLI `insight-quant`。未知字段、非法 dtype、非法扫频值返回 HTTP 400，而不是 500。静态构建把该接口放进慢车道，挨着 `/api/insight_sla`。已有 `/api/eval`、`/api/insight_sla`、`/api/insight_kv` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 31。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.542.0] — 2026-12-19
 
 ### Step `Step3p5ForCausalLM` 按三条已有规则入账
