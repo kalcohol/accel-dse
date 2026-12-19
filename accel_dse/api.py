@@ -164,6 +164,10 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_pd": {"total_chips", "total_instances", "pd_ratios", "prefill_shares",
                               "kv_bw_gbps_list", "kv_bw_gbps", "prompt_lens", "io_ratios",
                               "prompt_len", "S_in", "output_len", "S_out", "batch_size"},
+               "insight_sram": {"sram_scales", "sram_mib_list", "sram_mb_list", "bw_scales",
+                                "sram_bw_scales", "batches", "batch_sizes", "seq_lens",
+                                "prompt_lens", "ctx_points", "batch_size", "prompt_len",
+                                "seq_len", "gen_len", "output_len"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2001,6 +2005,65 @@ def api_insight_pd(body: dict) -> dict:
             prompt_lens=prompts, io_ratios=ios, prompt_len=plen, S_in=s_in,
             output_len=olen, S_out=s_out, batch_size=bsz, energy_table=table),
                 "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_sram(body: dict) -> dict:
+    """0.555: on-chip SRAM capacity, port bandwidth and dataflow hierarchy (core/sram_insight.compute_sram_insight)."""
+    from .core.sram_insight import DEFAULT_MODEL, compute_sram_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_sram")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    scales = body.get("sram_scales")
+    if scales is not None and (not isinstance(scales, list) or not scales or len(scales) > 64
+                               or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in scales)):
+        raise ApiError("sram_scales must be a list of 1 to 64 numbers")
+    mibs = body.get("sram_mib_list")
+    mbs = body.get("sram_mb_list")
+    for name, raw in (("sram_mib_list", mibs), ("sram_mb_list", mbs)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 numbers")
+    bws = body.get("bw_scales")
+    sbw = body.get("sram_bw_scales")
+    for name, raw in (("bw_scales", bws), ("sram_bw_scales", sbw)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 numbers")
+    batches = body.get("batches")
+    bsizes = body.get("batch_sizes")
+    for name, raw in (("batches", batches), ("batch_sizes", bsizes)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 integers")
+    seqs = body.get("seq_lens")
+    prompts = body.get("prompt_lens")
+    ctxs = body.get("ctx_points")
+    for name, raw in (("seq_lens", seqs), ("prompt_lens", prompts), ("ctx_points", ctxs)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 integers")
+    for name, raw in (("batch_size", body.get("batch_size")), ("prompt_len", body.get("prompt_len")),
+                      ("seq_len", body.get("seq_len")), ("gen_len", body.get("gen_len")),
+                      ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= SERVING_MAX):
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    try:
+        return {**compute_sram_insight(
+            scn, sram_scales=scales, sram_mib_list=mibs, sram_mb_list=mbs,
+            bw_scales=bws, sram_bw_scales=sbw, batches=batches, batch_sizes=bsizes,
+            seq_lens=seqs, prompt_lens=prompts, ctx_points=ctxs,
+            batch_size=body.get("batch_size"), prompt_len=body.get("prompt_len"),
+            seq_len=body.get("seq_len"), gen_len=body.get("gen_len"),
+            output_len=body.get("output_len")), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 
