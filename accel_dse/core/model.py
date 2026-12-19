@@ -14028,9 +14028,10 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
     Every row except the 0.532 ERNIE-4.5 21B rows leaves ``vec_kind``
     empty. Those three rows keep ``carbon_llama`` from 0.458 so the fp32
     RMSNorm stays, and the tuple selects the product sites.     The 0.534
-    LongCat-Flash rows, the 0.538 LongcatCausalLM rows, and the 0.540
-    BeamForCausalLM rows also leave ``vec_kind`` empty. The predicate
-    dispatcher is not extended. No new vec_kind and no new swiglu tagger.
+    LongCat-Flash rows, the 0.538 LongcatCausalLM rows, the 0.540
+    BeamForCausalLM rows, and the 0.542 Step3p5ForCausalLM row also
+    leave ``vec_kind`` empty. The predicate dispatcher is not extended.
+    No new vec_kind and no new swiglu tagger.
     """
     rules = _UNBOUND_MULTI_PRODUCT_RULES.get(spec.id)
     if rules is None:
@@ -14098,6 +14099,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "beam multi product rules are not dense and routed gated silu")
         return _bill_beam_product(spec, c)
+    if spec.id in _STEP3P5_IDS:
+        if rules != _STEP3P5_RULES:
+            raise RuntimeError(
+                "step3p5 multi product rules are not dense routed and shared silu")
+        return _bill_step3p5_product(spec, c)
     raise RuntimeError(f"{spec.id} unbound multi product rule has no checker")
 
 
@@ -17234,6 +17240,384 @@ def _bill_beam_product(spec: ModelSpec, c: dict) -> ModelSpec:
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
 
+# 0.542: official StepFun Step-3.5-Flash. The one catalog row stays
+# outside the front 60. Three dense SwiGLU layers plus 42 MoE layers
+# with one ungated shared expert need dense_silu_product,
+# routed_shared_one_silu_product, and shared_one_silu_product. There is
+# no group routing. ir.py dispatches by ffn.kind, so every main layer
+# stores the tuple. MTP stays untagged. There is no FP8 twin.
+_STEP3P5_ID = "step-3.5-flash"
+_STEP3P5_IDS = frozenset({_STEP3P5_ID})
+_STEP3P5_RULES = (_RULE_DENSE, _RULE_ROUTED_SHARED_ONE, _RULE_SHARED_ONE)
+_STEP3P5_H = 4096
+_STEP3P5_DEPTH = 45
+_STEP3P5_DENSE_N = 3
+_STEP3P5_INNER = 11264
+_STEP3P5_DE = 1280
+_STEP3P5_EXP = 288
+_STEP3P5_TOPK = 8
+_STEP3P5_MTP = 3
+_STEP3P5_HEADS = 64
+_STEP3P5_SWA_HEADS = 96
+_STEP3P5_KV = 8
+_STEP3P5_HD = 128
+_STEP3P5_WIN = 512
+_STEP3P5_VOCAB = 128896
+_STEP3P5_CTX = 262144
+_STEP3P5_MOE_ENUM = (
+    "3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,"
+    "28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44"
+)
+_STEP3P5_AUTO = {
+    "AutoConfig": "configuration_step3p5.Step3p5Config",
+    "AutoModelForCausalLM": "modeling_step3p5.Step3p5ForCausalLM",
+}
+_STEP3P5_OTHER = {
+    "attention_type": "sliding_attention",
+    "head_dim": 128,
+    "num_attention_groups": 8,
+    "num_attention_heads": 96,
+    "true_head_dim": 128,
+}
+_STEP3P5_ROPE = {
+    "factor": 2.0,
+    "high_freq_factor": 32.0,
+    "low_freq_factor": 1.0,
+    "original_max_position_embeddings": 131072,
+    "rope_type": "llama3",
+}
+_STEP3P5_KEYS = frozenset({
+    "architectures", "att_impl_type", "attention_other_setting", "auto_map",
+    "bos_token_id", "eos_token_id", "head_dim", "hidden_size",
+    "intermediate_size", "layer_types", "max_position_embeddings",
+    "max_seq_len", "model_type", "moe_every_n_layer", "moe_intermediate_size",
+    "moe_layer_offset", "moe_layers_enum", "moe_num_experts",
+    "moe_router_activation", "moe_router_scaling_factor", "moe_top_k",
+    "need_fp32_gate", "norm_expert_weight", "num_attention_groups",
+    "num_attention_heads", "num_hidden_layers", "num_nextn_predict_layers",
+    "partial_rotary_factors", "rope_scaling", "rope_theta", "share_expert_dim",
+    "sink", "sliding_window", "swiglu_limits", "swiglu_limits_shared",
+    "tie_word_embeddings", "torch_dtype", "use_head_wise_attn_gate", "use_moe",
+    "use_moe_router_bias", "use_qk_norm", "use_rope_layers", "vocab_size",
+    "yarn_only_types", "zero_centered",
+})
+_STEP3P5_DENSE_MISC = 2 * _STEP3P5_HD + 2 * _STEP3P5_H
+_STEP3P5_MOE_MISC = _STEP3P5_DENSE_MISC + _STEP3P5_EXP
+_STEP3P5_MTP_MISC = 2 * _STEP3P5_HD + 5 * _STEP3P5_H
+
+
+def _step3p5_layer_types() -> tuple[str, ...]:
+    return tuple(
+        "full_attention" if i % 4 == 0 else "sliding_attention" for i in range(48))
+
+
+def _step3p5_partial() -> tuple[float, ...]:
+    return tuple(0.5 if i % 4 == 0 else 1.0 for i in range(48))
+
+
+def _step3p5_theta() -> tuple[float, ...]:
+    return tuple(5000000.0 if i % 4 == 0 else 10000.0 for i in range(48))
+
+
+def _step3p5_swiglu() -> tuple[float | int, ...]:
+    vals: list[float | int] = [0.0] * 48
+    vals[43] = 7
+    vals[44] = 7
+    return tuple(vals)
+
+
+def _step3p5_swiglu_shared() -> tuple[float | int, ...]:
+    vals: list[float | int] = [0.0] * 48
+    vals[44] = 16
+    return tuple(vals)
+
+
+_STEP3P5_LAYER_TYPES = _step3p5_layer_types()
+_STEP3P5_PARTIAL = _step3p5_partial()
+_STEP3P5_THETA = _step3p5_theta()
+_STEP3P5_SWIGLU = _step3p5_swiglu()
+_STEP3P5_SWIGLU_SHARED = _step3p5_swiglu_shared()
+_STEP3P5_FULL = frozenset(
+    i for i, kind in enumerate(_STEP3P5_LAYER_TYPES[:_STEP3P5_DEPTH])
+    if kind == "full_attention")
+
+
+def _step3p5_int(value: object, want: int) -> bool:
+    return type(value) is int and value == want
+
+
+def _step3p5_seq_eq(got: object, want: tuple) -> bool:
+    if not isinstance(got, (list, tuple)) or len(got) != len(want):
+        return False
+    for item, expect in zip(got, want):
+        if type(item) is not type(expect) or item != expect:
+            return False
+    return True
+
+
+def _step3p5_release_config(model_id: str, c: dict) -> None:
+    """Refuse a Step3p5ForCausalLM release that is not the published row.
+
+    The dense prefix is ``moe_layers_enum``, not ``first_k_dense_replace``.
+    The published JSON omits ``hidden_act``. The class hard-codes silu.
+    ``swiglu_limits`` are pinned and stay unbilled.
+    """
+    tag = "step3p5"
+    if model_id not in _STEP3P5_IDS:
+        raise ValueError(f"{tag} id is not the published row")
+    if c.get("model_type") != "step3p5":
+        raise ValueError(f"{tag} model_type is not step3p5")
+    if c.get("architectures") != ["Step3p5ForCausalLM"]:
+        raise ValueError(f"{tag} architecture is not Step3p5ForCausalLM")
+    if "hidden_act" in c and c.get("hidden_act") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if "first_k_dense_replace" in c or c.get("moe_layers_enum") != _STEP3P5_MOE_ENUM:
+        raise ValueError(f"{tag} dense_replace is not the published row")
+    if (not _step3p5_int(c.get("moe_every_n_layer"), 1)
+            or not _step3p5_int(c.get("moe_layer_offset"), 0)
+            or c.get("use_moe") is not True):
+        raise ValueError(f"{tag} dense_replace is not the published row")
+    for key in ("torch_dtype", "dtype"):
+        if key in c and c[key] != "bfloat16":
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    if not (
+            _step3p5_int(c.get("hidden_size"), _STEP3P5_H)
+            and _step3p5_int(c.get("intermediate_size"), _STEP3P5_INNER)
+            and _step3p5_int(c.get("moe_intermediate_size"), _STEP3P5_DE)
+            and _step3p5_int(c.get("moe_num_experts"), _STEP3P5_EXP)
+            and _step3p5_int(c.get("moe_top_k"), _STEP3P5_TOPK)
+            and _step3p5_int(c.get("num_hidden_layers"), _STEP3P5_DEPTH)
+            and _step3p5_int(c.get("vocab_size"), _STEP3P5_VOCAB)
+            and _step3p5_int(c.get("max_position_embeddings"), _STEP3P5_CTX)
+            and _step3p5_int(c.get("max_seq_len"), _STEP3P5_CTX)):
+        raise ValueError(f"{tag} geometry is not the published row")
+    if not _step3p5_int(c.get("share_expert_dim"), _STEP3P5_DE):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if any(key in c for key in (
+            "num_shared_experts", "n_shared_experts", "moe_num_shared_experts",
+            "shared_expert_intermediate_size", "n_group", "topk_group")):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    other = c.get("attention_other_setting")
+    if (not _step3p5_int(c.get("num_attention_heads"), _STEP3P5_HEADS)
+            or not _step3p5_int(c.get("num_attention_groups"), _STEP3P5_KV)
+            or not _step3p5_int(c.get("head_dim"), _STEP3P5_HD)
+            or not _step3p5_int(c.get("sliding_window"), _STEP3P5_WIN)
+            or not _step3p5_seq_eq(c.get("layer_types"), _STEP3P5_LAYER_TYPES)
+            or not _step3p5_seq_eq(c.get("partial_rotary_factors"), _STEP3P5_PARTIAL)
+            or not _step3p5_seq_eq(c.get("rope_theta"), _STEP3P5_THETA)
+            or other != _STEP3P5_OTHER
+            or c.get("rope_scaling") != _STEP3P5_ROPE
+            or c.get("use_rope_layers") != []
+            or c.get("yarn_only_types") != ["full_attention"]
+            or c.get("use_qk_norm") is not True
+            or c.get("use_head_wise_attn_gate") is not True
+            or c.get("att_impl_type") != "GQA"
+            or c.get("sink") is not False):
+        raise ValueError(f"{tag} attention is not the published row")
+    scale = c.get("moe_router_scaling_factor")
+    if (c.get("moe_router_activation") != "sigmoid"
+            or c.get("use_moe_router_bias") is not True
+            or c.get("need_fp32_gate") is not True
+            or c.get("norm_expert_weight") is not True
+            or type(scale) is not float or scale != 3.0):
+        raise ValueError(f"{tag} router is not the published row")
+    if (not _step3p5_seq_eq(c.get("swiglu_limits"), _STEP3P5_SWIGLU)
+            or not _step3p5_seq_eq(
+                c.get("swiglu_limits_shared"), _STEP3P5_SWIGLU_SHARED)):
+        raise ValueError(f"{tag} swiglu_limit is not the published row")
+    if "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if not _step3p5_int(c.get("num_nextn_predict_layers"), _STEP3P5_MTP):
+        raise ValueError(f"{tag} mtp is not three layers")
+    if (set(c) != _STEP3P5_KEYS
+            or c.get("auto_map") != _STEP3P5_AUTO
+            or c.get("tie_word_embeddings") is not False
+            or c.get("zero_centered") is not True
+            or not _step3p5_int(c.get("bos_token_id"), 0)
+            or c.get("eos_token_id") != [1, 2, 128007]):
+        raise ValueError(f"{tag} config is not the published row")
+    if "hidden_act" in c:
+        raise ValueError(f"{tag} config is not the published row")
+
+
+def _step3p5_attn_ok(layer: Layer, full: bool) -> bool:
+    heads = _STEP3P5_HEADS if full else _STEP3P5_SWA_HEADS
+    window = None if full else _STEP3P5_WIN
+    rope = 64 if full else 128
+    core = layer.core
+    if (core is None or core.kind != "gqa" or core.n_q != heads
+            or core.n_kv != _STEP3P5_KV or core.qk_dim != _STEP3P5_HD
+            or core.v_dim != _STEP3P5_HD or core.window != window
+            or core.kv_lora or core.rope_dim != rope or core.out_gate_fn
+            or core.topk is not None or core.idx_heads or not core.qk_norm
+            or core.no_rope or core.sink):
+        return False
+    if [ln.name for ln in layer.attn_linears] != ["q", "k", "v", "o", "g_head"]:
+        return False
+    q, k, v, o, gate = layer.attn_linears
+    q_n = heads * _STEP3P5_HD
+    kv_n = _STEP3P5_KV * _STEP3P5_HD
+    return (
+        q.k == _STEP3P5_H and q.n == q_n and q.split == "col" and q.role == ""
+        and k.k == _STEP3P5_H and k.n == kv_n and k.split == "head"
+        and k.unit == _STEP3P5_HD and k.role == ""
+        and v.k == _STEP3P5_H and v.n == kv_n and v.split == "head"
+        and v.unit == _STEP3P5_HD and v.role == ""
+        and o.k == q_n and o.n == _STEP3P5_H and o.split == "row" and o.role == ""
+        and gate.k == _STEP3P5_H and gate.n == heads and gate.split == "col"
+        and gate.role == ""
+    )
+
+
+def _step3p5_dense_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "dense" or not ffn.gated or ffn.d_ff != _STEP3P5_INNER
+            or ffn.n_experts or ffn.top_k or ffn.d_expert or ffn.n_shared
+            or ffn.d_shared or ffn.latent or ffn.groups or ffn.zero_experts
+            or ffn.n_experts_b or ffn.d_expert_b or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+        return False
+    up, down = layer.ffn_linears
+    return (
+        up.k == _STEP3P5_H and up.n == 2 * _STEP3P5_INNER and up.split == "col"
+        and up.role == ""
+        and down.k == _STEP3P5_INNER and down.n == _STEP3P5_H
+        and down.split == "row" and down.role == ""
+        and layer.misc_params == _STEP3P5_DENSE_MISC
+    )
+
+
+def _step3p5_moe_ok(layer: Layer) -> bool:
+    ffn = layer.ffn
+    if (ffn.kind != "moe" or not ffn.gated or ffn.d_ff
+            or ffn.n_experts != _STEP3P5_EXP or ffn.top_k != _STEP3P5_TOPK
+            or ffn.d_expert != _STEP3P5_DE or ffn.n_shared != 1
+            or ffn.d_shared != _STEP3P5_DE or ffn.latent or ffn.groups
+            or ffn.zero_experts or ffn.n_experts_b or ffn.d_expert_b
+            or ffn.expert_role):
+        return False
+    if [ln.name for ln in layer.ffn_linears] != [
+            "router", "shared_gate_up", "shared_down"]:
+        return False
+    router, shared_up, shared_down = layer.ffn_linears
+    return (
+        router.k == _STEP3P5_H and router.n == _STEP3P5_EXP
+        and router.split == "rep" and router.role == ""
+        and router.groups == 1 and router.rows == "tok"
+        and shared_up.k == _STEP3P5_H and shared_up.n == 2 * _STEP3P5_DE
+        and shared_up.split == "col" and shared_up.role == ""
+        and shared_down.k == _STEP3P5_DE and shared_down.n == _STEP3P5_H
+        and shared_down.split == "row" and shared_down.role == ""
+        and layer.misc_params == _STEP3P5_MOE_MISC
+    )
+
+
+def _bill_step3p5_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.542: bill published Step3p5ForCausalLM silu(gate)*up on the main stack.
+
+    Dense MLP, routed experts, and the one shared expert are
+    down(silu(gate) * up). The published JSON omits hidden_act. The class
+    hard-codes silu. There is no shared_expert_gate and no group routing,
+    so the routed rule is routed_shared_one_silu_product.
+    routed_plain_silu_product fails because n_shared is 1. Dense SiLU
+    stays act. Routed SiLU stays expert_act and moves before expert.down.
+    Shared SiLU stays unbilled. Each billed site inserts mlp_mul.
+    mlp_mul a_fmt follows act_fmt. expert_act stays bf16.
+
+    Width is 3 * 11264 + 42 * (8 + 1) * 1280 = 517,632 elements per
+    token. Every main layer stores the three-rule tuple. ir.py bills the
+    dense rule only when ffn.kind is dense and the two MoE rules only
+    when ffn.kind is moe. Three MTP layers are dense SwiGLU and stay
+    untagged. vec_kind stays empty. product_rule stays empty. The row
+    stays outside the front 60. Weights and activations are bf16.
+    swiglu_limits stay unbilled.
+    """
+    _step3p5_release_config(spec.id, c)
+    fm = dict(spec.formats)
+    if spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16":
+        raise ValueError("step3p5 activation is not bf16")
+    if any(spec.fmt(role).fmt != "bf16" for role in (
+            "attn", "embed", "expert", "lm_head", "mlp", "mtp", "router",
+            "shared_expert")):
+        raise ValueError("step3p5 activation is not bf16")
+    if any(key in fm for key in (
+            "act_expert", "act_mlp", "act_attn", "expert_bf16", "mlp_bf16",
+            "act_expert_bf16", "act_mlp_bf16")):
+        raise ValueError("step3p5 gemm activation does not match act_fmt")
+    if (spec.vec_kind or spec.hidden != _STEP3P5_H
+            or spec.n_layers != _STEP3P5_DEPTH
+            or len(spec.layers) != _STEP3P5_DEPTH or spec.max_ctx != _STEP3P5_CTX
+            or spec.vocab != _STEP3P5_VOCAB or spec.tie_embeddings is not False
+            or spec.vision is not None or spec.lookup_params != 0
+            or spec.final_norm_params is not None or spec.ngram_dim != 0
+            or spec.draft != "" or spec.draft_dflash2):
+        raise ValueError("step3p5 id is not the published row")
+    if (len(spec.mtp_layers) != _STEP3P5_MTP or spec.mtp_eh_params
+            or spec.mtp_eh_role):
+        raise ValueError("step3p5 mtp is not three layers")
+    if any(layer.ffn.expert_role or any(
+            ln.role for ln in (*layer.ffn_linears, *layer.attn_linears))
+           for layer in spec.layers):
+        raise ValueError("step3p5 gemm activation does not match act_fmt")
+    for layer in spec.mtp_layers:
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError("step3p5 mtp product rule is set")
+        if not _step3p5_attn_ok(layer, False):
+            raise ValueError("step3p5 attention is not the published row")
+        ffn = layer.ffn
+        if (ffn.kind != "dense" or not ffn.gated or ffn.d_ff != _STEP3P5_INNER
+                or ffn.n_experts or ffn.n_shared or ffn.d_shared or ffn.latent
+                or ffn.groups or ffn.zero_experts or ffn.expert_role):
+            raise ValueError("step3p5 mtp is not three layers")
+        if [ln.name for ln in layer.ffn_linears] != ["gate_up", "down"]:
+            raise ValueError("step3p5 mtp is not three layers")
+        up, down = layer.ffn_linears
+        if (up.k != _STEP3P5_H or up.n != 2 * _STEP3P5_INNER or up.split != "col"
+                or down.k != _STEP3P5_INNER or down.n != _STEP3P5_H
+                or down.split != "row" or layer.misc_params != _STEP3P5_MTP_MISC):
+            raise ValueError("step3p5 mtp is not three layers")
+    out: list[Layer] = []
+    n_moe = 0
+    n_dense = 0
+    for i, layer in enumerate(spec.layers):
+        if layer.vec_kind or layer.product_rule or layer.product_rules:
+            raise ValueError("step3p5 vec_kind is already set")
+        if not _step3p5_attn_ok(layer, i in _STEP3P5_FULL):
+            raise ValueError("step3p5 attention is not the published row")
+        if i < _STEP3P5_DENSE_N:
+            n_dense += 1
+            if not _step3p5_dense_ok(layer):
+                raise ValueError("step3p5 dense mlp is not swiglu")
+        else:
+            n_moe += 1
+            if not _step3p5_moe_ok(layer):
+                raise ValueError("step3p5 expert is not swiglu")
+        out.append(replace(layer, product_rules=_STEP3P5_RULES))
+    if n_dense != _STEP3P5_DENSE_N or n_moe != _STEP3P5_DEPTH - _STEP3P5_DENSE_N:
+        raise ValueError("step3p5 geometry is not the published row")
+    note = (
+        "0.542: step3p5 is down(silu(gate) * up) on the dense SwiGLU, the "
+        "routed experts, and the one shared expert. The published JSON "
+        "omits hidden_act. The class hard-codes silu. There is no "
+        "shared_expert_gate and no group routing, so the routed rule is "
+        "routed_shared_one_silu_product. routed_plain_silu_product fails "
+        "because n_shared is 1. Dense SiLU stays act. Routed SiLU stays "
+        "expert_act. Shared SiLU stays unbilled. Each billed site inserts "
+        "mlp_mul. mlp_mul a_fmt follows act_fmt. expert_act stays bf16. "
+        "Weights and activations are bf16. Router weights stay bf16. "
+        "swiglu_limits stay unbilled. vec_kind stays empty. product_rule "
+        "stays empty. product_rules is dense_silu_product, "
+        "routed_shared_one_silu_product, and shared_one_silu_product on "
+        "every main layer. ir.py bills the dense rule on dense layers and "
+        "the two MoE rules on MoE layers. Three MTP layers stay untagged. "
+        "The row stays outside the front 60. There is no FP8 twin."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
 def _bill_magistral_small_product(spec: ModelSpec, c: dict) -> ModelSpec:
     """0.482: bill published Magistral-Small-2506 silu(gate)*up.
 
@@ -17399,6 +17783,11 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # drops the group-limited router or accepts a shared expert.
     if model_id in _BEAM_IDS:
         _beam_release_config(model_id, c)
+    # 0.542: refuse a perturbed Step3p5ForCausalLM release before the
+    # builder reads moe_layers_enum or treats an injected hidden_act as
+    # the class activation. The class hard-codes silu.
+    if model_id in _STEP3P5_IDS:
+        _step3p5_release_config(model_id, c)
     build, arch = _builder(c)
     layers, mtp, notes, cov = build(c)
     if rel and rel.get("storage_alias") == {"U16": "bf16"} and rel.get("fused_linears"):

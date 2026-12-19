@@ -6,6 +6,29 @@
 
 
 
+## [0.542.0] — 2026-12-19
+
+### Step `Step3p5ForCausalLM` 按三条已有规则入账
+
+目录 388 行里，官方顶层 `Step3p5ForCausalLM`（`model_type` 是 `step3p5`）只有一行：`step-3.5-flash`（下标 104，`stepfun-ai/Step-3.5-Flash`，官方 BF16）。没有第二份 `step3p5` JSON，也没有嵌在 `text_config` 里的 `step3p5`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。这一行在前 60 行之外。
+
+发布 JSON 没有 `hidden_act`。`Step3p5MLP` 和 `Step3p5MoEMLP` 把激活写死为 `ACT2FN["silu"]`。隐藏宽 4096，45 层。前 3 层是稠密 SwiGLU，中间宽 `intermediate_size` 11264。后 42 层是 MoE，288 个专家，top-8，专家宽 1280。稠密前缀是 `moe_layers_enum`（`3,4,...,44`），没有 `first_k_dense_replace`，也没有 `mlp_layer_types`。每个 MoE 层有一份不带门的共享专家，宽 `share_expert_dim` 1280。没有分组路由。`routed_plain_silu_product` 在 `n_shared` 为 1 时失败，所以路由规则用 `routed_shared_one_silu_product`，共享专家用 `shared_one_silu_product`。稠密层用 `dense_silu_product`。
+
+主栈相乘宽度：`3 * 11264 + 42 * (8 + 1) * 1280 = 517,632`。每个 token、ep = 1 时，稠密层 `mlp_mul` 是 11264，MoE 层是共享 1280 加路由 `8 * 1280 = 10240`。`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（bf16）。`expert_act` 仍是 bf16。共享 SiLU 不入账。GEMM 的名字、形状、FLOPs 不变。权重和激活都是 bf16。router 权重是 bf16。`need_fp32_gate` 只把那一次 matmul 转成 fp32。`swiglu_limits` 和 `swiglu_limits_shared` 按发布钉住，不另计周期。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 30 条到 31 条。入账这一行的值是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。`product_rule` 保持空。每个主栈层都存这个三元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家和一份共享专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。三层 MTP 是稠密 SwiGLU，不打标。没有投机草稿。没有量化配置。
+
+不绑的行：无。这一族没有混精行，也没有草稿对。
+
+不是 `step3p5`、因此不进这张表的行：
+
+- `step-5-preview`（97）和 `step-5-preview-nvfp4`（207）是 `Step5ForConditionalGeneration`，`model_type` 是 `step5_vl`。
+- `step-audio-2-mini`、`step-audio-2-mini-base`、`step-audio-2-mini-think`、`step-audio-2-r1.1`（261–264）是 `StepAudio2ForCausalLM`，`model_type` 是 `step_audio_2`。
+
+改过的 hidden、intermediate、专家数、`moe_layers_enum`、`share_expert_dim`、dtype、量化 ignore，以及已经打过标的层，都会在入账前被拒绝。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.541.0] — 2026-12-19
 
 ### 服务 SLA 良吞吐前沿与 Batch 选型面板

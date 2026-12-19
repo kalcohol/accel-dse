@@ -70,6 +70,8 @@ EXTRA_TAIL = [
     ("ling-flash-2.0", "inclusionAI/Ling-flash-2.0"),
     # 0.374: Step-3.5-Flash (public config + safetensors headers, 2026-10-24). step3p5 GQA with
     # different sliding / full head counts, head-wise gates, per-layer partial RoPE, shared expert, MTP x3.
+    # 0.542: bills dense_silu_product, routed_shared_one_silu_product, and
+    # shared_one_silu_product. MTP stays untagged. There is no FP8 twin.
     ("step-3.5-flash", "stepfun-ai/Step-3.5-Flash"),
     # 0.375: LongCat-Flash-Chat. Dual attention sublayers, MoE shortcut, expanded KV, identity zero-experts.
     ("longcat-flash-chat", "meituan-longcat/LongCat-Flash-Chat"),

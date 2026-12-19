@@ -815,6 +815,22 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # That row and the DFlash2 pair stay off.
     "beam-1.0-501b-a23b": (RULE_DENSE, RULE_ROUTED_GATED),
     "beam-1.0-501b-a23b-fp8": (RULE_DENSE, RULE_ROUTED_GATED),
+    # 0.542: official StepFun Step-3.5-Flash (Step3p5ForCausalLM, model_type
+    # step3p5). The published JSON omits hidden_act. Step3p5MLP and
+    # Step3p5MoEMLP hard-code ACT2FN["silu"]. Dense MLP, routed experts,
+    # and the one shared expert are down(silu(gate) * up). MoE linears
+    # are router, shared_gate_up, shared_down. There is no
+    # shared_expert_gate and no group routing, so the routed rule is
+    # routed_shared_one_silu_product. The dense prefix is moe_layers_enum
+    # (layers 3..44 are MoE), not first_k_dense_replace.
+    # 3 * 11264 + 42 * (8 + 1) * 1280 = 517,632.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. ir.py bills dense_silu_product only when
+    # ffn.kind is dense, and the two MoE rules only when ffn.kind is moe.
+    # Three MTP layers are dense SwiGLU and stay untagged.
+    # swiglu_limits stay unbilled. The row stays outside the front 60
+    # (index 104). There is no FP8 twin. step5_vl and step_audio_2 stay off.
+    "step-3.5-flash": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
 }
 
 
