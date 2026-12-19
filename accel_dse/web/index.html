@@ -734,6 +734,27 @@
     <p class="small muted">片间带宽敏感度</p>
     <div class="chart" id="ins-par-bw-chart"></div>
     <div class="scroll"><table class="tbl tight" id="ins-par-bw"></table></div>
+    <h4 title="0.541：Serving SLA Goodput Frontier。当前场景的服务 SLA 良吞吐与 batch。每个 batch、每个 TPOT 目标和每个 prompt 长度都是一次真实评估。max_batch_under_sla 是同时满足 TPOT、以及给出 TTFT 上限时 TTFT 的最大 batch。">服务 SLA 良吞吐前沿与 Batch 选型</h4>
+    <div class="row">
+      <label title="decode TPOT 上限，单位 ms。默认 35。须为正有限数。">TPOT 上限 ms<input type="number" id="ins-sla-tpot" min="0" step="any" value="35" style="width:5em"></label>
+      <label title="prefill TTFT 上限，单位 ms。留空则不限制 TTFT。">TTFT 上限 ms<input type="number" id="ins-sla-ttft" min="0" step="any" placeholder="可选" style="width:5em"></label>
+      <label title="batch 扫描上限（1 到 16777216，默认 1024）。场景 batch 更大时，未改过该框会抬到场景 batch。">batch 上限<input type="number" id="ins-sla-max" min="1" max="16777216" step="1" value="1024" style="width:6em"></label>
+      <label title="SLA 前沿扫描的 TPOT 目标，逗号分隔，单位 ms。留空则用 5、10、20、35、50、100，并加入上面的 TPOT 上限。">TPOT 目标 ms<input type="text" id="ins-sla-targets" value="5, 10, 20, 35, 50, 100" style="width:14em"></label>
+      <label title="prompt 长度扫描，逗号分隔。留空则用 1024、8192、32768，并加入场景 prompt。">prompt 长度<input type="text" id="ins-sla-regimes" value="1024, 8192, 32768" style="width:12em"></label>
+      <button class="btn" id="ins-sla-run">运行 SLA / Batch 选型</button>
+      <span class="small muted" id="ins-sla-status"></span>
+    </div>
+    <div class="kpis" id="ins-sla-kpis"></div>
+    <div class="note small" id="ins-sla-summary"></div>
+    <p class="small muted">Batch 扫描</p>
+    <div class="chart" id="ins-sla-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-sla-tbl"></table></div>
+    <p class="small muted">SLA 前沿</p>
+    <div class="chart" id="ins-sla-sla-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-sla-sla"></table></div>
+    <p class="small muted">Prompt 长度</p>
+    <div class="chart" id="ins-sla-reg-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-sla-reg"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
