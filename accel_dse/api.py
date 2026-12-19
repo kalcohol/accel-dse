@@ -168,6 +168,12 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                                 "sram_bw_scales", "batches", "batch_sizes", "seq_lens",
                                 "prompt_lens", "ctx_points", "batch_size", "prompt_len",
                                 "seq_len", "gen_len", "output_len"},
+               "insight_power_tco": {"batches", "batch_sizes", "freq_scales", "freq_ghz_list",
+                                     "power_caps", "batch_size", "prompt_len", "gen_len",
+                                     "output_len", "max_tpot_ms", "max_ttft_ms",
+                                     "energy_preset", "tdp_W", "tco", "usd_per_kWh", "util",
+                                     "life_years", "electricity_prices", "utils",
+                                     "life_years_list", "pkg_usd", "cost"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2064,6 +2070,77 @@ def api_insight_sram(body: dict) -> dict:
             batch_size=body.get("batch_size"), prompt_len=body.get("prompt_len"),
             seq_len=body.get("seq_len"), gen_len=body.get("gen_len"),
             output_len=body.get("output_len")), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_power_tco(body: dict) -> dict:
+    """0.559: power, energy efficiency and TCO cost insight (core/power_tco_insight.compute_power_tco_insight)."""
+    from .core.power_tco_insight import DEFAULT_MODEL, compute_power_tco_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_power_tco")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    batches = body.get("batches")
+    bsizes = body.get("batch_sizes")
+    for name, raw in (("batches", batches), ("batch_sizes", bsizes)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 integers")
+    scales = body.get("freq_scales")
+    freqs = body.get("freq_ghz_list")
+    caps = body.get("power_caps")
+    prices = body.get("electricity_prices")
+    utils = body.get("utils")
+    lives = body.get("life_years_list")
+    for name, raw in (("freq_scales", scales), ("freq_ghz_list", freqs), ("power_caps", caps),
+                      ("electricity_prices", prices), ("utils", utils), ("life_years_list", lives)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 numbers")
+    for name, raw in (("batch_size", body.get("batch_size")), ("prompt_len", body.get("prompt_len")),
+                      ("gen_len", body.get("gen_len")), ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= SERVING_MAX):
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    for name, raw in (("max_tpot_ms", body.get("max_tpot_ms")), ("max_ttft_ms", body.get("max_ttft_ms")),
+                      ("tdp_W", body.get("tdp_W")), ("usd_per_kWh", body.get("usd_per_kWh")),
+                      ("util", body.get("util")), ("life_years", body.get("life_years")),
+                      ("pkg_usd", body.get("pkg_usd"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, (int, float))):
+            raise ApiError(f"{name} must be a finite number")
+    table = None
+    if body.get("energy") is not None:
+        table = _energy_table(body)
+        if body.get("tdp_W") is not None and table.tdp_W is None:
+            from dataclasses import replace as _replace
+            table = _replace(table, tdp_W=float(body["tdp_W"]))
+    tco = body.get("tco")
+    if tco is not None and not isinstance(tco, (str, dict)):
+        raise ApiError("tco must be a preset name or an object")
+    cost = body.get("cost")
+    if cost is not None and not isinstance(cost, (str, dict)):
+        raise ApiError("cost must be a preset name or an object")
+    preset = body.get("energy_preset")
+    if preset is not None and not isinstance(preset, str):
+        raise ApiError("energy_preset must be a string")
+    try:
+        return {**compute_power_tco_insight(
+            scn, batches=batches, batch_sizes=bsizes, freq_scales=scales,
+            freq_ghz_list=freqs, power_caps=caps,
+            batch_size=body.get("batch_size"), prompt_len=body.get("prompt_len"),
+            gen_len=body.get("gen_len"), output_len=body.get("output_len"),
+            max_tpot_ms=body.get("max_tpot_ms"), max_ttft_ms=body.get("max_ttft_ms"),
+            energy_table=table, energy_preset=preset, tdp_W=body.get("tdp_W"),
+            tco=tco, usd_per_kWh=body.get("usd_per_kWh"), util=body.get("util"),
+            life_years=body.get("life_years"), electricity_prices=prices,
+            utils=utils, life_years_list=lives, pkg_usd=body.get("pkg_usd"),
+            cost=cost), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 

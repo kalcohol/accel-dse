@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco."""
 
 from __future__ import annotations
 
@@ -1018,6 +1018,83 @@ def cmd_insight_sram(a) -> dict:
     return {}
 
 
+def cmd_insight_power_tco(a) -> dict:
+    """Power, energy efficiency and TCO cost insight (same numbers as /api/insight_power_tco)."""
+    body = _body(a)
+    if getattr(a, "batches", None):
+        try:
+            body["batches"] = [int(x) for x in a.batches.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batches: expected comma-separated integers") from None
+    if getattr(a, "freq_scales", None):
+        try:
+            body["freq_scales"] = [float(x) for x in a.freq_scales.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--freq-scales: expected comma-separated numbers") from None
+    if getattr(a, "freq_ghz_list", None):
+        try:
+            body["freq_ghz_list"] = [float(x) for x in a.freq_ghz_list.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--freq-ghz-list: expected comma-separated numbers") from None
+    if getattr(a, "power_caps", None):
+        try:
+            body["power_caps"] = [float(x) for x in a.power_caps.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--power-caps: expected comma-separated numbers") from None
+    if getattr(a, "max_tpot_ms", None) is not None:
+        body["max_tpot_ms"] = a.max_tpot_ms
+    if getattr(a, "max_ttft_ms", None) is not None:
+        body["max_ttft_ms"] = a.max_ttft_ms
+    if getattr(a, "energy_preset", None):
+        body["energy_preset"] = a.energy_preset
+    if getattr(a, "usd_per_kWh", None) is not None:
+        body["usd_per_kWh"] = a.usd_per_kWh
+    if getattr(a, "life_years", None) is not None:
+        body["life_years"] = a.life_years
+    if getattr(a, "util", None) is not None:
+        body["util"] = a.util
+    if getattr(a, "tdp_W", None) is not None:
+        body["tdp_W"] = a.tdp_W
+    out = api.api_insight_power_tco(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  "
+          f"prompt {out['prompt']}  gen {out['gen_len']}  freq {out['freq_ghz']:g} GHz  "
+          f"TDP {out['tdp_W']:g} W")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"{None if b['avg_W'] is None else round(b['avg_W'], 4)} W  "
+          f"TDP {None if b['tdp_util_pct'] is None else round(b['tdp_util_pct'], 4)}%  "
+          f"{None if b['energy_j_per_tok'] is None else round(b['energy_j_per_tok'], 4)} J/tok  "
+          f"{None if b['tok_s_per_W'] is None else round(b['tok_s_per_W'], 4)} tok/s/W  "
+          f"{None if b['usd_per_Mtok'] is None else round(b['usd_per_Mtok'], 4)} $/1M tok")
+    print(f"energy_optimal_batch {s['energy_optimal_batch']}  "
+          f"cost_optimal_batch {s['cost_optimal_batch']}")
+    for row in out["batch_sweep"]:
+        print(f"  batch {row['batch']:<4} feasible {row['feasible']}  sla {row['sla_ok']}  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s  "
+              f"{None if row['avg_W'] is None else round(row['avg_W'], 4)} W  "
+              f"{None if row['energy_j_per_tok'] is None else round(row['energy_j_per_tok'], 4)} J/tok  "
+              f"{None if row['tok_s_per_W'] is None else round(row['tok_s_per_W'], 4)} tok/s/W  "
+              f"{None if row['usd_per_Mtok'] is None else round(row['usd_per_Mtok'], 4)} $/1M  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms")
+    for row in out["freq_sweep"]:
+        print(f"  freq {row['freq_ghz']:<6g} pareto {row['pareto_optimal']}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['tok_s_per_W'] is None else round(row['tok_s_per_W'], 4)} tok/s/W  "
+              f"{None if row['usd_per_Mtok'] is None else round(row['usd_per_Mtok'], 4)} $/1M  "
+              f"{None if row['avg_W'] is None else round(row['avg_W'], 4)} W")
+    for row in out["tco_sensitivity"]["electricity"]:
+        print(f"  kWh {row['value']:<7g}  "
+              f"{None if row['usd_per_Mtok'] is None else round(row['usd_per_Mtok'], 4)} $/1M  "
+              f"opex {None if row['opex_share'] is None else round(row['opex_share'], 4)}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1536,6 +1613,28 @@ def main(argv: list[str] | None = None) -> int:
                      help="comma-separated batch sizes for the workload crossover (default 1,4,8,16,32)")
     isr.add_argument("--seq-lens", dest="seq_lens", default=None,
                      help="comma-separated sequence lengths for the workload crossover (default 512,2048,8192)")
+    ipt = sub.add_parser("insight-power-tco", help="power, energy efficiency and TCO cost insight for one scenario")
+    _scenario_args(ipt)
+    ipt.add_argument("--batches", default=None,
+                     help="comma-separated batch sizes (default 1,2,4,8,16,32,64 plus the scenario batch)")
+    ipt.add_argument("--freq-scales", dest="freq_scales", default=None,
+                     help="comma-separated clock multipliers of the chip baseline (default 0.5,0.75,1,1.25)")
+    ipt.add_argument("--freq-ghz-list", dest="freq_ghz_list", default=None,
+                     help="comma-separated clocks in GHz (alternative to --freq-scales)")
+    ipt.add_argument("--power-caps", dest="power_caps", default=None,
+                     help="comma-separated per-card power caps in W (optional)")
+    ipt.add_argument("--max-tpot-ms", dest="max_tpot_ms", type=float, default=None,
+                     help="optional decode TPOT SLA in ms for the energy / cost knee")
+    ipt.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
+                     help="optional prefill TTFT SLA in ms for the energy / cost knee")
+    ipt.add_argument("--energy-preset", dest="energy_preset", default=None,
+                     help="energy preset (default tpuv4i_7nm)")
+    ipt.add_argument("--usd-per-kWh", dest="usd_per_kWh", type=float, default=None,
+                     help="electricity price in $/kWh (TCO preset default if omitted)")
+    ipt.add_argument("--life-years", dest="life_years", type=float, default=None,
+                     help="amortization years (TCO preset default if omitted)")
+    ipt.add_argument("--util", dest="util", type=float, default=None,
+                     help="datacenter utilisation in (0, 1] (TCO preset default if omitted)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1555,7 +1654,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
           "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla,
           "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec,
-          "insight-pd": cmd_insight_pd, "insight-sram": cmd_insight_sram}[a.cmd]
+          "insight-pd": cmd_insight_pd, "insight-sram": cmd_insight_sram,
+          "insight-power-tco": cmd_insight_power_tco}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
