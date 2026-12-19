@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context."""
 
 from __future__ import annotations
 
@@ -1095,6 +1095,56 @@ def cmd_insight_power_tco(a) -> dict:
     return {}
 
 
+def cmd_insight_context(a) -> dict:
+    """Long-context and attention-architecture scaling (same numbers as /api/insight_context)."""
+    body = _body(a)
+    if getattr(a, "prompt_lens", None):
+        try:
+            body["prompt_lens"] = [int(x) for x in a.prompt_lens.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--prompt-lens: expected comma-separated integers") from None
+    if getattr(a, "compare_models", None):
+        body["compare_models"] = [x.strip() for x in a.compare_models.split(",") if x.strip()]
+    if getattr(a, "compare", False):
+        body["compare"] = True
+    if getattr(a, "max_tpot_ms", None) is not None:
+        body["max_tpot_ms"] = a.max_tpot_ms
+    if getattr(a, "max_ttft_ms", None) is not None:
+        body["max_ttft_ms"] = a.max_ttft_ms
+    out = api.api_insight_context(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  "
+          f"prompt {out['prompt']}  gen {out['gen_len']}  arch {out['arch']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"attn {None if b['prefill_attn_share_pct'] is None else round(b['prefill_attn_share_pct'], 4)}%  "
+          f"KV {None if b['kv_gib'] is None else round(b['kv_gib'], 4)} GiB  "
+          f"fits {b['fits_hbm']}")
+    print(f"attn_crossover_tokens {out['attn_crossover_tokens']}  "
+          f"kv_crossover_tokens {out['kv_crossover_tokens']}  "
+          f"max_fit_context_tokens {out['max_fit_context_tokens']}  "
+          f"max_sla_context_tokens {out['max_sla_context_tokens']}")
+    for row in out["context_sweep"]:
+        print(f"  prompt {row['prompt_len']:<7} feasible {row['feasible']}  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"attn {None if row['prefill_attn_share_pct'] is None else round(row['prefill_attn_share_pct'], 4)}%  "
+              f"KV {None if row['kv_gib'] is None else round(row['kv_gib'], 4)} GiB  "
+              f"kv_share {None if row['kv_share_of_decode_traffic_pct'] is None else round(row['kv_share_of_decode_traffic_pct'], 4)}%  "
+              f"fits {row['fits_hbm']}  bound {row['prefill_bound']}/{row['decode_bound']}")
+    for row in out["arch_comparison"]:
+        xo = row["crossovers"]
+        print(f"  compare {row['model_id']}  arch {row['arch']}  "
+              f"attn_x {xo['attn_crossover_tokens']}  kv_x {xo['kv_crossover_tokens']}  "
+              f"max_fit {xo['max_fit_context_tokens']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1635,6 +1685,18 @@ def main(argv: list[str] | None = None) -> int:
                      help="amortization years (TCO preset default if omitted)")
     ipt.add_argument("--util", dest="util", type=float, default=None,
                      help="datacenter utilisation in (0, 1] (TCO preset default if omitted)")
+    icx = sub.add_parser("insight-context", help="long-context and attention-architecture scaling for one scenario")
+    _scenario_args(icx)
+    icx.add_argument("--prompt-lens", dest="prompt_lens", default=None,
+                     help="comma-separated context lengths (default 2048 .. 262144 plus the scenario prompt)")
+    icx.add_argument("--compare-models", dest="compare_models", default=None,
+                     help="comma-separated catalog model ids for GQA / MLA / hybrid comparison")
+    icx.add_argument("--compare", action="store_true",
+                     help="compare default GQA, MLA and hybrid catalog models on the same chip and grid")
+    icx.add_argument("--max-tpot-ms", dest="max_tpot_ms", type=float, default=None,
+                     help="optional decode TPOT SLA in ms for the context ceiling")
+    icx.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
+                     help="optional prefill TTFT SLA in ms for the context ceiling")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1655,7 +1717,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla,
           "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec,
           "insight-pd": cmd_insight_pd, "insight-sram": cmd_insight_sram,
-          "insight-power-tco": cmd_insight_power_tco}[a.cmd]
+          "insight-power-tco": cmd_insight_power_tco,
+          "insight-context": cmd_insight_context}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
