@@ -910,6 +910,16 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # frozen rules bill the silu product. The row stays off this table.
     # The catalog has no second raon1_mini row, no nested text_config
     # raon, and no VLM wrapper.
+    # 0.554 audited every nemotron_h / NemotronHForCausalLM catalog row,
+    # including the nested llm_config of the Super-VL and Bolt VLM
+    # wrappers and the Lightning, Ultra, and Nano text rows. mlp_hidden_act
+    # is relu2. The MoE and dense MLP are ungated, so there is no
+    # silu(gate)*up product site. Frozen rules require a gated SwiGLU.
+    # Super-VL, Ultra, and Bolt also use latent projections. Lightning
+    # NVFP4, Super-VL NVFP4, and Bolt 24GB are mixed precision. Those
+    # rows stay off this table. Nano-9B-v2 and Nano-4B are ungated
+    # relu2 dense MLP, not MoE. Bolt-E4B is gemma4. Dory stays on
+    # UNBOUND_PRODUCT_RULES.
 }
 
 
