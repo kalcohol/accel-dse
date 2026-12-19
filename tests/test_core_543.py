@@ -157,12 +157,12 @@ def _check_metrics(row: dict, dec, pre) -> None:
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.549.0"
+    assert __version__ == "0.550.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
     assert DEFAULT_COMPUTE_RATIOS == (1.0, 1.5, 2.0, 3.0, 4.0)
     assert DEFAULT_KV_DTYPES == ("bf16", "fp8", "int8")
     assert DEFAULT_CTX_POINTS == (4096, 16384, 32768, 65536, 131072)

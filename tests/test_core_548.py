@@ -66,7 +66,7 @@ _PRIOR = {
     "longcat-flash-thinking-2601", "longcat-flash-prover",
     "longcat-flash-thinking-2601-fp8",
     "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
-    "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash",
+    "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash", "flint",
 }
 _H = 6144
 _INNER = 12288
@@ -157,10 +157,10 @@ def _proj_ignored(names):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.549.0"
+    assert __version__ == "0.550.0"
     assert _WIDTH == 1419264
     assert _TOPK * _DE == 16384
-    assert len(_PRIOR) == 33
+    assert len(_PRIOR) == 34
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -174,7 +174,7 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.GLM5_IDS)

@@ -161,12 +161,12 @@ def _non_degrading(points: list[dict]) -> None:
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.549.0"
+    assert __version__ == "0.550.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
     assert len(vr.FROZEN_PRODUCT_KINDS) == 19
     assert len(vr.RULES) == 8
     assert DEFAULT_N_CHIPS == 8

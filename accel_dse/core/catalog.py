@@ -478,6 +478,8 @@ EXTRA_TAIL = [
     # 0.315 RecursiveSI Flint (Apache-2.0, 2026-10-21 23:20 JST; coding-agent MoE 39.8B-A2.5B): transformers flint
     # (no modeling code released; SGLang kit), 49 layers = 2 dense + 47 MoE (256 experts top-6 sigmoid + 1 ungated
     # shared expert), 35 sliding-513 / 14 full NoPE layers, learned per-head sinks, q / k norm; bf16
+    # 0.550: bills dense_silu_product, routed_shared_one_silu_product, and
+    # shared_one_silu_product. There is no MTP and no FP8 twin.
     ("flint", "RecursiveSI/flint"),
     # 0.320 KRAFTON Raon-1-mini-preview (Apache-2.0; public 2026-10-22 JST, gated ≤ 0.319): custom raon1_mini code
     # (modeling_raon1_mini.py), 25 layers = 18 RDA (KDA-layout gated delta rule + rda_w_proj write gate) + 7 NoPE

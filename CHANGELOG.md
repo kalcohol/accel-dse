@@ -6,6 +6,29 @@
 
 
 
+## [0.550.0] — 2026-12-19
+
+### Flint `FlintForCausalLM` 按三条已有规则入账
+
+目录 388 行里，官方顶层 `FlintForCausalLM`（`model_type` 是 `flint`）只有一行：`flint`（下标 318，`RecursiveSI/flint`，官方 BF16）。没有第二份 `flint` JSON，也没有嵌在 `text_config` 或 `llm_config` 里的 `flint`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。这一行在前 60 行之外。
+
+`hidden_act` 是 `silu`。隐藏宽 2048，49 层。稠密前缀是 `mlp_only_layers` `[0, 1]`，`decoder_sparse_step` 是 1，没有 `first_k_dense_replace`，也没有 `moe_layer_freq`。前 2 层是稠密 SwiGLU，中间宽 `intermediate_size` 6144。后 47 层是 MoE，256 个专家，top-6，专家宽 512。每个 MoE 层有一份不带门的共享专家，宽 `shared_expert_intermediate_size` 1024，不是专家宽 512。没有 `n_group` / `topk_group`，路由不受分组限制。`routed_plain_silu_product` 在 `n_shared` 为 1 时失败，所以路由规则用 `routed_shared_one_silu_product`，共享专家用 `shared_one_silu_product`。稠密层用 `dense_silu_product`。
+
+主栈相乘宽度：`2 * 6144 + 47 * (6 * 512 + 1024) = 204,800`。每个 token、ep = 1 时，稠密层 `mlp_mul` 是 6144，MoE 层是共享 1024 加路由 `6 * 512 = 3072`。`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（bf16）。`expert_act` 仍是 bf16。共享 SiLU 不入账。GEMM 的名字、形状、FLOPs 不变。权重和激活都是 bf16。router 权重是 bf16。没有量化配置。没有 MTP。没有投机草稿。没有视觉塔。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 33 条到 34 条。入账这一行的值是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。`product_rule` 保持空。每个主栈层都存这个三元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家和一份共享专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+不绑的行：无。这一族没有混精行，也没有草稿对，也没有 VLM 变体。
+
+不是 `flint`、因此不进这张表的行：
+
+- 目录下标 317 的 `ovisocr3` 是 `qwen3_5`。下标 319 的 `raon-1-mini-preview` 是 `raon1_mini`。
+- `RecursiveSI/` 在目录里只有这一行。
+
+改过的 hidden、intermediate、专家数、top-k、`mlp_only_layers`、`decoder_sparse_step`、共享专家、分组、dtype、量化配置，以及已经打过标的层，都会在入账前被拒绝。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.549.0] — 2026-12-19
 
 ### 投机解码与 MTP 加速选型面板

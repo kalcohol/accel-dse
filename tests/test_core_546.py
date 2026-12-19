@@ -142,7 +142,7 @@ def _walk_mimo_v2_flash(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.549.0"
+    assert __version__ == "0.550.0"
     assert _WIDTH == 786432
     assert _TOPK * _DE == 16384
     assert len(_PRIOR) == 32
@@ -164,8 +164,8 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 33
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID, "flint"}
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert _MID not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
