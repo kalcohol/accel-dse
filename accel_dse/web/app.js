@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -587,6 +587,7 @@ function cardsNote() {
   syncSpecInputs();
   syncPdInputs();
   syncSramInputs();
+  syncPowerTcoInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -740,7 +741,8 @@ function invalidate() {
   // 0.549: + the speculative decoding / MTP panel (channel insight_spec is the req() cancel key)
   // 0.553: + the prefill-decode disaggregation panel (channel insight_pd is the req() cancel key)
   // 0.557: + the on-chip SRAM / dataflow hierarchy panel (channel insight_sram is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.561: + the power / energy / TCO panel (channel insight_power_tco is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -6474,6 +6476,632 @@ async function runInsightSram() {
   }
 }
 
+/* 0.561: Power, energy efficiency and TCO cost (/api/insight_power_tco, core/power_tco_insight.py).
+   Text goes through h() / textContent. The insight_power_tco channel aborts the previous run. */
+const PT_SERVING_MAX = 16777216;
+const PT_FREQ_MAX = 8;
+const PT_TDP_MAX = 100000;
+const PT_KWH_MAX = 10;
+const PT_LIFE_MAX = 30;
+const PT_SLA_MAX = 1e9;
+const PT_BATCH_DEFAULT = [1, 2, 4, 8, 16, 32, 64];
+const PT_FREQ_DEFAULT = [0.5, 0.75, 1, 1.25];
+const PT_BREAK_KEYS = [
+  ['mac', 'MAC'],
+  ['vec', '向量'],
+  ['sram', 'SRAM'],
+  ['dram', 'DRAM'],
+  ['interconnect', '互连'],
+  ['clock', '时钟'],
+  ['static', '静态'],
+];
+function ptIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function ptList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function ptJoin(xs) {
+  const list = ptList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function ptShare(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return pct(v);
+}
+function ptPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function ptSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function ptCross(x, y, color) {
+  const d = 4.5;
+  return ptSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function ptErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0) {
+    return '功耗 / TCO 洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请增加卡数、降低 batch / 上下文，或换更大显存。';
+  }
+  if (s.indexOf('batches') >= 0 || s.indexOf('batch_sizes') >= 0 || s.indexOf('batch_size') >= 0) {
+    return 'batch 网格须为正整数。';
+  }
+  if (s.indexOf('freq_scales') >= 0 || s.indexOf('freq_ghz_list') >= 0 || s.indexOf('freq_ghz') >= 0) {
+    return '频率倍率须为正有限数，且不超过 8。';
+  }
+  if (s.indexOf('tdp_W') >= 0 || s.indexOf('power_caps') >= 0) {
+    return 'TDP 须为正有限数。';
+  }
+  if (s.indexOf('usd_per_kWh') >= 0 || s.indexOf('electricity_prices') >= 0) {
+    return '电价须为正有限数，且不超过 10 $/kWh。';
+  }
+  if (s.indexOf('util') >= 0) {
+    return '利用率须在 (0, 1]。';
+  }
+  if (s.indexOf('life_years') >= 0) {
+    return '摊销年限须为正有限数，且不超过 30。';
+  }
+  if (s.indexOf('max_tpot_ms') >= 0 || s.indexOf('max_ttft_ms') >= 0) {
+    return 'TPOT / TTFT SLA 须为正有限数。';
+  }
+  return s;
+}
+function ptReadFloats(el, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || !(n > 0) || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function ptReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function ptReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function syncPowerTcoInputs() {
+  const bEl = $('ins-pt-batches');
+  if (bEl && !bEl.dataset.touched) {
+    const vals = PT_BATCH_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.batch) && S.sc.serving.batch >= 1
+        && S.sc.serving.batch <= PT_SERVING_MAX && vals.indexOf(S.sc.serving.batch) < 0) {
+      vals.push(S.sc.serving.batch);
+    }
+    vals.sort((a, b) => a - b);
+    bEl.value = vals.join(', ');
+  }
+  const fEl = $('ins-pt-freq');
+  if (fEl && !fEl.dataset.touched) fEl.value = PT_FREQ_DEFAULT.join(', ');
+}
+function ptBatchClass(row, energyBatch, costBatch, homeBatch) {
+  const bits = [];
+  if (row.feasible === false || row.oom) bits.push('oom');
+  if (row.sla_ok === false) bits.push('sla');
+  if (homeBatch != null && row.batch === homeBatch) bits.push('base');
+  if (energyBatch != null && row.batch === energyBatch) bits.push('energy');
+  if (costBatch != null && row.batch === costBatch) bits.push('cost');
+  return bits.join(' ') || null;
+}
+function ptBatchMarks(row, energyBatch, costBatch, homeBatch) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (row.oom) marks.push('OOM');
+  if (row.sla_ok) marks.push('SLA 通过');
+  else marks.push('SLA 未过');
+  if (homeBatch != null && row.batch === homeBatch) marks.push('场景基线');
+  if (energyBatch != null && row.batch === energyBatch) marks.push('能耗最优膝点');
+  if (costBatch != null && row.batch === costBatch) marks.push('成本最优膝点');
+  if (row.decode_bound) marks.push('D ' + String(row.decode_bound));
+  if (row.prefill_bound) marks.push('P ' + String(row.prefill_bound));
+  if (row.tok_s_per_chip != null) marks.push(num(row.tok_s_per_chip) + '/卡');
+  if (row.energy_mJ_per_tok != null) marks.push(num(row.energy_mJ_per_tok) + ' mJ/tok');
+  if (row.prefill_j_per_prompt_tok != null) marks.push('prefill ' + num(row.prefill_j_per_prompt_tok) + ' J/prompt-tok');
+  if (row.request_j_per_out_tok != null) marks.push('请求 ' + num(row.request_j_per_out_tok) + ' J/out-tok');
+  if (row.tok_s_per_pkg_W != null) marks.push('封装 ' + num(row.tok_s_per_pkg_W) + ' tok/s/W');
+  if (row.pkg_W != null) marks.push('封装 ' + num(row.pkg_W) + ' W');
+  if (row.prefill_avg_W != null) marks.push('prefill ' + num(row.prefill_avg_W) + ' W');
+  if (row.usd_per_M_capex != null) marks.push('CapEx ' + num(row.usd_per_M_capex));
+  if (row.usd_per_M_opex != null) marks.push('OpEx ' + num(row.usd_per_M_opex));
+  if (row.capex_share != null) marks.push('CapEx ' + ptShare(row.capex_share));
+  if (row.opex_share != null) marks.push('OpEx ' + ptShare(row.opex_share));
+  if (row.freq_ghz != null) marks.push(num(row.freq_ghz) + ' GHz');
+  if (row.freq_scale != null) marks.push(num(row.freq_scale) + '×');
+  if (row.tdp_W != null) marks.push('TDP ' + num(row.tdp_W) + ' W');
+  if (row.ctx != null) marks.push('ctx ' + ptIntText(row.ctx));
+  if (row.prompt != null) marks.push('prompt ' + ptIntText(row.prompt));
+  if (row.out_len != null) marks.push('输出 ' + ptIntText(row.out_len));
+  if (row.error) marks.push(String(row.error));
+  if (row.tco_error) marks.push(String(row.tco_error));
+  if (row.tco_missing) marks.push('TCO 缺项');
+  const pc = row.power_cap || {};
+  if (pc.capped) marks.push('功耗封顶');
+  if (pc.P_needed_W != null) marks.push('需求 ' + num(pc.P_needed_W) + ' W');
+  if (pc.throughput_factor != null) marks.push('封顶系数 ' + num(pc.throughput_factor));
+  if (pc.feasible === false) marks.push('封顶不可行');
+  if (pc.error) marks.push(String(pc.error));
+  if (pc.tdp_W != null) marks.push('封顶 TDP ' + num(pc.tdp_W) + ' W');
+  const share = row.tco_share || {};
+  if (share.package != null) marks.push('封装份额 ' + ptShare(share.package));
+  if (share.memory != null) marks.push('内存份额 ' + ptShare(share.memory));
+  if (share.system != null) marks.push('系统份额 ' + ptShare(share.system));
+  if (share.energy != null) marks.push('电费份额 ' + ptShare(share.energy));
+  const br = row.breakdown || {};
+  if (br.mac != null) marks.push('MAC ' + num(br.mac) + ' J');
+  if (br.dram != null) marks.push('DRAM ' + num(br.dram) + ' J');
+  const pbr = row.prefill_breakdown || {};
+  if (pbr.total != null) marks.push('prefill ' + num(pbr.total) + ' J');
+  return marks;
+}
+function ptBatchTable(rows, energyBatch, costBatch, homeBatch) {
+  const body = ptList(rows).map((row) => h('tr', { class: ptBatchClass(row, energyBatch, costBatch, homeBatch) },
+    h('td', { class: 'l' }, ptIntText(row.batch)),
+    h('td', {}, num(row.avg_W) + ' W'
+      + (row.tdp_util_pct == null ? '' : (' · TDP ' + ptPct(row.tdp_util_pct)))),
+    h('td', {}, num(row.energy_j_per_tok) + ' J/tok'),
+    h('td', {}, num(row.tok_s_per_W) + ' tok/s/W'),
+    h('td', {}, num(row.usd_per_Mtok) + ' $/1M'),
+    h('td', {}, num(row.decode_tok_s) + ' tok/s'
+      + (row.tpot_ms == null ? '' : (' · TPOT ' + num(row.tpot_ms) + ' ms'))
+      + (row.ttft_ms == null ? '' : (' · TTFT ' + num(row.ttft_ms) + ' ms'))
+      + (row.prefill_tok_s == null ? '' : (' · prefill ' + num(row.prefill_tok_s)))),
+    h('td', {}, row.sla_ok ? '通过' : '未过'),
+    h('td', { class: 'l' }, ptBatchMarks(row, energyBatch, costBatch, homeBatch).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['batch', 'W/卡', 'J/tok', 'tok/s/W', '$/1M tokens', '吞吐 / 延迟', 'SLA', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function ptBatchChart(rows, energyBatch, costBatch, homeBatch) {
+  const pts = ptList(rows).filter((row) => row && isFinite(row.batch) && row.batch > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const joule = pts.map((row) => row.energy_j_per_tok).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, joule.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = ptSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(ptSvg('title', {}, 'Batch 扫描：J/tok 与能耗 / 成本最优膝点'));
+  svg.append(ptSvg('text', { x: P.l, y: 16, fill: '#f59e0b', 'font-size': 11 }, '黄 能耗最优'));
+  svg.append(ptSvg('text', { x: P.l + 88, y: 16, fill: '#34d399', 'font-size': 11 }, '绿 成本最优'));
+  svg.append(ptSvg('text', { x: P.l + 176, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(ptSvg('text', { x: P.l + 264, y: 16, fill: '#f87171', 'font-size': 11 }, '红 SLA 未过 / 不可行'));
+  svg.append(ptSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(ptSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(ptSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isEnergy = energyBatch != null && row.batch === energyBatch;
+    const isCost = costBatch != null && row.batch === costBatch;
+    const isBase = homeBatch != null && row.batch === homeBatch;
+    const j = isFinite(row.energy_j_per_tok) ? row.energy_j_per_tok : 0;
+    const y = Y(j);
+    const fill = (row.feasible === false || row.sla_ok === false) ? '#7f1d1d'
+      : (isEnergy ? '#f59e0b' : (isCost ? '#34d399' : (isBase ? '#3d9cf0' : '#67e8f9')));
+    const rect = ptSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isEnergy || isCost ? '#fbbf24' : '#1f2b3b',
+      'stroke-width': isEnergy || isCost ? 2 : 1,
+    });
+    const tip = 'batch ' + ptIntText(row.batch)
+      + ' · ' + num(row.energy_j_per_tok) + ' J/tok'
+      + ' · ' + num(row.tok_s_per_W) + ' tok/s/W'
+      + ' · ' + num(row.usd_per_Mtok) + ' $/1M'
+      + ' · ' + num(row.avg_W) + ' W/卡'
+      + (row.tdp_util_pct == null ? '' : (' · TDP ' + ptPct(row.tdp_util_pct)))
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms'
+      + ' · TTFT ' + num(row.ttft_ms) + ' ms'
+      + (row.sla_ok ? ' · SLA 通过' : ' · SLA 未过')
+      + (row.feasible === false ? ' · 不可行' : ' · 可行')
+      + (isEnergy ? ' · 能耗最优膝点' : '')
+      + (isCost ? ' · 成本最优膝点' : '')
+      + (isBase ? ' · 场景基线' : '');
+    rect.append(ptSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false || row.sla_ok === false) svg.append(ptCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    svg.append(ptSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isEnergy || isCost ? '#fbbf24' : '#8fa3b8', 'font-size': 10,
+    }, ptIntText(row.batch)));
+  });
+  svg.append(ptSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'batch（柱高为 J/tok；悬停看 tok/s/W、$/1M、W/卡、TDP % 与 SLA）'));
+  return svg;
+}
+function ptFreqClass(fq, homeGhz) {
+  const bits = [];
+  if (fq.feasible === false || fq.oom) bits.push('oom');
+  if (fq.sla_ok === false) bits.push('sla');
+  if (homeGhz != null && fq.freq_ghz === homeGhz) bits.push('base');
+  if (fq.pareto_optimal) bits.push('pareto');
+  return bits.join(' ') || null;
+}
+function ptFreqMarks(fq, homeGhz) {
+  const marks = [];
+  if (fq.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (fq.oom) marks.push('OOM');
+  if (fq.sla_ok) marks.push('SLA 通过');
+  else marks.push('SLA 未过');
+  if (fq.pareto_optimal) marks.push('Pareto 前沿');
+  if (homeGhz != null && fq.freq_ghz === homeGhz) marks.push('基线时钟');
+  if (fq.freq_scale != null) marks.push(num(fq.freq_scale) + '×');
+  if (fq.decode_tok_s != null) marks.push(num(fq.decode_tok_s) + ' tok/s');
+  if (fq.prefill_tok_s != null) marks.push('prefill ' + num(fq.prefill_tok_s) + ' tok/s');
+  if (fq.energy_j_per_tok != null) marks.push(num(fq.energy_j_per_tok) + ' J/tok');
+  if (fq.tdp_util_pct != null) marks.push('TDP ' + ptPct(fq.tdp_util_pct));
+  if (fq.usd_per_M_capex != null) marks.push('CapEx ' + num(fq.usd_per_M_capex));
+  if (fq.usd_per_M_opex != null) marks.push('OpEx ' + num(fq.usd_per_M_opex));
+  if (fq.capex_share != null) marks.push('CapEx ' + ptShare(fq.capex_share));
+  if (fq.opex_share != null) marks.push('OpEx ' + ptShare(fq.opex_share));
+  if (fq.decode_bound) marks.push('D ' + String(fq.decode_bound));
+  if (fq.prefill_bound) marks.push('P ' + String(fq.prefill_bound));
+  if (fq.batch != null) marks.push('batch ' + ptIntText(fq.batch));
+  if (fq.error) marks.push(String(fq.error));
+  return marks;
+}
+function ptFreqTable(rows, homeGhz) {
+  const body = ptList(rows).map((fq) => h('tr', { class: ptFreqClass(fq, homeGhz) },
+    h('td', { class: 'l' }, num(fq.freq_ghz) + ' GHz'),
+    h('td', {}, num(fq.tpot_ms) + ' ms'),
+    h('td', {}, num(fq.ttft_ms) + ' ms'),
+    h('td', {}, num(fq.avg_W) + ' W'),
+    h('td', {}, num(fq.tok_s_per_W) + ' tok/s/W'),
+    h('td', {}, num(fq.usd_per_Mtok) + ' $/1M'),
+    h('td', { class: 'l' }, ptFreqMarks(fq, homeGhz).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['GHz', 'TPOT ms', 'TTFT ms', 'W/卡', 'tok/s/W', '$/1M tokens', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function ptBreakRows(br) {
+  const src = br || {};
+  const share = src.share || {};
+  const joule = src.J || {};
+  const known = {
+    mac: src.mac != null ? src.mac : joule.mac,
+    vec: src.vec != null ? src.vec : joule.vec,
+    sram: src.sram != null ? src.sram : joule.sram,
+    dram: src.dram != null ? src.dram : joule.dram,
+    interconnect: src.interconnect,
+    clock: src.clock != null ? src.clock : joule.clock,
+    static: src.static != null ? src.static : joule.static,
+  };
+  return PT_BREAK_KEYS.map((pair) => {
+    const key = pair[0];
+    const label = pair[1];
+    let j = known[key];
+    if (j == null && key === 'interconnect') {
+      const io = joule.io, noc = joule.noc, wire = joule.wire;
+      if (io != null || noc != null || wire != null) {
+        j = (io || 0) + (noc || 0) + (wire || 0);
+      }
+    }
+    let sh = share[key];
+    if (sh == null && key === 'interconnect') {
+      const io = share.io, noc = share.noc, wire = share.wire;
+      if (io != null || noc != null || wire != null) sh = (io || 0) + (noc || 0) + (wire || 0);
+    }
+    if (sh == null && src.total && j != null) sh = j / src.total;
+    return { key: key, label: label, J: j, share: sh };
+  });
+}
+function ptBreakChart(br) {
+  const rows = ptBreakRows(br).filter((bk) => bk.J != null && isFinite(bk.J));
+  if (!rows.length) return h('div', { class: 'empty' }, '无分项能耗');
+  const W = 760, H = 240, P = { l: 88, r: 24, t: 28, b: 28 };
+  const maxJ = (Math.max.apply(null, rows.map((bk) => bk.J).concat([0])) * 1.12) || 1;
+  const bh = (H - P.t - P.b) / Math.max(1, rows.length);
+  const svg = ptSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(ptSvg('title', {}, 'Decode 能耗分项：MAC / 向量 / SRAM / DRAM / 互连 / 时钟 / 静态'));
+  const colors = {
+    mac: '#3d9cf0', vec: '#67e8f9', sram: '#34d399', dram: '#f59e0b',
+    interconnect: '#a78bfa', clock: '#fbbf24', static: '#f87171',
+  };
+  rows.forEach((bk, i) => {
+    const y = P.t + i * bh;
+    const w = ((W - P.l - P.r) * Math.max(0, bk.J)) / maxJ;
+    svg.append(ptSvg('text', {
+      x: P.l - 8, y: y + bh / 2 + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11,
+    }, bk.label));
+    const rect = ptSvg('rect', {
+      x: P.l, y: y + 4, width: Math.max(2, w), height: Math.max(6, bh - 8),
+      fill: colors[bk.key] || '#3d9cf0', stroke: '#1f2b3b',
+    });
+    rect.append(ptSvg('title', {}, bk.label + ' · ' + num(bk.J) + ' J'
+      + (bk.share == null ? '' : (' · ' + ptShare(bk.share)))));
+    svg.append(rect);
+    svg.append(ptSvg('text', {
+      x: P.l + Math.max(2, w) + 6, y: y + bh / 2 + 4, fill: '#8fa3b8', 'font-size': 11,
+    }, num(bk.J) + ' J'));
+  });
+  return svg;
+}
+function ptBreakTable(br) {
+  const src = br || {};
+  const rows = ptBreakRows(src);
+  if (!rows.some((bk) => bk.J != null)) {
+    return [h('thead', {}, h('tr', {}, h('th', { class: 'l' }, '分项'), h('th', {}, 'J'), h('th', {}, '份额'))),
+      h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 3 }, '无分项能耗')))];
+  }
+  const body = rows.map((bk) => h('tr', {},
+    h('td', { class: 'l' }, bk.label),
+    h('td', {}, num(bk.J) + ' J'),
+    h('td', {}, ptShare(bk.share))));
+  const extra = [];
+  if (src.compute != null) extra.push(h('tr', {}, h('td', { class: 'l' }, '计算 MAC+向量'), h('td', {}, num(src.compute) + ' J'), h('td', {}, '—')));
+  if (src.hbm != null) extra.push(h('tr', {}, h('td', { class: 'l' }, 'HBM'), h('td', {}, num(src.hbm) + ' J'), h('td', {}, '—')));
+  if (src.io != null && src.io) extra.push(h('tr', {}, h('td', { class: 'l' }, 'IO'), h('td', {}, num(src.io) + ' J'), h('td', {}, ptShare((src.share || {}).io))));
+  if (src.static_clock != null) extra.push(h('tr', {}, h('td', { class: 'l' }, '静态+时钟'), h('td', {}, num(src.static_clock) + ' J'), h('td', {}, '—')));
+  if (src.total != null) extra.push(h('tr', { class: 'base' }, h('td', { class: 'l' }, '合计'), h('td', {}, num(src.total) + ' J'), h('td', {}, '100%')));
+  return [h('thead', {}, h('tr', {},
+    ['分项', '能耗 J', '份额'].map((x, i) => h('th', { class: i === 0 ? 'l' : '' }, x)))),
+  h('tbody', {}, body.concat(extra))];
+}
+function ptSensClass(sv, homeVal) {
+  const bits = [];
+  if (homeVal != null && sv.value === homeVal) bits.push('hot');
+  return bits.join(' ') || null;
+}
+function ptSensMarks(sv, homeVal) {
+  const marks = [];
+  if (sv.kind) marks.push(String(sv.kind));
+  if (homeVal != null && sv.value === homeVal) marks.push('当前工作点');
+  if (sv.avg_W != null) marks.push(num(sv.avg_W) + ' W');
+  if (sv.energy_j_per_tok != null) marks.push(num(sv.energy_j_per_tok) + ' J/tok');
+  if (sv.decode_tok_s != null) marks.push(num(sv.decode_tok_s) + ' tok/s');
+  if (sv.tok_s_per_W != null) marks.push(num(sv.tok_s_per_W) + ' tok/s/W');
+  if (sv.usd_per_M_capex != null) marks.push('CapEx ' + num(sv.usd_per_M_capex));
+  if (sv.usd_per_M_opex != null) marks.push('OpEx ' + num(sv.usd_per_M_opex));
+  const share = sv.tco_share || {};
+  if (share.package != null) marks.push('封装 ' + ptShare(share.package));
+  if (share.memory != null) marks.push('内存 ' + ptShare(share.memory));
+  if (share.energy != null) marks.push('电费 ' + ptShare(share.energy));
+  if (share.system != null) marks.push('系统 ' + ptShare(share.system));
+  return marks;
+}
+function ptSensTable(sens, homeKwh, homeUtil, homeLife) {
+  const pack = sens || {};
+  const groups = [
+    ['电价 $/kWh', ptList(pack.electricity), homeKwh],
+    ['利用率', ptList(pack.util), homeUtil],
+    ['摊销年', ptList(pack.life_years), homeLife],
+  ];
+  const body = [];
+  groups.forEach((g) => {
+    g[1].forEach((sv) => {
+      body.push(h('tr', { class: ptSensClass(sv, g[2]) },
+        h('td', { class: 'l' }, g[0]),
+        h('td', {}, num(sv.value)),
+        h('td', {}, num(sv.usd_per_Mtok) + ' $/1M'),
+        h('td', {}, ptShare(sv.capex_share)),
+        h('td', {}, ptShare(sv.opex_share)),
+        h('td', { class: 'l' }, ptSensMarks(sv, g[2]).map((lab) => h('span', { class: 'badge' }, lab)))));
+    });
+  });
+  if (!body.length) {
+    return [h('thead', {}, h('tr', {},
+      ['轴', '取值', '$/1M tokens', 'CapEx 份额', 'OpEx 份额', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 5 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 6 }, '无敏感度数据')))];
+  }
+  return [h('thead', {}, h('tr', {},
+    ['轴', '取值', '$/1M tokens', 'CapEx 份额', 'OpEx 份额', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 5 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function ptRecs(rows) {
+  const list = ptList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.batch == null ? '' : (' · batch ' + ptIntText(rec.batch))))));
+}
+async function runInsightPowerTco() {
+  const v0 = S.ver;
+  const bEl = $('ins-pt-batches');
+  const fEl = $('ins-pt-freq');
+  const tdpEl = $('ins-pt-tdp');
+  const kwhEl = $('ins-pt-kwh');
+  const utilEl = $('ins-pt-util');
+  const lifeEl = $('ins-pt-life');
+  const tpotEl = $('ins-pt-tpot');
+  const ttftEl = $('ins-pt-ttft');
+  const batches = ptReadInts(bEl, 1, PT_SERVING_MAX, 64);
+  const scales = ptReadFloats(fEl, PT_FREQ_MAX);
+  const tdp = ptReadOptFloat(tdpEl, 0, PT_TDP_MAX);
+  const kwh = ptReadOptFloat(kwhEl, 0, PT_KWH_MAX);
+  const util = ptReadOptFloat(utilEl, 0, 1);
+  const life = ptReadOptFloat(lifeEl, 0, PT_LIFE_MAX);
+  const tpot = ptReadOptFloat(tpotEl, 0, PT_SLA_MAX);
+  const ttft = ptReadOptFloat(ttftEl, 0, PT_SLA_MAX);
+  if (batches === undefined || scales === undefined || tdp === undefined || kwh === undefined
+      || util === undefined || life === undefined || tpot === undefined || ttft === undefined) {
+    $('ins-pt-status').textContent = '错误：batch 网格、频率倍率、TDP、电价、利用率、摊销年和 SLA 须合法';
+    $('ins-pt-status').dataset.done = '1';
+    return;
+  }
+  $('ins-pt-status').textContent = '计算中（功耗、能效与 TCO）…';
+  delete $('ins-pt-status').dataset.done;
+  try {
+    const r = await track(req('insight_power_tco', '/api/insight_power_tco', body({
+      batches: batches, freq_scales: scales, tdp_W: tdp, usd_per_kWh: kwh, util: util,
+      life_years: life, max_tpot_ms: tpot, max_ttft_ms: ttft,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const lay = r.layout || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const ek = r.energy_optimal || {};
+    const ck = r.cost_optimal || {};
+    const br = r.breakdown || base.breakdown || {};
+    const sens = r.tco_sensitivity || {};
+    const bits = [
+      sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + ptIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + ptIntText(lay.tp) + ' PP' + ptIntText(lay.pp) + ' EP' + ptIntText(lay.ep) + ' DP' + ptIntText(lay.dp),
+      'batch ' + ptIntText(r.batch) + ' · ctx ' + ptIntText(r.ctx)
+        + ' · prompt ' + ptIntText(r.prompt)
+        + (r.prompt_len == null ? '' : (' · prompt_len ' + ptIntText(r.prompt_len)))
+        + ' · 输出 ' + ptIntText(r.output_len != null ? r.output_len : r.out_len)
+        + (r.gen_len == null ? '' : (' · gen_len ' + ptIntText(r.gen_len))),
+      '时钟 ' + num(r.freq_ghz) + ' GHz · TDP ' + num(r.tdp_W) + ' W'
+        + (r.tdp_src ? (' · ' + r.tdp_src) : ''),
+      '能耗预设 ' + (r.energy_preset || '—') + ' · TCO ' + (r.tco_preset || '—')
+        + (r.cost == null ? '' : (' · 成本 ' + String(r.cost)))
+        + (r.pkg_usd == null ? '' : (' · 封装 $' + num(r.pkg_usd))),
+      '电价 ' + num(r.usd_per_kWh) + ' $/kWh · 利用率 ' + num(r.util)
+        + ' · 摊销 ' + num(r.life_years) + ' 年',
+      (r.max_tpot_ms == null ? 'TPOT SLA 不限' : ('TPOT SLA ' + num(r.max_tpot_ms) + ' ms'))
+        + ' · ' + (r.max_ttft_ms == null ? 'TTFT SLA 不限' : ('TTFT SLA ' + num(r.max_ttft_ms) + ' ms')),
+      'batch 网格 ' + ptJoin(r.batches) + ' · 频率 ' + ptJoin(r.freq_ghz_list) + ' GHz'
+        + (r.freq_scales == null ? '' : (' · 倍率 ' + ptJoin(r.freq_scales))),
+      r.power_caps == null ? '' : ('功耗上限 ' + ptJoin(r.power_caps) + ' W'),
+      r.power_sweep && r.power_sweep.length ? ('功耗扫描 ' + r.power_sweep.length + ' 点') : '',
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() + energy_report() + eval_tco(); no fitted power or cost',
+      '评估 ' + ptIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-pt-summary').textContent = bits.join(' · ');
+    put($('ins-pt-recs'), ptRecs(recs));
+    const energyBatch = sum.energy_optimal_batch != null ? sum.energy_optimal_batch : ek.batch;
+    const costBatch = sum.cost_optimal_batch != null ? sum.cost_optimal_batch : ck.batch;
+    put($('ins-pt-kpis'),
+      kpi('基线平均功耗 / TDP 利用率',
+        (sum.baseline_avg_W != null ? sum.baseline_avg_W : base.avg_W) == null ? '—'
+          : (num(sum.baseline_avg_W != null ? sum.baseline_avg_W : base.avg_W) + ' W'),
+        (sum.baseline_tdp_util_pct != null ? sum.baseline_tdp_util_pct : base.tdp_util_pct) == null
+          ? 'TDP —'
+          : ('TDP ' + ptPct(sum.baseline_tdp_util_pct != null ? sum.baseline_tdp_util_pct : base.tdp_util_pct))
+          + (r.tdp_W == null ? '' : (' · 上限 ' + num(r.tdp_W) + ' W'))
+          + (base.prefill_avg_W == null ? '' : (' · prefill ' + num(base.prefill_avg_W) + ' W'))
+          + (base.decode_tok_s == null ? '' : (' · ' + num(base.decode_tok_s) + ' tok/s'))
+          + (base.tpot_ms == null ? '' : (' · TPOT ' + num(base.tpot_ms) + ' ms'))
+          + (base.ttft_ms == null ? '' : (' · TTFT ' + num(base.ttft_ms) + ' ms'))
+          + (base.sla_ok === false ? ' · 基线未过 SLA' : ''),
+        (sum.baseline_tdp_util_pct != null ? sum.baseline_tdp_util_pct : base.tdp_util_pct) > 90 ? 'warn' : ''),
+      kpi('J/tok',
+        (sum.baseline_j_per_tok != null ? sum.baseline_j_per_tok : base.energy_j_per_tok) == null ? '—'
+          : (num(sum.baseline_j_per_tok != null ? sum.baseline_j_per_tok : base.energy_j_per_tok) + ' J/tok'),
+        (base.energy_mJ_per_tok == null ? '' : (num(base.energy_mJ_per_tok) + ' mJ/tok'))
+          + (base.prefill_j_per_prompt_tok == null ? '' : (' · prefill ' + num(base.prefill_j_per_prompt_tok) + ' J/prompt-tok'))
+          + (base.request_j_per_out_tok == null ? '' : (' · 请求 ' + num(base.request_j_per_out_tok) + ' J/out-tok')),
+        ''),
+      kpi('tok/s/W',
+        (sum.baseline_tok_s_per_W != null ? sum.baseline_tok_s_per_W : base.tok_s_per_W) == null ? '—'
+          : (num(sum.baseline_tok_s_per_W != null ? sum.baseline_tok_s_per_W : base.tok_s_per_W) + ' tok/s/W'),
+        (base.tok_s_per_pkg_W == null ? '' : ('封装 ' + num(base.tok_s_per_pkg_W) + ' tok/s/W'))
+          + (base.tok_s_per_chip == null ? '' : (' · ' + num(base.tok_s_per_chip) + '/卡'))
+          + (base.pkg_W == null ? '' : (' · 封装 ' + num(base.pkg_W) + ' W')),
+        'good'),
+      kpi('$/1M tokens',
+        (sum.baseline_usd_per_Mtok != null ? sum.baseline_usd_per_Mtok : base.usd_per_Mtok) == null ? '—'
+          : (num(sum.baseline_usd_per_Mtok != null ? sum.baseline_usd_per_Mtok : base.usd_per_Mtok) + ' $/1M'),
+        (base.usd_per_M_capex == null ? '' : ('CapEx ' + num(base.usd_per_M_capex)))
+          + (base.usd_per_M_opex == null ? '' : (' · OpEx ' + num(base.usd_per_M_opex)))
+          + (base.capex_share == null ? '' : (' · CapEx ' + ptShare(base.capex_share)))
+          + (base.opex_share == null ? '' : (' · OpEx ' + ptShare(base.opex_share))),
+        ''),
+      kpi('CapEx vs OpEx 拆分',
+        base.capex_share == null && base.opex_share == null ? '—'
+          : (ptShare(base.capex_share) + ' / ' + ptShare(base.opex_share)),
+        (base.tco_share && base.tco_share.package != null ? ('封装 ' + ptShare(base.tco_share.package)) : '封装 —')
+          + (base.tco_share && base.tco_share.memory != null ? (' · 内存 ' + ptShare(base.tco_share.memory)) : '')
+          + (base.tco_share && base.tco_share.system != null ? (' · 系统 ' + ptShare(base.tco_share.system)) : '')
+          + (base.tco_share && base.tco_share.energy != null ? (' · 电费 ' + ptShare(base.tco_share.energy)) : '')
+          + (r.usd_per_kWh == null ? '' : (' · ' + num(r.usd_per_kWh) + ' $/kWh'))
+          + (r.util == null ? '' : (' · 利用率 ' + num(r.util)))
+          + (r.life_years == null ? '' : (' · ' + num(r.life_years) + ' 年')),
+        ''),
+      kpi('能耗最优 / 成本最优 batch 膝点',
+        (energyBatch == null ? '能耗 —' : ('能耗 ' + ptIntText(energyBatch)))
+          + ' / ' + (costBatch == null ? '成本 —' : ('成本 ' + ptIntText(costBatch))),
+        (sum.energy_optimal_j_per_tok == null && ek.energy_j_per_tok == null ? ''
+          : (num(sum.energy_optimal_j_per_tok != null ? sum.energy_optimal_j_per_tok : ek.energy_j_per_tok) + ' J/tok'))
+          + (ek.tok_s_per_W == null ? '' : (' · ' + num(ek.tok_s_per_W) + ' tok/s/W'))
+          + (sum.cost_optimal_usd_per_Mtok == null && ck.usd_per_Mtok == null ? ''
+            : (' · ' + num(sum.cost_optimal_usd_per_Mtok != null ? sum.cost_optimal_usd_per_Mtok : ck.usd_per_Mtok) + ' $/1M'))
+          + (ck.batch == null ? '' : (' · 成本 batch ' + ptIntText(ck.batch)))
+          + (energyBatch != null && costBatch != null && energyBatch !== costBatch
+            ? ' · 能耗与成本膝点不一致' : ' · 扫描范围内膝点一致或仅一侧可行'),
+        energyBatch != null || costBatch != null ? 'good' : 'warn'));
+    put($('ins-pt-chart'), ptBatchChart(r.batch_sweep, energyBatch, costBatch, r.batch));
+    put($('ins-pt-tbl'), ptBatchTable(r.batch_sweep, energyBatch, costBatch, r.batch));
+    put($('ins-pt-freq-tbl'), ptFreqTable(r.freq_sweep, r.freq_ghz));
+    put($('ins-pt-break'), ptBreakChart(br));
+    put($('ins-pt-break-tbl'), ptBreakTable(br));
+    put($('ins-pt-sens'), ptSensTable(sens, r.usd_per_kWh, r.util, r.life_years));
+    $('ins-pt-status').textContent = '完成 · ' + (r.model_id || '—') + ' · '
+      + ((sum.baseline_avg_W != null ? sum.baseline_avg_W : base.avg_W) == null ? 'W —'
+        : (num(sum.baseline_avg_W != null ? sum.baseline_avg_W : base.avg_W) + ' W'))
+      + ((sum.baseline_j_per_tok != null ? sum.baseline_j_per_tok : base.energy_j_per_tok) == null ? ''
+        : (' · ' + num(sum.baseline_j_per_tok != null ? sum.baseline_j_per_tok : base.energy_j_per_tok) + ' J/tok'))
+      + (energyBatch == null ? '' : (' · 能耗膝点 batch ' + ptIntText(energyBatch)))
+      + (costBatch == null ? '' : (' · 成本膝点 batch ' + ptIntText(costBatch)))
+      + staleTag(v0);
+    $('ins-pt-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-pt-status').textContent = '错误：' + ptErrText(raw);
+    $('ins-pt-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -7033,6 +7661,7 @@ function paintPanel() {
   syncSpecInputs();
   syncPdInputs();
   syncSramInputs();
+  syncPowerTcoInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -7333,6 +7962,7 @@ async function init() {
   syncSpecInputs();
   syncPdInputs();
   syncSramInputs();
+  syncPowerTcoInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -7380,6 +8010,15 @@ async function init() {
   $('ins-sram-bw').addEventListener('input', () => { $('ins-sram-bw').dataset.touched = '1'; });
   $('ins-sram-batches').addEventListener('input', () => { $('ins-sram-batches').dataset.touched = '1'; });
   $('ins-sram-seqs').addEventListener('input', () => { $('ins-sram-seqs').dataset.touched = '1'; });
+  $('ins-pt-run').addEventListener('click', runInsightPowerTco);   // 0.561
+  $('ins-pt-batches').addEventListener('input', () => { $('ins-pt-batches').dataset.touched = '1'; });
+  $('ins-pt-freq').addEventListener('input', () => { $('ins-pt-freq').dataset.touched = '1'; });
+  $('ins-pt-tdp').addEventListener('input', () => { $('ins-pt-tdp').dataset.touched = '1'; });
+  $('ins-pt-kwh').addEventListener('input', () => { $('ins-pt-kwh').dataset.touched = '1'; });
+  $('ins-pt-util').addEventListener('input', () => { $('ins-pt-util').dataset.touched = '1'; });
+  $('ins-pt-life').addEventListener('input', () => { $('ins-pt-life').dataset.touched = '1'; });
+  $('ins-pt-tpot').addEventListener('input', () => { $('ins-pt-tpot').dataset.touched = '1'; });
+  $('ins-pt-ttft').addEventListener('input', () => { $('ins-pt-ttft').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
