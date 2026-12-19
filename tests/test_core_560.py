@@ -47,6 +47,7 @@ _PRIOR = {
     "longcat-flash-thinking-2601-fp8",
     "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
     "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash", "flint",
+    "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8",
 }
 _MOE = (
     ("gemma-4-26b-a4b-it", "google/gemma-4-26B-A4B-it", 345),
@@ -213,7 +214,7 @@ def _unbound(m):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.561.0"
+    assert __version__ == "0.562.0"
     assert _WIDTH26 == 232320
     assert _TOPK26 * _DE26 == 5632
     assert _TOPK26 * _DE26 + _INNER26 == 7744
@@ -221,7 +222,7 @@ def test_version_catalog_and_tables():
     assert _WIDTH12 == 737280
     assert _WIDTH4 == 430080
     assert _WIDTH2 == 337920
-    assert len(_PRIOR) == 34
+    assert len(_PRIOR) == 37
     assert len(_FAMILY) == 11
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -238,7 +239,7 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
     assert set(vr.RULES) == {

@@ -82,12 +82,12 @@ def _insight(scn: Scenario | None = None, **kw):
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.561.0"
+    assert __version__ == "0.562.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
     assert DEFAULT_MODEL == "qwen3-8b"
     assert DEFAULT_BATCHES == (1, 2, 4, 8, 16, 32, 64)
     assert DEFAULT_FREQ_SCALES == (0.5, 0.75, 1.0, 1.25)

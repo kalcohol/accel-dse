@@ -52,9 +52,6 @@ _PRIOR = {
 _EXCLUDED = (
     ("longcat-flash-chat-fp8", 107, "LongcatFlashForCausalLM"),
     ("longcat-flash-thinking-fp8", 108, "LongcatFlashForCausalLM"),
-    ("longcat-flash-lite", 109, "LongcatFlashNgramForCausalLM"),
-    ("longcat-flash-lite-fp8", 110, "LongcatFlashNgramForCausalLM"),
-    ("longcat-flash-omni", 114, "LongcatFlashOmniForCausalLM"),
     ("longcat-flash-omni-fp8", 115, "LongcatFlashOmniForCausalLM"),
 )
 _TAG = "longcat flash"
@@ -115,7 +112,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.561.0"
+    assert __version__ == "0.562.0"
     assert _HITS == 8
     assert _WIDTH == 802816
     ids = [e["id"] for e in entries()]
@@ -131,12 +128,13 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
         "longcat-flash-thinking-2601", "longcat-flash-prover",
         "longcat-flash-thinking-2601-fp8",
         "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
         "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash", "flint",
+        "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8",
         }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES

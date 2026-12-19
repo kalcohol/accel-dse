@@ -47,6 +47,7 @@ _PRIOR = {
     "longcat-flash-thinking-2601-fp8",
     "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
     "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash", "flint",
+    "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8",
 }
 _TEXT_21B = (
     ("ernie-4.5-21b-a3b-pt", "baidu/ERNIE-4.5-21B-A3B-PT", 117, 1),
@@ -225,13 +226,13 @@ def _width(m, phase):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.561.0"
+    assert __version__ == "0.562.0"
     assert _WIDTH28 == 344064
     assert _WIDTH28 == _WIDTH21
     assert _WIDTH424 == 1548288
     assert _WIDTH300 == 1548288
     assert _WIDTH03 == 55296
-    assert len(_PRIOR) == 34
+    assert len(_PRIOR) == 37
     assert len(_FAMILY) == 14
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
@@ -248,7 +249,7 @@ def test_version_catalog_and_tables():
     assert kinds["routed_plain_silu_product"] == 13
     assert vr.UNBOUND_PRODUCT_RULES["ernie-4.5-0.3b-pt"] == "dense_silu_product"
     assert "ernie-4.5-0.3b-base-pt" not in vr.UNBOUND_PRODUCT_RULES
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
     for mid, *_rest in _TEXT_21B:

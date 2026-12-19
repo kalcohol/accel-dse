@@ -47,8 +47,13 @@ EXTRA_TAIL = [
     # 0.337: Carbon-X (2026-10-22; stock Qwen3ForCausalLM + dna_config 6-mer tags, bf16 as released)
     ("carbon-x", "HuggingFaceBio/Carbon-X"),
     # 0.355: MiniMax M3.1-Flash (2026-10-23; native multimodal MoE ~428B / 23B, block-level max-scored sparse attention)
+    # 0.562: text hidden_act is swigluoai, not silu. The frozen product
+    # rules bill silu(gate)*up, so this row stays off Phase C. Expert
+    # GEMMs are NVFP4 while act_fmt stays bf16.
     ("minimax-m3.1-flash", "MiniMaxAI/MiniMax-M3.1-Flash"),
     # 0.356: MiniMax M3 (non-Flash) + M2.7 (2026-10-23; M3 ~426B / 23B same block-level MSA, M2.7 ~229B / 29B fp8)
+    # 0.562: M3 text hidden_act is swigluoai, so the row stays off Phase C.
+    # M2.7 stays on UNBOUND_PRODUCT_RULES as routed_plain_silu_product.
     ("minimax-m3", "MiniMaxAI/MiniMax-M3"),
     ("minimax-m2.7", "MiniMaxAI/MiniMax-M2.7"),
     # 0.114 coverage refresh (official releases 2026-10-12 / 13; public config.json + safetensors headers)
@@ -91,9 +96,13 @@ EXTRA_TAIL = [
     ("longcat-flash-thinking-fp8", "meituan-longcat/LongCat-Flash-Thinking-FP8"),
     # 0.400: LongCat-Flash-Lite. LongcatFlashNgramForCausalLM. Same dual-sublayer decoder.
     # N-gram tables are lookups. Projections are bf16 GEMMs. HF and vLLM drop model.mtp.*.
+    # 0.562: bills dense_silu_product and routed_gated_silu_product.
+    # Width is 14 * 6144 + 14 * 8 * 1024 = 200,704. There is no MTP.
     ("longcat-flash-lite", "meituan-longcat/LongCat-Flash-Lite"),
     # Lite-FP8 quantizes experts, dense MLP, and attention (disable_quant_module is empty).
     # kv_a scale tiles are not the uniform 128 ratio. N-gram tables and projections stay bf16.
+    # 0.562: ignored names are the router, norms, embeddings, n-gram tables,
+    # and the head. Expert and dense GEMMs are fp8 and match act_fmt fp8.
     ("longcat-flash-lite-fp8", "meituan-longcat/LongCat-Flash-Lite-FP8"),
     # 0.401: LongCat-Flash-Thinking-2601. LongcatForCausalLM (architectures: LongcatCausalLM).
     # Same tensor names, dtypes, and shapes as Chat, including model.mtp.*. Main stack is
@@ -110,9 +119,13 @@ EXTRA_TAIL = [
     # with a width-pair projector. Audio is an FSMN encoder. Codebook embeddings and output
     # heads sit beside the language safetensors. 0.403 bills the 24k waveform
     # decoder in audio_codec/*.pt (fp32, core/longcat_codec.py). It is outside params().
+    # 0.562: the language stack bills dense_silu_product and
+    # routed_gated_silu_product. Width is 802,816. Vision, audio, codebook
+    # lookup, and the codec are not catalog layers. There is no MTP.
     ("longcat-flash-omni", "meituan-longcat/LongCat-Flash-Omni"),
     # Omni-FP8 uses the same ignored_layers rule. Blocks 23-27 keep experts and dense MLP
     # in bf16. There is no MTP. Towers are the bf16 .pt files.
+    # 0.562: those bf16 blocks do not match act_fmt fp8, so the row stays off.
     ("longcat-flash-omni-fp8", "meituan-longcat/LongCat-Flash-Omni-FP8"),
     # 0.376: Hunyuan-A13B-Instruct. Text MoE only (vit fields are null). Mixed shared MLP + q/k RMSNorm.
     ("hunyuan-a13b-instruct", "tencent/Hunyuan-A13B-Instruct"),
@@ -175,6 +188,9 @@ EXTRA_TAIL = [
     ("mistral-small-3.1-24b-instruct-2503", "mistralai/Mistral-Small-3.1-24B-Instruct-2503"),
     # 0.390: MiniMax-M2 / M2.1 / M2.5 share M2.7 tensor shapes. max_position_embeddings
     # is 196608 (M2.7 is 204800). Five 40-byte shards on M2 / M2.1 are outside the index.
+    # 0.562: these rows stay on UNBOUND_PRODUCT_RULES as
+    # routed_plain_silu_product. There is no shared expert and no dense
+    # prefix, so Phase C has only one rule id.
     ("minimax-m2", "MiniMaxAI/MiniMax-M2"),
     ("minimax-m2.1", "MiniMaxAI/MiniMax-M2.1"),
     ("minimax-m2.5", "MiniMaxAI/MiniMax-M2.5"),

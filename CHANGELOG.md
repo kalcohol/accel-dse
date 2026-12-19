@@ -6,6 +6,32 @@
 
 
 
+## [0.562.0] — 2026-12-19
+
+### MiniMax-M3 与 LongCat-Flash-Omni 审计：Omni BF16 与 Lite 两行入账 Phase C
+
+这一轮按 0.546、0.550、0.556、0.558、0.560 的 Phase C 规则，把目录里每一条 `minimax-*` 和 `longcat-*` 都对过 `hidden_act`、门控 SwiGLU、稠密层、路由专家、共享专家、零计算专家、并行稠密 FFN、`act_fmt`、量化、MTP，以及视觉塔和音频塔。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。MiniMax 八行，LongCat 十一行。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40。
+
+MiniMax：
+
+- `minimax-text-01`（下标 27）、`minimax-m1-80k`（28）仍在前 60 行的 `minimax_swiglu` allow 行。allow 行不能进入 `UNBOUND_MULTI_PRODUCT_RULES`。
+- `minimax-h3`（67）是视频 DiT 域行，不是语言 FFN 栈。不入账。
+- `minimax-m3.1-flash`（91）、`minimax-m3`（92）：文本 `hidden_act` 是 `swigluoai`（alpha 1.702，limit 7.0），不是 silu。几何上是前 3 层稠密宽度 12288，其后 57 层 MoE，128 专家 top-4，专家和共享专家宽度 3072，共享专家 1 个。若按 silu 计，宽度是 `3 * 12288 + 57 * (4 * 3072 + 3072) = 912,384`。激活公式对不上冻结的 silu 规则。M3.1-Flash 的专家 GEMM 是 NVFP4，`act_fmt` 仍是 bf16。视觉塔是 CLIP gelu，不是目录层。两行都不入账。
+- `minimax-m2.7`（93）、`minimax-m2`（141）、`minimax-m2.1`（142）、`minimax-m2.5`（143）仍在 `UNBOUND_PRODUCT_RULES`，单条规则 `routed_plain_silu_product`。62 层 MoE，256 专家 top-8，宽度 1536，没有共享专家，也没有稠密前缀。Phase C 需要至少两条规则。
+
+LongCat：
+
+- 已入账的 `longcat-flash-chat`（105）、`longcat-flash-thinking`（106）、`longcat-flash-thinking-2601`（111）、`longcat-flash-prover`（112）、`longcat-flash-thinking-2601-fp8`（113）保持原来的两条规则，宽度 802,816。
+- `longcat-flash-chat-fp8`（107）、`longcat-flash-thinking-fp8`（108）、`longcat-flash-omni-fp8`（115）的部分专家和稠密块仍是 bf16，`act_fmt` 是 fp8。`mlp_mul` 跟 `act_fmt`，对不上这些 GEMM。不入账。
+- `longcat-flash-omni`（114）的语言栈就是 Flash 双亚层解码器，没有 MTP。发布 JSON 省略 `model_type` 和 `hidden_act`，类默认激活是 silu。稠密亚层是 `dense_silu_product`。路由专家是门控 SwiGLU。恒等零专家和 MoE 亚层上的并行稠密宽度使 `routed_plain` 与 `routed_shared_one` 失败，路由规则是 `routed_gated_silu_product`。宽度 `28 * 12288 + 28 * 8 * 2048 = 802,816`。视觉塔 `longcatvit`、FSMN 音频、码本查找和 codec 都不是目录层。权重和激活是 bf16。本轮入账。
+- `longcat-flash-lite`（109）、`longcat-flash-lite-fp8`（110）是同一套双亚层解码器：14 个 block，hidden 3072，稠密宽度 6144，256 个路由专家，128 个恒等零专家，top-12，专家宽度 1024。命中数 `12 * 256 / 384 = 8`。宽度 `14 * 6144 + 14 * 8 * 1024 = 200,704`。没有 MTP。n-gram 表是查找，投影保持 bf16，不是乘积位点。Lite-FP8 没有忽略专家或稠密投影，这些 GEMM 是 fp8，与 `act_fmt` fp8 一致。注意力是 fp8，不是乘积位点。两行入账。
+
+三条新行的每一层主栈都写入 `("dense_silu_product", "routed_gated_silu_product")`。`product_rule` 保持空。`vec_kind` 保持空。MoE 亚层上的并行稠密 SiLU 仍是历史上的 `act`，不插入 `mlp_mul`。扰动配置在 builder 之前拒绝。
+
+`UNBOUND_MULTI_PRODUCT_RULES` 从 34 增至 37。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.561.0] — 2026-12-19
 
 ### 功耗、能效与 TCO 成本选型面板
