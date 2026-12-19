@@ -409,3 +409,20 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-spec-batch-chart svg circle { cursor: pointer; }
 #ins-spec-chart svg rect:hover,
 #ins-spec-batch-chart svg circle:hover { stroke: #e7eef6; stroke-width: 2; }
+
+/* 0.553: prefill-decode disaggregation and ratio sizing */
+#ins-pd-kpis { margin: 8px 0; }
+#ins-pd-kpis .badge { margin-right: 4px; }
+#ins-pd-tbl tr.best td { background: rgba(52, 211, 153, .12); }
+#ins-pd-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-pd-tbl tr.oom td { color: var(--danger); }
+#ins-pd-tbl td .badge, #ins-pd-kv-tbl td .badge, #ins-pd-xo td .badge { margin: 0 4px 2px 0; }
+#ins-pd-kv-tbl tr.floor td { background: rgba(52, 211, 153, .12); }
+#ins-pd-kv-tbl tr.hot td { box-shadow: inset 3px 0 0 #fbbf24; }
+#ins-pd-xo tr.cross td { background: rgba(245, 158, 11, .14); }
+#ins-pd-xo tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-pd-xo tr.win td { background: rgba(52, 211, 153, .12); }
+#ins-pd-chart svg rect,
+#ins-pd-kv-chart svg rect { cursor: pointer; }
+#ins-pd-chart svg rect:hover,
+#ins-pd-kv-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }

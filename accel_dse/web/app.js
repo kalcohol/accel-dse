@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -585,6 +585,7 @@ function cardsNote() {
   syncSlaInputs();
   syncQuantInputs();
   syncSpecInputs();
+  syncPdInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -736,7 +737,8 @@ function invalidate() {
   // 0.541: + the serving SLA goodput panel (channel insight_sla is the req() cancel key)
   // 0.545: + the quantization / precision panel (channel insight_quant is the req() cancel key)
   // 0.549: + the speculative decoding / MTP panel (channel insight_spec is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.553: + the prefill-decode disaggregation panel (channel insight_pd is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -5371,6 +5373,591 @@ async function runInsightSpec() {
   }
 }
 
+/* 0.553: Prefill-decode disaggregation and ratio sizing (/api/insight_pd, core/pd_insight.py).
+   Text goes through h() / textContent. The insight_pd channel aborts the previous run. */
+const PD_CHIPS_MIN = 2;
+const PD_CHIPS_MAX = 256;
+const PD_PROMPT_MAX = 16777216;
+const PD_KV_DEFAULT = [25, 50, 100, 200, 400];
+const PD_PROMPT_DEFAULT = [512, 2048, 8192, 32768];
+function pdIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function pdList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function pdJoin(xs) {
+  const list = pdList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function pdBound(name) {
+  if (!name) return '—';
+  if (Object.prototype.hasOwnProperty.call(BOUND_ZH, name)) return boundTag(name);
+  return String(name);
+}
+function pdBottleneck(name) {
+  const zh = {
+    prefill: 'prefill 池', decode: 'decode 池', kv_transfer: 'KV 传输',
+    host: '主机', host_write: '主机写回',
+  };
+  if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(zh, name)) return name ? String(name) : '—';
+  return zh[name];
+}
+function pdSpeedup(now, base) {
+  if (now == null || base == null || !(base > 0) || !isFinite(now) || !isFinite(base)) return null;
+  return now / base;
+}
+function pdSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function pdCross(x, y, color) {
+  const d = 4.5;
+  return pdSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function pdErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0) {
+    return 'Prefill-Decode 分离洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型。';
+  }
+  if (s.indexOf('total_chips') >= 0 && (s.indexOf('[2,') >= 0 || s.indexOf('must be an integer') >= 0
+      || s.indexOf('< 2') >= 0 || s.indexOf('must be') >= 0)) {
+    return '总卡数须为不小于 2 的整数（最多 256），并且能放下 prefill 与 decode 两个池。';
+  }
+  if (s.indexOf('multiple of both replica') >= 0) {
+    return '总卡数须同时是 prefill 与 decode 副本卡数的倍数。';
+  }
+  if (s.indexOf('at least one prefill replica') >= 0) {
+    return '总卡数至少要放下一个 prefill 副本和一个 decode 副本。';
+  }
+  if (s.indexOf('no feasible') >= 0) {
+    return '当前卡数下没有可行的 PD 切分。请增加总卡数，或先保证两个池都能放下模型。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请增加总卡数、降低 batch / 上下文，或换更大显存。';
+  }
+  if (s.indexOf('kv_bw') >= 0) {
+    return 'KV 带宽须为正有限数。';
+  }
+  if (s.indexOf('prompt_lens') >= 0) {
+    return 'prompt 长度列表不合法。';
+  }
+  return s;
+}
+function pdPoolOr8() {
+  if (S.sc && S.sc.pd && S.sc.pd.enabled) {
+    const p = Number(S.sc.pd.prefill_cards) || 0;
+    const d = Number(S.sc.pd.decode_cards) || 0;
+    const n = p + d;
+    if (n >= PD_CHIPS_MIN && n <= PD_CHIPS_MAX) return n;
+  }
+  if (S.sc && S.sc.layout) {
+    const n = cards();
+    if (n >= PD_CHIPS_MIN) return Math.min(PD_CHIPS_MAX, n);
+  }
+  return 8;
+}
+function pdReadChips(el) {
+  if (!el) return pdPoolOr8();
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return pdPoolOr8();
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < PD_CHIPS_MIN || n > PD_CHIPS_MAX) return undefined;
+  return n;
+}
+function pdReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function pdReadBws(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || !(n > 0) || n >= 1e7) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function syncPdInputs() {
+  const chips = $('ins-pd-chips');
+  if (chips && !chips.dataset.touched) chips.value = String(pdPoolOr8());
+  const kvEl = $('ins-pd-kv');
+  if (kvEl && !kvEl.dataset.touched && !String(kvEl.value || '').trim()) {
+    kvEl.value = PD_KV_DEFAULT.join(', ');
+  }
+  const prEl = $('ins-pd-prompts');
+  if (prEl && !prEl.dataset.touched) {
+    const vals = PD_PROMPT_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.prompt) && S.sc.serving.prompt >= 1
+        && S.sc.serving.prompt <= PD_PROMPT_MAX && vals.indexOf(S.sc.serving.prompt) < 0) {
+      vals.push(S.sc.serving.prompt);
+    }
+    vals.sort((a, b) => a - b);
+    prEl.value = vals.join(', ');
+  }
+}
+function pdRatioClass(row, bestP, bestD) {
+  const bits = [];
+  if (row.feasible === false) bits.push('oom');
+  if (bestP != null && bestD != null && row.n_prefill_instances === bestP && row.n_decode_instances === bestD) {
+    bits.push('best');
+  }
+  return bits.join(' ') || null;
+}
+function pdRatioMarks(row, bestP, bestD) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (bestP != null && bestD != null && row.n_prefill_instances === bestP && row.n_decode_instances === bestD) {
+    marks.push('最优切分');
+  }
+  if (row.pd_wins) marks.push('PD 占优');
+  if (row.beats_colocated_throughput) marks.push('吞吐高于合并');
+  if (row.beats_colocated_ttft) marks.push('TTFT 更好');
+  if (row.beats_colocated_tpot) marks.push('TPOT 更好');
+  if (row.bottleneck) marks.push(pdBottleneck(row.bottleneck));
+  if (row.engine_bottleneck) marks.push(String(row.engine_bottleneck));
+  if (row.prefill_bound) marks.push('P ' + String(row.prefill_bound));
+  if (row.decode_bound) marks.push('D ' + String(row.decode_bound));
+  if (row.prefill_share != null) marks.push('P 份额 ' + pct(row.prefill_share));
+  if (row.prefill_batch != null) marks.push('P batch ' + pdIntText(row.prefill_batch));
+  return marks;
+}
+function pdRatioTable(rows, base, bestP, bestD) {
+  const head = [];
+  if (base) {
+    head.push(h('tr', { class: 'base' },
+      h('td', { class: 'l' }, '合并部署'),
+      h('td', {}, pdIntText(base.cards) + ' 卡 / ' + pdIntText(base.replicas) + ' 副本'),
+      h('td', {}, '—'),
+      h('td', {}, '—'),
+      h('td', {}, '—'),
+      h('td', {}, num(base.throughput_req_s)),
+      h('td', {}, num(base.throughput_tok_s)),
+      h('td', {}, num(base.ttft_ms)),
+      h('td', {}, num(base.tpot_eff_ms != null ? base.tpot_eff_ms : base.tpot_ms)),
+      h('td', {}, '1×'),
+      h('td', {}, pdBound(base.prefill_bound) + ' / ' + pdBound(base.decode_bound)),
+      h('td', { class: 'l' }, [
+        base.fits ? '可行' : '不可行',
+        '场景基线',
+      ].map((lab) => h('span', { class: 'badge' }, lab)))));
+  }
+  const body = pdList(rows).map((row) => h('tr', { class: pdRatioClass(row, bestP, bestD) },
+    h('td', { class: 'l' }, pdIntText(row.n_prefill_instances) + ' + ' + pdIntText(row.n_decode_instances)),
+    h('td', {}, pdIntText(row.prefill_cards) + ' / ' + pdIntText(row.decode_cards)),
+    h('td', {}, num(row.prefill_cap_req_s)),
+    h('td', {}, num(row.decode_cap_req_s)),
+    h('td', {}, num(row.kv_cap_req_s)),
+    h('td', {}, num(row.req_s != null ? row.req_s : row.throughput_req_s)),
+    h('td', {}, num(row.throughput_tok_s)
+      + (row.goodput_tok_s == null ? '' : (' · gp ' + num(row.goodput_tok_s)))
+      + (row.goodput_per_card == null ? '' : (' · ' + num(row.goodput_per_card) + '/卡'))),
+    h('td', {}, num(row.ttft_ms)
+      + (row.prefill_ttft_ms == null ? '' : (' · P ' + num(row.prefill_ttft_ms)))
+      + (row.kv_transfer_ms == null ? '' : (' · KV ' + num(row.kv_transfer_ms)))
+      + (row.kv_exposed_ms == null ? '' : (' · 暴露 ' + num(row.kv_exposed_ms)))
+      + (row.kv_share_of_ttft == null ? '' : (' · ' + pct(row.kv_share_of_ttft)))
+      + (row.kv_GBps == null ? '' : (' · ' + num(row.kv_GBps) + ' GB/s'))
+      + (row.ttft_speedup == null ? '' : (' · ' + num(row.ttft_speedup) + '×'))),
+    h('td', {}, num(row.tpot_ms)
+      + (row.tpot_speedup == null ? '' : (' · ' + num(row.tpot_speedup) + '×'))
+      + (row.prefill_util == null ? '' : (' · P ' + pct(row.prefill_util)))
+      + (row.decode_util == null ? '' : (' · D ' + pct(row.decode_util)))
+      + (row.kv_util == null ? '' : (' · KV ' + pct(row.kv_util)))),
+    h('td', {}, row.speedup_vs_colocated == null ? '—' : (num(row.speedup_vs_colocated) + '×')),
+    h('td', {}, pdBottleneck(row.bottleneck)),
+    h('td', { class: 'l' }, pdRatioMarks(row, bestP, bestD).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['切分 P+D', '卡数 P / D', 'prefill req/s', 'decode req/s', 'KV 池 req/s',
+      '系统 req/s', 'tok/s', 'TTFT ms（含 KV）', 'decode TPOT ms', '相对合并', '瓶颈池', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 11 ? 'l' : '' }, x)))),
+  h('tbody', {}, head.concat(body))];
+}
+function pdRatioChart(rows, bestP, bestD) {
+  const pts = pdList(rows).filter((row) => row && isFinite(row.n_prefill_instances) && isFinite(row.n_decode_instances));
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const rates = pts.map((row) => row.throughput_tok_s).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, rates.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = pdSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(pdSvg('title', {}, 'PD 比例扫描：各切分相对合并部署的吞吐'));
+  svg.append(pdSvg('text', { x: P.l, y: 16, fill: '#34d399', 'font-size': 11 }, '绿 最优切分'));
+  svg.append(pdSvg('text', { x: P.l + 88, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 其他可行切分'));
+  svg.append(pdSvg('text', { x: P.l + 210, y: 16, fill: '#f87171', 'font-size': 11 }, '红 不可行'));
+  svg.append(pdSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(pdSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(pdSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const best = bestP != null && bestD != null
+      && row.n_prefill_instances === bestP && row.n_decode_instances === bestD;
+    const tok = isFinite(row.throughput_tok_s) ? row.throughput_tok_s : 0;
+    const y = Y(tok);
+    const rect = pdSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: row.feasible === false ? '#7f1d1d' : (best ? '#34d399' : '#3d9cf0'),
+      stroke: best ? '#fbbf24' : '#1f2b3b',
+      'stroke-width': best ? 2 : 1,
+    });
+    const tip = 'P' + pdIntText(row.n_prefill_instances) + '+D' + pdIntText(row.n_decode_instances)
+      + ' · ' + num(row.throughput_tok_s) + ' tok/s'
+      + (row.speedup_vs_colocated == null ? '' : (' · ' + num(row.speedup_vs_colocated) + '×'))
+      + ' · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms'
+      + ' · ' + pdBottleneck(row.bottleneck)
+      + (row.engine_bottleneck ? (' · ' + row.engine_bottleneck) : '')
+      + (row.feasible === false ? ' · 不可行' : ' · 可行');
+    rect.append(pdSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false) svg.append(pdCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    svg.append(pdSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: best ? '#fbbf24' : '#8fa3b8', 'font-size': 10,
+    }, pdIntText(row.n_prefill_instances) + '+' + pdIntText(row.n_decode_instances)));
+  });
+  svg.append(pdSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '切分 n_prefill + n_decode（柱高为系统 tok/s）'));
+  return svg;
+}
+function pdKvClass(kv, floor) {
+  const bits = [];
+  if (floor != null && kv.kv_bw_gbps === floor) bits.push('floor');
+  if (kv.kv_stops_dominating === false) bits.push('hot');
+  return bits.join(' ') || null;
+}
+function pdKvMarks(kv, floor) {
+  const marks = [];
+  if (kv.kv_stops_dominating) marks.push('KV 不再主导');
+  else marks.push('KV 仍占 TTFT');
+  if (floor != null && kv.kv_bw_gbps === floor) marks.push('带宽下限');
+  if (kv.bottleneck) marks.push(pdBottleneck(kv.bottleneck));
+  if (kv.kv_share_of_ttft != null) marks.push('暴露 ' + pct(kv.kv_share_of_ttft));
+  if (kv.engine_bottleneck) marks.push(String(kv.engine_bottleneck));
+  return marks;
+}
+function pdKvTable(rows, floor) {
+  const body = pdList(rows).map((kv) => h('tr', { class: pdKvClass(kv, floor) },
+    h('td', { class: 'l' }, num(kv.kv_bw_gbps)),
+    h('td', {}, num(kv.kv_transfer_ms)),
+    h('td', {}, num(kv.kv_exposed_ms)),
+    h('td', {}, kv.kv_share_of_ttft == null ? '—' : pct(kv.kv_share_of_ttft)),
+    h('td', {}, num(kv.ttft_ms)),
+    h('td', {}, num(kv.tpot_ms)),
+    h('td', {}, num(kv.throughput_tok_s)),
+    h('td', {}, num(kv.req_s)),
+    h('td', {}, num(kv.kv_cap_req_s)),
+    h('td', {}, kv.speedup_vs_colocated == null ? '—' : (num(kv.speedup_vs_colocated) + '×')),
+    h('td', {}, pdBottleneck(kv.bottleneck)),
+    h('td', { class: 'l' }, pdKvMarks(kv, floor).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['KV GB/s', '传输 ms', '暴露 ms', '占 TTFT', 'TTFT ms', 'TPOT ms',
+      'tok/s', 'req/s', 'KV 池 req/s', '相对合并', '瓶颈池', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 11 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function pdKvChart(rows, floor) {
+  const pts = pdList(rows).filter((kv) => kv && isFinite(kv.kv_bw_gbps) && kv.kv_bw_gbps > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 260, P = { l: 64, r: 24, t: 36, b: 48 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const shares = pts.map((kv) => kv.kv_share_of_ttft).filter((v) => isFinite(v));
+  const yMax = Math.max(0.12, (Math.max.apply(null, shares.concat([0.1])) * 1.12) || 0.12);
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = pdSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(pdSvg('title', {}, 'KV 传输暴露时间占 TTFT 的份额'));
+  svg.append(pdSvg('text', { x: P.l, y: 16, fill: '#34d399', 'font-size': 11 }, '绿 带宽下限'));
+  svg.append(pdSvg('text', { x: P.l + 88, y: 16, fill: '#f59e0b', 'font-size': 11 }, '黄 KV 仍占 TTFT ≥ 10%'));
+  svg.append(pdSvg('text', { x: P.l + 250, y: 16, fill: '#93c5fd', 'font-size': 11 }, '虚线 10%'));
+  svg.append(pdSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(pdSvg('line', {
+    x1: P.l, x2: W - P.r, y1: Y(0.1), y2: Y(0.1), stroke: '#93c5fd', 'stroke-dasharray': '3 3',
+  }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(pdSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(pdSvg('text', {
+      x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11,
+    }, pct(ys)));
+  }
+  pts.forEach((kv, i) => {
+    const x = P.l + i * bw;
+    const share = isFinite(kv.kv_share_of_ttft) ? kv.kv_share_of_ttft : 0;
+    const y = Y(share);
+    const isFloor = floor != null && kv.kv_bw_gbps === floor;
+    const rect = pdSvg('rect', {
+      x: x + 8, y: y, width: Math.max(6, bw - 16), height: Math.max(2, H - P.b - y),
+      fill: isFloor ? '#34d399' : (kv.kv_stops_dominating ? '#3d9cf0' : '#f59e0b'),
+      stroke: isFloor ? '#fbbf24' : '#1f2b3b',
+      'stroke-width': isFloor ? 2 : 1,
+    });
+    const tip = num(kv.kv_bw_gbps) + ' GB/s'
+      + ' · 暴露 ' + (kv.kv_share_of_ttft == null ? '—' : pct(kv.kv_share_of_ttft))
+      + ' · TTFT ' + num(kv.ttft_ms) + ' ms'
+      + ' · ' + pdBottleneck(kv.bottleneck)
+      + (kv.kv_stops_dominating ? ' · KV 不再主导' : ' · KV 仍占 TTFT');
+    rect.append(pdSvg('title', {}, tip));
+    svg.append(rect);
+    svg.append(pdSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isFloor ? '#fbbf24' : '#8fa3b8', 'font-size': 10,
+    }, num(kv.kv_bw_gbps)));
+  });
+  svg.append(pdSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'KV 带宽 GB/s（柱高为 KV 暴露时间占 TTFT 的份额）'));
+  return svg;
+}
+function pdXoClass(cv, cross, home) {
+  const bits = [];
+  if (cv.feasible === false) bits.push('oom');
+  if (cv.pd_wins) bits.push('win');
+  if (cross != null && cv.prompt_len === cross) bits.push('cross');
+  if (home != null && cv.prompt_len === home) bits.push('home');
+  return bits.join(' ') || null;
+}
+function pdXoMarks(cv, cross, home, xo) {
+  const marks = [];
+  if (cv.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (cv.pd_wins) marks.push('PD 占优');
+  if (cv.beats_colocated_throughput) marks.push('吞吐占优');
+  if (cv.beats_colocated_ttft || cv.beats_colocated_tpot) marks.push('TTFT/TPOT 隔离');
+  if (cross != null && cv.prompt_len === cross) marks.push('交叉 prompt');
+  if (xo && xo.throughput_crossover_prompt_len != null
+      && cv.prompt_len === xo.throughput_crossover_prompt_len) marks.push('吞吐交叉');
+  if (xo && xo.isolation_crossover_prompt_len != null
+      && cv.prompt_len === xo.isolation_crossover_prompt_len) marks.push('隔离交叉');
+  if (home != null && cv.prompt_len === home) marks.push('场景 prompt');
+  if (cv.bottleneck) marks.push(pdBottleneck(cv.bottleneck));
+  if (cv.output_len != null) marks.push('输出 ' + pdIntText(cv.output_len));
+  if (cv.colocated_decode_share != null) marks.push('decode 份额 ' + pct(cv.colocated_decode_share));
+  if (cv.ttft_speedup != null) marks.push('TTFT ' + num(cv.ttft_speedup) + '×');
+  if (cv.tpot_speedup != null) marks.push('TPOT ' + num(cv.tpot_speedup) + '×');
+  return marks;
+}
+function pdXoTable(rows, cross, home, xo) {
+  const body = pdList(rows).map((cv) => h('tr', { class: pdXoClass(cv, cross, home) },
+    h('td', { class: 'l' }, pdIntText(cv.prompt_len)),
+    h('td', {}, num(cv.io_ratio)),
+    h('td', {}, num(cv.colocated_tok_s)),
+    h('td', {}, num(cv.pd_tok_s)),
+    h('td', {}, num(cv.colocated_ttft_ms)),
+    h('td', {}, num(cv.pd_ttft_ms)),
+    h('td', {}, num(cv.colocated_tpot_eff_ms != null ? cv.colocated_tpot_eff_ms : cv.colocated_tpot_ms)),
+    h('td', {}, num(cv.pd_tpot_ms)),
+    h('td', {}, cv.n_prefill_instances == null ? '—'
+      : (pdIntText(cv.n_prefill_instances) + ' + ' + pdIntText(cv.n_decode_instances))),
+    h('td', {}, cv.speedup_vs_colocated == null ? '—' : (num(cv.speedup_vs_colocated) + '×')),
+    h('td', {}, pdBottleneck(cv.bottleneck)),
+    h('td', { class: 'l' }, pdXoMarks(cv, cross, home, xo).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['prompt', 'I/O', '合并 tok/s', 'PD tok/s', '合并 TTFT', 'PD TTFT',
+      '合并有效 TPOT', 'PD TPOT', '最优切分', '相对合并', '瓶颈池', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 11 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+async function runInsightPd() {
+  const v0 = S.ver;
+  const chipsEl = $('ins-pd-chips');
+  const kvEl = $('ins-pd-kv');
+  const prEl = $('ins-pd-prompts');
+  const chips = pdReadChips(chipsEl);
+  const bws = pdReadBws(kvEl);
+  const prompts = pdReadInts(prEl, 1, PD_PROMPT_MAX, 64);
+  if (chips === undefined || bws === undefined || prompts === undefined) {
+    $('ins-pd-status').textContent = '错误：总卡数须为 2..256 的整数，KV 带宽与 prompt 长度列表须合法';
+    $('ins-pd-status').dataset.done = '1';
+    return;
+  }
+  if (chipsEl && document.activeElement !== chipsEl) chipsEl.value = String(chips);
+  $('ins-pd-status').textContent = '计算中（Prefill-Decode 分离与比例）…';
+  delete $('ins-pd-status').dataset.done;
+  try {
+    const r = await track(req('insight_pd', '/api/insight_pd', body({
+      total_chips: chips, kv_bw_gbps_list: bws, prompt_lens: prompts,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const xo = r.workload_crossover || {};
+    const opt = r.optimal || {};
+    const lay = r.layout || {};
+    const pre = r.prefill_layout || {};
+    const rep = r.replica_cards || {};
+    const bits = [
+      sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + pdIntText(r.n_chips) + ' 芯片 · 总池 ' + pdIntText(r.total_chips),
+      'decode 布局 TP' + pdIntText(lay.tp) + ' PP' + pdIntText(lay.pp) + ' EP' + pdIntText(lay.ep) + ' DP' + pdIntText(lay.dp),
+      'prefill 布局 TP' + pdIntText(pre.tp) + ' PP' + pdIntText(pre.pp) + ' EP' + pdIntText(pre.ep) + ' DP' + pdIntText(pre.dp),
+      '副本卡数 prefill ' + pdIntText(rep.prefill) + ' · decode ' + pdIntText(rep.decode)
+        + (r.total_instances == null ? '' : (' · 实例 ' + pdIntText(r.total_instances))),
+      'batch ' + pdIntText(r.batch) + ' · ctx ' + pdIntText(r.ctx)
+        + ' · prompt ' + pdIntText(r.prompt) + ' · 输出 ' + pdIntText(r.output_len != null ? r.output_len : r.out_len)
+        + (r.prompt_len == null ? '' : (' · prompt_len ' + pdIntText(r.prompt_len))),
+      'KV 工作带宽 ' + num(r.kv_bw_gbps) + ' GB/s · 扫描 ' + pdJoin(r.kv_bw_gbps_list),
+      'prompt 扫描 ' + pdJoin(r.prompt_lens),
+      '切分 ' + pdList(r.splits).map((sp) => pdIntText(sp.n_prefill_instances) + '+' + pdIntText(sp.n_decode_instances)).join(', '),
+      r.basis || 'colocated goodput() and PD disagg_report() fluid model; queueing / DES off',
+      '评估 ' + pdIntText(r.evals) + ' 次',
+    ];
+    $('ins-pd-summary').textContent = bits.join(' · ');
+    const splitText = sum.best_n_prefill_instances == null
+      ? '—'
+      : (pdIntText(sum.best_n_prefill_instances) + ' + ' + pdIntText(sum.best_n_decode_instances));
+    const floorText = (sum.kv_bw_floor_gbps != null ? sum.kv_bw_floor_gbps : r.kv_bw_floor_gbps);
+    put($('ins-pd-kpis'),
+      kpi('最优切分 P+D',
+        splitText,
+        (sum.best_prefill_cards == null ? '没有可行 PD 切分'
+          : ('prefill ' + pdIntText(sum.best_prefill_cards) + ' 卡 · decode ' + pdIntText(sum.best_decode_cards) + ' 卡'))
+          + (opt.n_prefill_instances == null ? ''
+            : (' · 最优 ' + pdIntText(opt.n_prefill_instances) + '+' + pdIntText(opt.n_decode_instances)))
+          + (opt.prefill_share == null ? '' : (' · prefill 份额 ' + pct(opt.prefill_share))),
+        sum.best_n_prefill_instances ? 'good' : 'warn'),
+      kpi('相对合并加速',
+        sum.best_speedup == null ? '—' : (num(sum.best_speedup) + '×'),
+        (sum.best_throughput_tok_s == null ? '—' : (num(sum.best_throughput_tok_s) + ' tok/s'))
+          + (sum.colocated_tok_s == null && base.throughput_tok_s == null ? ''
+            : (' · 合并 ' + num(base.throughput_tok_s != null ? base.throughput_tok_s : sum.colocated_tok_s) + ' tok/s'))
+          + (opt.speedup_vs_colocated == null ? '' : (' · 最优 ' + num(opt.speedup_vs_colocated) + '×'))
+          + (sum.pd_wins_throughput ? ' · 吞吐高于合并' : ''),
+        sum.best_speedup != null && sum.best_speedup > 1 ? 'good' : 'warn'),
+      kpi('TTFT / TPOT',
+        sum.best_ttft_ms == null ? '—' : (num(sum.best_ttft_ms) + ' ms'),
+        (sum.best_tpot_ms == null ? '—' : ('TPOT ' + num(sum.best_tpot_ms) + ' ms'))
+          + (sum.best_ttft_speedup == null ? '' : (' · TTFT ' + num(sum.best_ttft_speedup) + '×'))
+          + (sum.best_tpot_speedup == null ? '' : (' · TPOT ' + num(sum.best_tpot_speedup) + '×'))
+          + (sum.colocated_ttft_ms == null && base.ttft_ms == null ? ''
+            : (' · 合并 TTFT ' + num(base.ttft_ms != null ? base.ttft_ms : sum.colocated_ttft_ms) + ' ms'))
+          + (sum.colocated_tpot_eff_ms == null && base.tpot_eff_ms == null ? ''
+            : (' · 合并有效 TPOT ' + num(base.tpot_eff_ms != null ? base.tpot_eff_ms : sum.colocated_tpot_eff_ms) + ' ms'))
+          + (opt.ttft_ms == null ? '' : (' · 最优 TTFT ' + num(opt.ttft_ms) + ' ms'))
+          + (opt.tpot_ms == null ? '' : (' · 最优 TPOT ' + num(opt.tpot_ms) + ' ms'))
+          + (sum.pd_wins_isolation ? ' · TTFT/TPOT 隔离更好' : ''),
+        ''),
+      kpi('瓶颈池 / KV 带宽下限',
+        pdBottleneck(sum.bottleneck || opt.bottleneck),
+        (floorText == null ? '扫描范围内 KV 仍占 TTFT 较大份额'
+          : ('KV 下限 ' + num(floorText) + ' GB/s'))
+          + (opt.kv_share_of_ttft == null ? '' : (' · 最优暴露 ' + pct(opt.kv_share_of_ttft)))
+          + (opt.kv_exposed_ms == null ? '' : (' · 暴露 ' + num(opt.kv_exposed_ms) + ' ms'))
+          + (opt.kv_transfer_ms == null ? '' : (' · 传输 ' + num(opt.kv_transfer_ms) + ' ms'))
+          + (opt.engine_bottleneck == null ? '' : (' · 引擎 ' + opt.engine_bottleneck)),
+        floorText == null ? 'warn' : 'good'),
+      kpi('Prompt 交叉',
+        sum.crossover_prompt_len == null && xo.crossover_prompt_len == null ? '—'
+          : pdIntText(sum.crossover_prompt_len != null ? sum.crossover_prompt_len : xo.crossover_prompt_len),
+        (xo.pd_wins_any ? 'PD 已开始占优' : '扫描范围内合并部署仍合适')
+          + (sum.throughput_crossover_prompt_len == null && xo.throughput_crossover_prompt_len == null ? ''
+            : (' · 吞吐交叉 ' + pdIntText(sum.throughput_crossover_prompt_len != null
+              ? sum.throughput_crossover_prompt_len : xo.throughput_crossover_prompt_len)))
+          + (sum.isolation_crossover_prompt_len == null && xo.isolation_crossover_prompt_len == null ? ''
+            : (' · 隔离交叉 ' + pdIntText(sum.isolation_crossover_prompt_len != null
+              ? sum.isolation_crossover_prompt_len : xo.isolation_crossover_prompt_len)))
+          + (xo.pd_wins_throughput_any ? ' · 吞吐可占优' : '')
+          + (xo.pd_wins_isolation_any ? ' · 隔离可占优' : '')
+          + (base.goodput_per_card == null ? '' : (' · 合并 ' + num(base.goodput_per_card) + ' tok/s/卡'))
+          + (base.decode_share == null ? '' : (' · decode 份额 ' + pct(base.decode_share)))
+          + (base.idle_cards == null ? '' : (' · 空闲 ' + pdIntText(base.idle_cards) + ' 卡'))
+          + (base.layout == null ? '' : (' · ' + base.layout))
+          + (base.batch == null ? '' : (' · 基线 batch ' + pdIntText(base.batch)))
+          + (base.prefill_batch == null ? '' : (' · prefill batch ' + pdIntText(base.prefill_batch)))
+          + (base.ttft_ok === false ? ' · 基线 TTFT 未达标' : '')
+          + (base.energy_j_per_tok == null ? '' : (' · ' + num(base.energy_j_per_tok) + ' J/tok'))
+          + (base.prefill_energy_j_per_tok == null ? '' : (' · prefill ' + num(base.prefill_energy_j_per_tok) + ' J/tok'))
+          + (base.goodput_tok_s == null ? '' : (' · goodput ' + num(base.goodput_tok_s) + ' tok/s'))
+          + (base.throughput_req_s == null ? '' : (' · ' + num(base.throughput_req_s) + ' req/s'))
+          + (base.decode_tok_s_replica == null ? '' : (' · decode 副本 ' + num(base.decode_tok_s_replica) + ' tok/s'))
+          + (base.prefill_tok_s_replica == null ? '' : (' · prefill 副本 ' + num(base.prefill_tok_s_replica) + ' tok/s'))
+          + (base.prefill_util == null ? '' : (' · prefill 占用 ' + pct(base.prefill_util)))
+          + (base.decode_util == null ? '' : (' · decode 占用 ' + pct(base.decode_util)))
+          + (base.tpot_ms == null ? '' : (' · 基线 TPOT ' + num(base.tpot_ms) + ' ms'))
+          + (opt.goodput_tok_s == null ? '' : (' · 最优 goodput ' + num(opt.goodput_tok_s)))
+          + (opt.goodput_per_card == null ? '' : (' · ' + num(opt.goodput_per_card) + ' tok/s/卡'))
+          + (opt.prefill_ttft_ms == null ? '' : (' · prefill TTFT ' + num(opt.prefill_ttft_ms) + ' ms'))
+          + (opt.kv_GBps == null ? '' : (' · KV 需求 ' + num(opt.kv_GBps) + ' GB/s'))
+          + (opt.prefill_util == null ? '' : (' · P 占用 ' + pct(opt.prefill_util)))
+          + (opt.decode_util == null ? '' : (' · D 占用 ' + pct(opt.decode_util)))
+          + (opt.kv_util == null ? '' : (' · KV 占用 ' + pct(opt.kv_util)))
+          + (opt.prefill_batch == null ? '' : (' · prefill batch ' + pdIntText(opt.prefill_batch)))
+          + (opt.prefill_bound == null ? '' : (' · P ' + opt.prefill_bound))
+          + (opt.decode_bound == null ? '' : (' · D ' + opt.decode_bound))
+          + (opt.decode_cards == null ? '' : (' · D 卡 ' + pdIntText(opt.decode_cards)))
+          + (opt.prefill_cards == null ? '' : (' · P 卡 ' + pdIntText(opt.prefill_cards)))
+          + (opt.throughput_req_s == null ? '' : (' · ' + num(opt.throughput_req_s) + ' req/s'))
+          + (opt.req_s == null ? '' : (' · req_s ' + num(opt.req_s)))
+          + (opt.feasible === false ? ' · 最优不可行' : '')
+          + (opt.beats_colocated_throughput ? ' · 吞吐高于合并' : '')
+          + (opt.beats_colocated_ttft ? ' · TTFT 更好' : '')
+          + (opt.beats_colocated_tpot ? ' · TPOT 更好' : '')
+          + (opt.pd_wins ? ' · PD 占优' : '')
+          + (opt.ttft_speedup == null ? '' : (' · TTFT 加速 ' + num(opt.ttft_speedup) + '×'))
+          + (opt.tpot_speedup == null ? '' : (' · TPOT 加速 ' + num(opt.tpot_speedup) + '×'))
+          + (opt.prefill_cap_req_s == null ? '' : (' · P cap ' + num(opt.prefill_cap_req_s)))
+          + (opt.decode_cap_req_s == null ? '' : (' · D cap ' + num(opt.decode_cap_req_s)))
+          + (opt.kv_cap_req_s == null ? '' : (' · KV cap ' + num(opt.kv_cap_req_s)))
+          + (opt.throughput_tok_s == null ? '' : (' · ' + num(opt.throughput_tok_s) + ' tok/s')),
+        xo.pd_wins_any ? 'good' : ''));
+    put($('ins-pd-chart'), pdRatioChart(r.ratio_sweep, sum.best_n_prefill_instances, sum.best_n_decode_instances));
+    put($('ins-pd-tbl'), pdRatioTable(r.ratio_sweep, base, sum.best_n_prefill_instances, sum.best_n_decode_instances));
+    put($('ins-pd-kv-chart'), pdKvChart(r.kv_sweep, floorText));
+    put($('ins-pd-kv-tbl'), pdKvTable(r.kv_sweep, floorText));
+    put($('ins-pd-xo'), pdXoTable(xo.curve, xo.crossover_prompt_len, r.prompt, xo));
+    $('ins-pd-status').textContent = '完成 · ' + (r.model_id || '—') + ' · '
+      + (sum.best_n_prefill_instances == null ? '无可行切分'
+        : ('最优 ' + pdIntText(sum.best_n_prefill_instances) + '+' + pdIntText(sum.best_n_decode_instances)))
+      + (sum.best_speedup == null ? '' : (' · ' + num(sum.best_speedup) + '×'))
+      + staleTag(v0);
+    $('ins-pd-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-pd-status').textContent = '错误：' + pdErrText(raw);
+    $('ins-pd-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -5928,6 +6515,7 @@ function paintPanel() {
   for (const id of ['sec-budget', 'sec-energy']) { const n = filledIn(id); set(id + '-sum', n ? `已填 ${n} 项` : '未填（不计）'); }
   syncQuantInputs();
   syncSpecInputs();
+  syncPdInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -6226,6 +6814,7 @@ async function init() {
   syncInputs();
   syncQuantInputs();
   syncSpecInputs();
+  syncPdInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -6263,6 +6852,10 @@ async function init() {
   $('ins-spec-accept').addEventListener('input', () => { $('ins-spec-accept').dataset.touched = '1'; });
   $('ins-spec-draft').addEventListener('change', () => { $('ins-spec-draft').dataset.touched = '1'; syncSpecHint(); });
   $('ins-spec-accept-model').addEventListener('change', () => { $('ins-spec-accept-model').dataset.touched = '1'; });
+  $('ins-pd-run').addEventListener('click', runInsightPd);   // 0.553
+  $('ins-pd-chips').addEventListener('input', () => { $('ins-pd-chips').dataset.touched = '1'; });
+  $('ins-pd-kv').addEventListener('input', () => { $('ins-pd-kv').dataset.touched = '1'; });
+  $('ins-pd-prompts').addEventListener('input', () => { $('ins-pd-prompts').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

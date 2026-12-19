@@ -799,6 +799,24 @@
     <div class="scroll"><table class="tbl tight" id="ins-spec-batch"></table></div>
     <p class="small muted">盈亏平衡接受率</p>
     <div class="scroll"><table class="tbl tight" id="ins-spec-be"></table></div>
+    <h4 title="0.553：Prefill-Decode Disaggregation &amp; Ratio Sizing。当前场景的 PD 分离与比例选型。合并部署基线、每个 (n_prefill, n_decode) 切分、KV 带宽扫描和 prompt 交叉点都来自真实 goodput / evaluate / disagg_report。排队与 DES 关闭。">Prefill-Decode 分离与比例选型</h4>
+    <div class="row">
+      <label title="总池卡数。最小 2，默认跟随场景卡数，场景不足 2 卡时用 8。未改过该框时跟随场景。">总卡数<input type="number" id="ins-pd-chips" min="2" max="256" step="1" value="8" style="width:4.5em"></label>
+      <label title="KV 传输带宽扫描，逗号分隔，单位 GB/s。留空则用 25、50、100、200、400。须为正有限数。">KV 带宽 GB/s<input type="text" id="ins-pd-kv" value="25, 50, 100, 200, 400" style="width:14em"></label>
+      <label title="prompt 长度交叉扫描，逗号分隔。留空则用 512、2048、8192、32768，并加入场景 prompt。">prompt 长度<input type="text" id="ins-pd-prompts" value="512, 2048, 8192, 32768" style="width:16em"></label>
+      <button class="btn" id="ins-pd-run">运行 PD 分离 / 比例选型</button>
+      <span class="small muted" id="ins-pd-status"></span>
+    </div>
+    <div class="kpis" id="ins-pd-kpis"></div>
+    <div class="note small" id="ins-pd-summary"></div>
+    <p class="small muted">PD 比例扫描</p>
+    <div class="chart" id="ins-pd-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-pd-tbl"></table></div>
+    <p class="small muted">KV 传输带宽敏感度</p>
+    <div class="chart" id="ins-pd-kv-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-pd-kv-tbl"></table></div>
+    <p class="small muted">Prompt 长度交叉</p>
+    <div class="scroll"><table class="tbl tight" id="ins-pd-xo"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
