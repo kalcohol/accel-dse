@@ -6,6 +6,21 @@
 
 
 
+## [0.541.0] — 2026-12-19
+
+### 服务 SLA 良吞吐前沿与 Batch 选型面板
+
+Insight 页新增「服务 SLA 良吞吐前沿与 Batch 选型」（Serving SLA Goodput Frontier）。按钮「运行 SLA / Batch 选型」调用 0.539 的 `POST /api/insight_sla`，提交当前场景，以及 TPOT 上限 `max_tpot_ms`（默认 35）、可选 TTFT 上限 `max_ttft_ms`、batch 上限 `max_batch`（默认 1024；场景 batch 更大且未改过该框时抬到场景 batch），以及可选的 TPOT 目标列表和 prompt 长度列表。
+
+- 摘要条：达标最大 batch `max_batch_under_sla`、无 OOM 最大 batch `max_batch_no_oom`、峰值良吞吐 `goodput_tok_s`、限制因素（TPOT / TTFT / OOM / batch 上限 / 不可行）和达标状态徽章，以及达标点的 TPOT / TTFT、HBM 与瓶颈。
+- Batch 扫描：`batch_sweep` 上的吞吐、TPOT、TTFT 与 HBM，标出 `max_batch_under_sla` 与 `max_batch_no_oom`，OOM 与未达标分行，并附扫描表。
+- SLA 前沿：`sla_sweep` 上各 TPOT 目标的良吞吐和达标 batch，放宽目标时良吞吐不下降，并附扫描表。
+- Prompt 长度：`regime_sweep` 上各 prompt 的良吞吐、达标 batch 和限制因素，场景 prompt 单独标记，并附扫描表。
+
+静态构建在 0.539 已把 `/api/insight_sla` 放进慢车道。已有 `insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 30。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.540.0] — 2026-12-18
 
 ### Beam `BeamForCausalLM` 按两条已有规则入账

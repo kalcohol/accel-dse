@@ -346,3 +346,24 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-par-chart svg circle:hover,
 #ins-par-scale-chart svg circle:hover,
 #ins-par-bw-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+
+/* 0.541: serving SLA goodput frontier and batch size */
+#ins-sla-kpis { margin: 8px 0; }
+#ins-sla-kpis .badge { margin-right: 4px; }
+#ins-sla-tbl tr.sla td { background: rgba(52, 211, 153, .12); }
+#ins-sla-tbl tr.cap td { box-shadow: inset 3px 0 0 #fbbf24; }
+#ins-sla-tbl tr.oom td { color: var(--danger); }
+#ins-sla-tbl tr.miss td { color: var(--warn); }
+#ins-sla-tbl td .badge, #ins-sla-sla td .badge, #ins-sla-reg td .badge { margin: 0 4px 2px 0; }
+#ins-sla-sla tr.base td { background: rgba(245, 158, 11, .14); }
+#ins-sla-sla tr.miss td { color: var(--warn); }
+#ins-sla-reg tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-sla-reg tr.miss td { color: var(--warn); }
+#ins-sla-chart svg circle,
+#ins-sla-sla-chart svg circle,
+#ins-sla-reg-chart svg circle,
+#ins-sla-reg-chart svg rect { cursor: pointer; }
+#ins-sla-chart svg circle:hover,
+#ins-sla-sla-chart svg circle:hover,
+#ins-sla-reg-chart svg circle:hover,
+#ins-sla-reg-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }

@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -582,6 +582,7 @@ function cardsNote() {
   const c = $('l-cards');
   if (c._sync && document.activeElement !== c) c._sync();
   syncParChips();
+  syncSlaInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -730,7 +731,8 @@ function invalidate() {
   // 0.529: + the Vector ALU / SFU sizing panel
   // 0.533: + the KV-cache / context panel
   // 0.537: + the TP/PP/EP panel (channel insight_parallel is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.541: + the serving SLA goodput panel (channel insight_sla is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -3416,6 +3418,625 @@ async function runInsightParallel() {
   }
 }
 
+/* 0.541: Serving SLA goodput frontier and batch size (/api/insight_sla, core/sla_insight.py).
+   Text goes through h() / textContent. The insight_sla channel aborts the previous run. */
+const SLA_MAX = 16777216;
+function slaIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function slaList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function slaJoin(xs) {
+  const list = slaList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function slaLimitLabel(kind) {
+  const zh = {
+    sla_tpot: 'TPOT', sla_ttft: 'TTFT', hbm_oom: 'OOM', max_batch: 'batch 上限', infeasible: '不可行',
+  };
+  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(zh, kind)) return kind ? String(kind) : '—';
+  return zh[kind];
+}
+function slaFailLabel(kind) {
+  const zh = { oom: 'OOM', tpot_exceeded: 'TPOT', ttft_exceeded: 'TTFT' };
+  if (kind == null || kind === '') return '达标';
+  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(zh, kind)) return String(kind);
+  return zh[kind];
+}
+function slaBound(name) {
+  if (!name) return '—';
+  if (Object.prototype.hasOwnProperty.call(BOUND_ZH, name)) return boundTag(name);
+  return String(name);
+}
+function slaBatchClass(row, under, noOom) {
+  const bits = [];
+  if (row.oom || row.feasible === false) bits.push('oom');
+  else if (row.meets_sla === false) bits.push('miss');
+  if (under != null && row.batch === under) bits.push('sla');
+  if (noOom != null && row.batch === noOom) bits.push('cap');
+  return bits.join(' ') || null;
+}
+function slaBatchMarks(row, under, noOom) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else if (row.oom) marks.push('OOM');
+  else marks.push('不可行');
+  if (row.meets_sla) marks.push('达标');
+  else marks.push('未达标');
+  if (under != null && row.batch === under) marks.push('SLA batch');
+  if (noOom != null && row.batch === noOom) marks.push('无 OOM 上限');
+  return marks;
+}
+function slaSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function slaCross(x, y, color) {
+  const d = 4.5;
+  return slaSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function slaPeakGoodput(rows, fallback) {
+  let peak = null;
+  for (const row of slaList(rows)) {
+    if (!row || row.meets_sla !== true || !isFinite(row.throughput_tok_s)) continue;
+    if (peak == null || row.throughput_tok_s > peak) peak = row.throughput_tok_s;
+  }
+  if (peak != null) return peak;
+  return fallback;
+}
+function slaBatchTable(rows, under, noOom) {
+  const body = slaList(rows).map((row) => h('tr', { class: slaBatchClass(row, under, noOom) },
+    h('td', { class: 'l' }, slaIntText(row.batch)),
+    h('td', {}, num(row.throughput_tok_s)),
+    h('td', {}, num(row.tok_s_per_chip)),
+    h('td', {}, num(row.tpot_ms)),
+    h('td', {}, num(row.ttft_ms)),
+    h('td', { title: '已用 / 余量（GB）' }, num(row.hbm_used_GB) + ' / ' + num(row.hbm_headroom_GB)),
+    h('td', {}, slaBound(row.bottleneck)),
+    h('td', {}, row.energy_j_per_tok == null ? '—' : num(row.energy_j_per_tok)),
+    h('td', { class: 'l' }, slaBatchMarks(row, under, noOom).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['batch', '吞吐 tok/s', 'tok/s/芯片', 'TPOT ms', 'TTFT ms', 'HBM 已用 / 余量', '瓶颈', 'J/tok', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function slaBatchChart(rows, under, noOom, tpotMax, ttftMax) {
+  const pts = slaList(rows).filter((row) => row && isFinite(row.batch) && row.batch > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 300, P = { l: 64, r: 72, t: 28, b: 46 };
+  const batches = pts.map((row) => row.batch);
+  let lo = Math.log2(Math.min.apply(null, batches));
+  let hi = Math.log2(Math.max.apply(null, batches));
+  for (const mark of [under, noOom]) {
+    if (mark > 0 && isFinite(mark)) {
+      const g = Math.log2(mark);
+      lo = Math.min(lo, g);
+      hi = Math.max(hi, g);
+    }
+  }
+  lo -= 0.12;
+  hi += 0.12;
+  const span = (hi - lo) || 1;
+  const rates = pts.map((row) => row.throughput_tok_s).filter((v) => isFinite(v));
+  const tpots = pts.map((row) => row.tpot_ms).filter((v) => isFinite(v));
+  const ttfts = pts.map((row) => row.ttft_ms).filter((v) => isFinite(v));
+  const hbms = pts.map((row) => row.hbm_used_GB).filter((v) => isFinite(v));
+  const yRate = (Math.max.apply(null, rates.concat([0])) * 1.12) || 1;
+  const tpotHi = Math.max.apply(null, tpots.concat([tpotMax || 0, 0]));
+  const ttftHi = Math.max.apply(null, ttfts.concat([ttftMax || 0, 0]));
+  const plotTtft = ttftHi > 0 && ttftHi <= 3 * Math.max(tpotHi, 1e-9);
+  const yMs = ((plotTtft ? Math.max(tpotHi, ttftHi) : tpotHi) * 1.12) || 1;
+  const Xof = (batch) => P.l + ((Math.log2(batch) - lo) / span) * (W - P.l - P.r);
+  const Yr = (v) => H - P.b - (Math.max(0, Math.min(v, yRate)) / yRate) * (H - P.t - P.b);
+  const Ym = (v) => H - P.b - (Math.max(0, Math.min(v, yMs)) / yMs) * (H - P.t - P.b);
+  const svg = slaSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(slaSvg('title', {}, 'Batch 扫描：吞吐、TPOT、TTFT 与 HBM'));
+  svg.append(slaSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, '吞吐 tok/s'));
+  svg.append(slaSvg('text', { x: P.l + 78, y: 14, fill: '#f59e0b', 'font-size': 11 }, 'TPOT ms'));
+  if (plotTtft) svg.append(slaSvg('text', { x: P.l + 142, y: 14, fill: '#c4b5fd', 'font-size': 11 }, 'TTFT ms'));
+  svg.append(slaSvg('text', { x: P.l + (plotTtft ? 206 : 142), y: 14, fill: '#34d399', 'font-size': 11 }, '绿圈 达标'));
+  svg.append(slaSvg('text', { x: P.l + (plotTtft ? 274 : 210), y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 OOM'));
+  if (under > 0) svg.append(slaSvg('text', { x: P.l + (plotTtft ? 342 : 278), y: 14, fill: '#34d399', 'font-size': 11 }, '绿线 SLA batch'));
+  if (noOom > 0) svg.append(slaSvg('text', { x: P.l + (plotTtft ? 430 : 366), y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄线 无 OOM'));
+  svg.append(slaSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(slaSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yr = (yRate * i) / 4;
+    const ym = (yMs * i) / 4;
+    svg.append(slaSvg('line', { x1: P.l, x2: W - P.r, y1: Yr(yr), y2: Yr(yr), stroke: '#1f2b3b' }));
+    svg.append(slaSvg('text', { x: P.l - 6, y: Yr(yr) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yr)));
+    svg.append(slaSvg('text', { x: W - P.r + 6, y: Ym(ym) + 4, fill: '#f59e0b', 'font-size': 11 }, num(ym)));
+  }
+  if (tpotMax > 0 && tpotMax <= yMs) {
+    svg.append(slaSvg('line', {
+      x1: P.l, x2: W - P.r, y1: Ym(tpotMax), y2: Ym(tpotMax),
+      stroke: '#f59e0b', 'stroke-dasharray': '3 3', 'stroke-width': 1,
+    }));
+  }
+  if (ttftMax > 0 && ttftMax <= yMs) {
+    svg.append(slaSvg('line', {
+      x1: P.l, x2: W - P.r, y1: Ym(ttftMax), y2: Ym(ttftMax),
+      stroke: '#c4b5fd', 'stroke-dasharray': '3 3', 'stroke-width': 1,
+    }));
+  }
+  const ordered = pts.slice().sort((a, b) => a.batch - b.batch);
+  const rateSeg = [];
+  const tpotSeg = [];
+  const ttftSeg = [];
+  let curR = [];
+  let curT = [];
+  let curF = [];
+  const flush = () => {
+    if (curR.length > 1) rateSeg.push(curR);
+    if (curT.length > 1) tpotSeg.push(curT);
+    if (curF.length > 1) ttftSeg.push(curF);
+    curR = [];
+    curT = [];
+    curF = [];
+  };
+  ordered.forEach((row) => {
+    if (row.oom || row.feasible === false || !isFinite(row.throughput_tok_s)) {
+      flush();
+      return;
+    }
+    curR.push(Xof(row.batch) + ',' + Yr(row.throughput_tok_s));
+    if (isFinite(row.tpot_ms)) curT.push(Xof(row.batch) + ',' + Ym(row.tpot_ms));
+    if (plotTtft && isFinite(row.ttft_ms)) curF.push(Xof(row.batch) + ',' + Ym(row.ttft_ms));
+  });
+  flush();
+  rateSeg.forEach((seg) => svg.append(slaSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#3d9cf0', 'stroke-width': 2,
+  })));
+  tpotSeg.forEach((seg) => svg.append(slaSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+  })));
+  ttftSeg.forEach((seg) => svg.append(slaSvg('polyline', {
+    points: seg.join(' '), fill: 'none', stroke: '#c4b5fd', 'stroke-width': 2,
+  })));
+  ordered.forEach((row) => {
+    const x = Xof(row.batch);
+    const tip = 'batch ' + slaIntText(row.batch)
+      + ' · ' + num(row.throughput_tok_s) + ' tok/s'
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · HBM ' + num(row.hbm_used_GB) + ' / ' + num(row.hbm_headroom_GB) + ' GB'
+      + (row.meets_sla ? ' · 达标' : ' · 未达标')
+      + (row.oom ? ' · OOM' : '');
+    if (row.oom || row.feasible === false || !isFinite(row.throughput_tok_s)) {
+      const mark = slaCross(x, H - P.b, '#f87171');
+      mark.append(slaSvg('title', {}, tip));
+      svg.append(mark);
+    } else {
+      const c = slaSvg('circle', {
+        cx: x, cy: Yr(row.throughput_tok_s), r: row.meets_sla ? 5 : 3.5,
+        fill: row.meets_sla ? '#34d399' : '#3d9cf0',
+        stroke: under != null && row.batch === under ? '#34d399' : (noOom != null && row.batch === noOom ? '#fbbf24' : 'none'),
+        'stroke-width': (under != null && row.batch === under) || (noOom != null && row.batch === noOom) ? 2 : 0,
+      });
+      c.append(slaSvg('title', {}, tip));
+      svg.append(c);
+    }
+  });
+  for (const [mark, color, lab] of [[under, '#34d399', 'SLA'], [noOom, '#fbbf24', '无 OOM']]) {
+    if (!(mark > 0) || !isFinite(mark)) continue;
+    const t = (Math.log2(mark) - lo) / span;
+    if (t < -0.02 || t > 1.02) continue;
+    const x = P.l + t * (W - P.l - P.r);
+    svg.append(slaSvg('line', {
+      x1: x, x2: x, y1: P.t, y2: H - P.b,
+      stroke: color, 'stroke-dasharray': '4 3', 'stroke-width': 1.5,
+    }));
+    const nearRight = x > W - P.r - 78;
+    svg.append(slaSvg('text', {
+      x: nearRight ? x - 6 : x + 6, y: P.t + 12,
+      'text-anchor': nearRight ? 'end' : 'start', fill: color, 'font-size': 10,
+    }, lab + ' ' + slaIntText(mark)));
+  }
+  const seen = {};
+  for (const batch of batches.slice().sort((a, b) => a - b)) {
+    if (seen[batch]) continue;
+    seen[batch] = true;
+    svg.append(slaSvg('text', {
+      x: Xof(batch), y: H - P.b + 16, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 10,
+    }, slaIntText(batch)));
+  }
+  const hbmNote = hbms.length ? (' · HBM ' + num(Math.min.apply(null, hbms)) + '–' + num(Math.max.apply(null, hbms)) + ' GB') : '';
+  svg.append(slaSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'batch（对数；左轴吞吐 tok/s，右轴 ' + (plotTtft ? 'TPOT / TTFT ms' : 'TPOT ms，TTFT 见表') + '）' + hbmNote));
+  return svg;
+}
+function slaFrontTable(rows, homeTpot) {
+  const body = slaList(rows).map((fr) => {
+    const on = homeTpot != null && fr.tpot_target_ms === homeTpot;
+    const cls = [on ? 'base' : '', fr.feasible ? '' : 'miss'].filter(Boolean).join(' ');
+    const marks = [];
+    marks.push(fr.feasible ? '可行' : '不可行');
+    if (fr.feasible || fr.limiting_factor !== 'infeasible') marks.push(slaLimitLabel(fr.limiting_factor));
+    if (on) marks.push('当前 TPOT');
+    return h('tr', { class: cls || null },
+      h('td', { class: 'l' }, num(fr.tpot_target_ms)),
+      h('td', {}, fr.opt_batch == null ? '—' : slaIntText(fr.opt_batch)),
+      h('td', {}, num(fr.goodput_tok_s)),
+      h('td', {}, num(fr.goodput_per_chip)),
+      h('td', {}, num(fr.tpot_ms)),
+      h('td', {}, num(fr.ttft_ms)),
+      h('td', {}, slaBound(fr.bottleneck)),
+      h('td', { class: 'l' }, marks.map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['TPOT 目标 ms', '达标 batch', '良吞吐 tok/s', 'tok/s/芯片', 'TPOT ms', 'TTFT ms', '瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function slaFrontChart(rows, homeTpot) {
+  const list = slaList(rows).slice().sort((a, b) => a.tpot_target_ms - b.tpot_target_ms);
+  if (!list.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 72, t: 28, b: 42 };
+  const xs = list.map((fr) => fr.tpot_target_ms).filter((v) => isFinite(v) && v > 0);
+  if (!xs.length) return h('div', { class: 'empty' }, '无扫描数据');
+  let lo = Math.log2(Math.min.apply(null, xs));
+  let hi = Math.log2(Math.max.apply(null, xs));
+  if (homeTpot > 0 && isFinite(homeTpot)) {
+    const g = Math.log2(homeTpot);
+    lo = Math.min(lo, g);
+    hi = Math.max(hi, g);
+  }
+  lo -= 0.12;
+  hi += 0.12;
+  const span = (hi - lo) || 1;
+  const gps = list.map((fr) => fr.goodput_tok_s).filter((v) => isFinite(v));
+  const bats = list.map((fr) => fr.opt_batch).filter((v) => isFinite(v));
+  const yGp = (Math.max.apply(null, gps.concat([0])) * 1.12) || 1;
+  const yBt = (Math.max.apply(null, bats.concat([0])) * 1.12) || 1;
+  const Xof = (ms) => P.l + ((Math.log2(ms) - lo) / span) * (W - P.l - P.r);
+  const Yg = (v) => H - P.b - (Math.max(0, Math.min(v, yGp)) / yGp) * (H - P.t - P.b);
+  const Yb = (v) => H - P.b - (Math.max(0, Math.min(v, yBt)) / yBt) * (H - P.t - P.b);
+  const svg = slaSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(slaSvg('title', {}, 'SLA 前沿：良吞吐与达标 batch'));
+  svg.append(slaSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, '良吞吐 tok/s'));
+  svg.append(slaSvg('text', { x: P.l + 96, y: 14, fill: '#f59e0b', 'font-size': 11 }, '达标 batch'));
+  svg.append(slaSvg('text', { x: P.l + 176, y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 不可行'));
+  if (homeTpot > 0) svg.append(slaSvg('text', { x: P.l + 252, y: 14, fill: '#fbbf24', 'font-size': 11 }, '黄线 当前 TPOT'));
+  svg.append(slaSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(slaSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yg = (yGp * i) / 4;
+    const yb = (yBt * i) / 4;
+    svg.append(slaSvg('line', { x1: P.l, x2: W - P.r, y1: Yg(yg), y2: Yg(yg), stroke: '#1f2b3b' }));
+    svg.append(slaSvg('text', { x: P.l - 6, y: Yg(yg) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yg)));
+    svg.append(slaSvg('text', { x: W - P.r + 6, y: Yb(yb) + 4, fill: '#f59e0b', 'font-size': 11 }, num(yb)));
+  }
+  const gpPts = [];
+  const btPts = [];
+  list.forEach((fr) => {
+    if (!(fr.tpot_target_ms > 0)) return;
+    const x = Xof(fr.tpot_target_ms);
+    const tip = 'TPOT ≤ ' + num(fr.tpot_target_ms) + ' ms · batch ' + (fr.opt_batch == null ? '—' : slaIntText(fr.opt_batch))
+      + ' · ' + num(fr.goodput_tok_s) + ' tok/s · ' + slaLimitLabel(fr.limiting_factor);
+    if (!fr.feasible || !isFinite(fr.goodput_tok_s)) {
+      const mark = slaCross(x, H - P.b, '#f87171');
+      mark.append(slaSvg('title', {}, tip));
+      svg.append(mark);
+    } else {
+      gpPts.push({ x: x, y: Yg(fr.goodput_tok_s), fr: fr });
+      const c = slaSvg('circle', {
+        cx: x, cy: Yg(fr.goodput_tok_s), r: homeTpot != null && fr.tpot_target_ms === homeTpot ? 6 : 4,
+        fill: '#3d9cf0',
+        stroke: homeTpot != null && fr.tpot_target_ms === homeTpot ? '#fbbf24' : 'none',
+        'stroke-width': homeTpot != null && fr.tpot_target_ms === homeTpot ? 2 : 0,
+      });
+      c.append(slaSvg('title', {}, tip));
+      svg.append(c);
+    }
+    if (isFinite(fr.opt_batch)) {
+      btPts.push({ x: x, y: Yb(fr.opt_batch), fr: fr });
+      const e = slaSvg('circle', { cx: x, cy: Yb(fr.opt_batch), r: 3.5, fill: 'none', stroke: '#f59e0b', 'stroke-width': 2 });
+      e.append(slaSvg('title', {}, tip));
+      svg.append(e);
+    }
+    svg.append(slaSvg('text', {
+      x: x, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: homeTpot != null && fr.tpot_target_ms === homeTpot ? '#fbbf24' : '#8fa3b8', 'font-size': 10,
+    }, num(fr.tpot_target_ms)));
+  });
+  if (gpPts.length > 1) {
+    svg.append(slaSvg('polyline', {
+      points: gpPts.map((pt) => pt.x + ',' + pt.y).join(' '),
+      fill: 'none', stroke: '#3d9cf0', 'stroke-width': 2,
+    }));
+  }
+  if (btPts.length > 1) {
+    svg.append(slaSvg('polyline', {
+      points: btPts.map((pt) => pt.x + ',' + pt.y).join(' '),
+      fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+    }));
+  }
+  if (homeTpot > 0 && isFinite(homeTpot)) {
+    const t = (Math.log2(homeTpot) - lo) / span;
+    if (t >= -0.02 && t <= 1.02) {
+      const x = P.l + t * (W - P.l - P.r);
+      svg.append(slaSvg('line', {
+        x1: x, x2: x, y1: P.t, y2: H - P.b,
+        stroke: '#fbbf24', 'stroke-dasharray': '4 3', 'stroke-width': 1.5,
+      }));
+    }
+  }
+  svg.append(slaSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'TPOT 目标 ms（对数；左轴良吞吐 tok/s，右轴达标 batch）'));
+  return svg;
+}
+function slaRegimeTable(rows, homePrompt) {
+  const body = slaList(rows).map((reg) => {
+    const on = homePrompt != null && reg.prompt === homePrompt;
+    const miss = reg.max_batch_under_sla == null;
+    const cls = [on ? 'home' : '', miss ? 'miss' : ''].filter(Boolean).join(' ');
+    const marks = [];
+    marks.push(slaLimitLabel(reg.limiting_factor));
+    if (reg.sla_failed) marks.push(slaFailLabel(reg.sla_failed));
+    else marks.push('达标');
+    if (on) marks.push('场景 prompt');
+    return h('tr', { class: cls || null },
+      h('td', { class: 'l' }, slaIntText(reg.prompt)),
+      h('td', {}, reg.max_batch_no_oom == null ? '—' : slaIntText(reg.max_batch_no_oom)),
+      h('td', {}, reg.max_batch_under_sla == null ? '—' : slaIntText(reg.max_batch_under_sla)),
+      h('td', {}, num(reg.goodput_tok_s)),
+      h('td', {}, num(reg.goodput_per_chip)),
+      h('td', {}, num(reg.tpot_ms)),
+      h('td', {}, num(reg.ttft_ms)),
+      h('td', { class: 'l' }, marks.map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['prompt', '无 OOM batch', '达标 batch', '良吞吐 tok/s', 'tok/s/芯片', 'TPOT ms', 'TTFT ms', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function slaRegimeChart(rows, homePrompt) {
+  const pts = slaList(rows).filter((reg) => reg && isFinite(reg.prompt) && reg.prompt > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 72, t: 28, b: 46 };
+  const prompts = pts.map((reg) => reg.prompt);
+  let lo = Math.log2(Math.min.apply(null, prompts));
+  let hi = Math.log2(Math.max.apply(null, prompts));
+  if (homePrompt > 0 && isFinite(homePrompt)) {
+    const g = Math.log2(homePrompt);
+    lo = Math.min(lo, g);
+    hi = Math.max(hi, g);
+  }
+  lo -= 0.12;
+  hi += 0.12;
+  const span = (hi - lo) || 1;
+  const gps = pts.map((reg) => reg.goodput_tok_s).filter((v) => isFinite(v));
+  const bats = pts.map((reg) => reg.max_batch_under_sla).filter((v) => isFinite(v));
+  const yGp = (Math.max.apply(null, gps.concat([0])) * 1.15) || 1;
+  const yBt = (Math.max.apply(null, bats.concat([0])) * 1.15) || 1;
+  const Xof = (prompt) => P.l + ((Math.log2(prompt) - lo) / span) * (W - P.l - P.r);
+  const Yg = (v) => H - P.b - (Math.max(0, Math.min(v, yGp)) / yGp) * (H - P.t - P.b);
+  const Yb = (v) => H - P.b - (Math.max(0, Math.min(v, yBt)) / yBt) * (H - P.t - P.b);
+  const svg = slaSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(slaSvg('title', {}, 'Prompt 长度：良吞吐与限制因素'));
+  svg.append(slaSvg('text', { x: P.l, y: 14, fill: '#3d9cf0', 'font-size': 11 }, '良吞吐 tok/s'));
+  svg.append(slaSvg('text', { x: P.l + 96, y: 14, fill: '#f59e0b', 'font-size': 11 }, '达标 batch'));
+  svg.append(slaSvg('text', { x: P.l + 176, y: 14, fill: '#f87171', 'font-size': 11 }, '红叉 未达标'));
+  if (homePrompt > 0) svg.append(slaSvg('text', { x: P.l + 252, y: 14, fill: '#93c5fd', 'font-size': 11 }, '蓝圈 场景 prompt'));
+  svg.append(slaSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  svg.append(slaSvg('line', { x1: W - P.r, y1: P.t, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const yg = (yGp * i) / 4;
+    const yb = (yBt * i) / 4;
+    svg.append(slaSvg('line', { x1: P.l, x2: W - P.r, y1: Yg(yg), y2: Yg(yg), stroke: '#1f2b3b' }));
+    svg.append(slaSvg('text', { x: P.l - 6, y: Yg(yg) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(yg)));
+    svg.append(slaSvg('text', { x: W - P.r + 6, y: Yb(yb) + 4, fill: '#f59e0b', 'font-size': 11 }, num(yb)));
+  }
+  const ordered = pts.slice().sort((a, b) => a.prompt - b.prompt);
+  const gpPts = [];
+  ordered.forEach((reg) => {
+    const x = Xof(reg.prompt);
+    const home = homePrompt != null && reg.prompt === homePrompt;
+    const tip = 'prompt ' + slaIntText(reg.prompt)
+      + ' · 达标 batch ' + (reg.max_batch_under_sla == null ? '—' : slaIntText(reg.max_batch_under_sla))
+      + ' · 无 OOM ' + (reg.max_batch_no_oom == null ? '—' : slaIntText(reg.max_batch_no_oom))
+      + ' · ' + num(reg.goodput_tok_s) + ' tok/s'
+      + ' · ' + slaLimitLabel(reg.limiting_factor)
+      + (reg.sla_failed ? (' · ' + slaFailLabel(reg.sla_failed)) : '');
+    if (reg.max_batch_under_sla == null || !isFinite(reg.goodput_tok_s)) {
+      const mark = slaCross(x, H - P.b, '#f87171');
+      mark.append(slaSvg('title', {}, tip));
+      svg.append(mark);
+    } else {
+      gpPts.push({ x: x, y: Yg(reg.goodput_tok_s) });
+      const barW = 14;
+      const y = Yg(reg.goodput_tok_s);
+      const rect = slaSvg('rect', {
+        x: x - barW / 2, y: y, width: barW, height: Math.max(0, (H - P.b) - y),
+        fill: home ? '#93c5fd' : '#3d9cf0',
+      });
+      rect.append(slaSvg('title', {}, tip));
+      svg.append(rect);
+      const c = slaSvg('circle', {
+        cx: x, cy: y, r: home ? 5.5 : 3.5, fill: home ? '#93c5fd' : '#3d9cf0',
+        stroke: home ? '#e7eef6' : 'none', 'stroke-width': home ? 1.5 : 0,
+      });
+      c.append(slaSvg('title', {}, tip));
+      svg.append(c);
+    }
+    if (isFinite(reg.max_batch_under_sla)) {
+      const e = slaSvg('circle', {
+        cx: x, cy: Yb(reg.max_batch_under_sla), r: 3.5, fill: 'none', stroke: '#f59e0b', 'stroke-width': 2,
+      });
+      e.append(slaSvg('title', {}, tip));
+      svg.append(e);
+    }
+    svg.append(slaSvg('text', {
+      x: x, y: H - P.b + 16, 'text-anchor': 'middle', fill: home ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, slaIntText(reg.prompt)));
+  });
+  if (gpPts.length > 1) {
+    svg.append(slaSvg('polyline', {
+      points: gpPts.map((pt) => pt.x + ',' + pt.y).join(' '),
+      fill: 'none', stroke: '#3d9cf0', 'stroke-width': 2,
+    }));
+  }
+  svg.append(slaSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'prompt 长度（对数；左轴良吞吐 tok/s，右轴达标 batch）'));
+  return svg;
+}
+function slaReadMs(el, optional) {
+  if (!el) return optional ? null : undefined;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return optional ? null : undefined;
+  const n = Number(raw);
+  if (!isFinite(n) || n <= 0) return undefined;
+  return n;
+}
+function slaReadInt(el, lo, hi) {
+  if (!el) return undefined;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+  return n;
+}
+function slaReadList(el, kind, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (kind === 'int') {
+      if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+      out.push(n);
+    } else if (!isFinite(n) || n <= 0) {
+      return undefined;
+    } else {
+      out.push(n);
+    }
+  }
+  return out;
+}
+function syncSlaInputs() {
+  const maxEl = $('ins-sla-max');
+  if (!maxEl || maxEl.dataset.touched) return;
+  let cap = 1024;
+  if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.batch) && S.sc.serving.batch > cap) {
+    cap = Math.min(SLA_MAX, S.sc.serving.batch);
+  }
+  maxEl.value = String(cap);
+}
+async function runInsightSla() {
+  const v0 = S.ver;
+  const tpotEl = $('ins-sla-tpot');
+  const ttftEl = $('ins-sla-ttft');
+  const maxEl = $('ins-sla-max');
+  const tgtEl = $('ins-sla-targets');
+  const regEl = $('ins-sla-regimes');
+  let mt = slaReadMs(tpotEl, true);
+  const tt = slaReadMs(ttftEl, true);
+  let mx = slaReadInt(maxEl, 1, SLA_MAX);
+  const targets = slaReadList(tgtEl, 'ms', 0, 0);
+  const regimes = slaReadList(regEl, 'int', 1, SLA_MAX);
+  if (mt === null) mt = 35;
+  if (mx === null) mx = 1024;
+  if (mt === undefined || tt === undefined || mx === undefined || targets === undefined || regimes === undefined) {
+    $('ins-sla-status').textContent = '错误：TPOT / TTFT 须为正有限数，batch 上限须为 1..16777216 的整数，目标与 prompt 列表须合法';
+    $('ins-sla-status').dataset.done = '1';
+    return;
+  }
+  if (tpotEl && document.activeElement !== tpotEl) tpotEl.value = String(mt);
+  if (maxEl && document.activeElement !== maxEl) maxEl.value = String(mx);
+  $('ins-sla-status').textContent = '计算中（SLA 良吞吐与 batch）…';
+  delete $('ins-sla-status').dataset.done;
+  try {
+    const r = await track(req('insight_sla', '/api/insight_sla', body({
+      max_tpot_ms: mt, max_ttft_ms: tt, max_batch: mx,
+      tpot_targets_ms: targets, prompt_regimes: regimes,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const peak = slaPeakGoodput(r.batch_sweep, sum.goodput_tok_s);
+    const bits = [
+      sum.headline || '—',
+      sum.recommendation || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + slaIntText(r.n_chips) + ' 芯片',
+      '请求 ' + (r.requested_phase || '—') + ' · batch ' + slaIntText(r.batch)
+        + ' · ctx ' + slaIntText(r.ctx) + ' · prompt ' + slaIntText(r.prompt),
+      'TPOT ≤ ' + num(r.max_tpot_ms) + ' ms · TTFT '
+        + (r.max_ttft_ms == null ? '不限' : ('≤ ' + num(r.max_ttft_ms) + ' ms')),
+      'batch 上限 ' + slaIntText(r.max_batch),
+      'batch 点 ' + slaJoin(r.batches),
+      'TPOT 目标 ' + slaJoin(r.tpot_targets_ms),
+      'prompt ' + slaJoin(r.prompt_regimes),
+      '评估 ' + slaIntText(r.evals) + ' 次',
+    ];
+    $('ins-sla-summary').textContent = bits.join(' · ');
+    const limitBadge = h('span', { class: 'badge' }, slaLimitLabel(sum.limiting_factor));
+    const failBadge = h('span', {
+      class: 'flag ' + (sum.sla_failed ? 'no' : 'ok'),
+    }, slaFailLabel(sum.sla_failed));
+    put($('ins-sla-kpis'),
+      kpi('达标最大 batch', sum.max_batch_under_sla == null ? '—' : slaIntText(sum.max_batch_under_sla),
+        sum.max_batch_under_sla == null ? '没有 batch 满足 SLA' : 'max_batch_under_sla',
+        sum.max_batch_under_sla == null ? 'warn' : 'good'),
+      kpi('无 OOM 最大 batch', sum.max_batch_no_oom == null ? '—' : slaIntText(sum.max_batch_no_oom),
+        sum.max_batch_no_oom == null ? 'batch 1 已放不下' : 'max_batch_no_oom'),
+      kpi('峰值良吞吐', peak == null ? '—' : (num(peak) + ' tok/s'),
+        (sum.goodput_tok_s == null ? '无达标点' : ('达标点 ' + num(sum.goodput_tok_s) + ' tok/s'))
+          + (sum.goodput_per_chip == null ? '' : (' · ' + num(sum.goodput_per_chip) + ' tok/s/芯片'))),
+      kpi('限制因素', limitBadge,
+        h('span', {}, failBadge, ' · ' + slaLimitLabel(sum.limiting_factor)),
+        sum.sla_failed || sum.limiting_factor === 'infeasible' ? 'warn' : ''),
+      kpi('达标 TPOT / TTFT',
+        (sum.tpot_at_sla_ms == null ? '—' : (num(sum.tpot_at_sla_ms) + ' ms'))
+          + ' / ' + (sum.ttft_at_sla_ms == null ? '—' : (num(sum.ttft_at_sla_ms) + ' ms')),
+        '上限 ' + num(r.max_tpot_ms) + ' ms'
+          + (r.max_ttft_ms == null ? ' · TTFT 不限' : (' / ' + num(r.max_ttft_ms) + ' ms'))),
+      kpi('HBM', sum.hbm_used_GB == null ? '—' : (num(sum.hbm_used_GB) + ' GB'),
+        '余量 ' + num(sum.hbm_headroom_GB) + ' GB'),
+      kpi('瓶颈', sum.bottleneck ? slaBound(sum.bottleneck) : '—',
+        sum.energy_j_per_tok == null ? 'evaluate() 未报告焦耳' : (num(sum.energy_j_per_tok) + ' J/tok')));
+    put($('ins-sla-chart'), slaBatchChart(r.batch_sweep, sum.max_batch_under_sla, sum.max_batch_no_oom,
+      r.max_tpot_ms, r.max_ttft_ms));
+    put($('ins-sla-tbl'), slaBatchTable(r.batch_sweep, sum.max_batch_under_sla, sum.max_batch_no_oom));
+    put($('ins-sla-sla-chart'), slaFrontChart(r.sla_sweep, r.max_tpot_ms));
+    put($('ins-sla-sla'), slaFrontTable(r.sla_sweep, r.max_tpot_ms));
+    put($('ins-sla-reg-chart'), slaRegimeChart(r.regime_sweep, r.prompt));
+    put($('ins-sla-reg'), slaRegimeTable(r.regime_sweep, r.prompt));
+    $('ins-sla-status').textContent = '完成 · ' + (r.model_id || '—') + ' · '
+      + (sum.max_batch_under_sla == null ? '无达标 batch' : ('达标 batch ' + slaIntText(sum.max_batch_under_sla)))
+      + staleTag(v0);
+    $('ins-sla-status').dataset.done = '1';
+  } catch (e) {
+    $('ins-sla-status').textContent = '错误：' + e.message;
+    $('ins-sla-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -4296,6 +4917,8 @@ async function init() {
   $('ins-par-run').addEventListener('click', runInsightParallel);   // 0.537
   $('ins-par-chips').addEventListener('input', () => { $('ins-par-chips').dataset.touched = '1'; });
   $('ins-par-max').addEventListener('input', () => { $('ins-par-max').dataset.touched = '1'; });
+  $('ins-sla-run').addEventListener('click', runInsightSla);   // 0.541
+  $('ins-sla-max').addEventListener('input', () => { $('ins-sla-max').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
