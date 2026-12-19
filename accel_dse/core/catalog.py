@@ -67,6 +67,8 @@ EXTRA_TAIL = [
     ("mimo-v2-flash", "XiaomiMiMo/MiMo-V2-Flash"),
     # 0.373: Ling-flash-2.0 (public config + safetensors headers, 2026-10-24). bailing_moe GQA + grouped
     # sigmoid MoE. Ling-flash-base-2.0 is a different checkpoint and is not listed.
+    # 0.544: bills dense_silu_product, routed_gated_silu_product, and
+    # shared_one_silu_product. There is no MTP and no FP8 twin.
     ("ling-flash-2.0", "inclusionAI/Ling-flash-2.0"),
     # 0.374: Step-3.5-Flash (public config + safetensors headers, 2026-10-24). step3p5 GQA with
     # different sliding / full head counts, head-wise gates, per-layer partial RoPE, shared expert, MTP x3.
@@ -1262,3 +1264,4 @@ def unlisted_models() -> list[dict]:
     out += [{"id": e["id"], "label": e["label"], "reason": e["unlisted"] + "，尺寸已覆盖，不单列（仍可按 id 评估）"}
             for e in entries() if e["unlisted"]]
     return out
+

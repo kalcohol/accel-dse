@@ -47,12 +47,12 @@ def _families_ok(bd: dict) -> None:
 
 
 def test_version_catalog_rules():
-    assert __version__ == "0.543.0"
+    assert __version__ == "0.544.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 31
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 32
     assert "lfm2.5-24b-a2b" in vr.UNBOUND_MULTI_PRODUCT_RULES
     assert "glm-4.7" in vr.UNBOUND_MULTI_PRODUCT_RULES
     assert "hy-memory-30b-a3b" in vr.UNBOUND_MULTI_PRODUCT_RULES

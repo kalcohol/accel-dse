@@ -6,6 +6,31 @@
 
 
 
+## [0.544.0] — 2026-12-19
+
+### Ling `BailingMoeV2ForCausalLM` 按三条已有规则入账
+
+目录 388 行里，官方顶层 `BailingMoeV2ForCausalLM`（`model_type` 是 `bailing_moe`）只有一行：`ling-flash-2.0`（下标 103，`inclusionAI/Ling-flash-2.0`，官方 BF16）。没有第二份 `bailing_moe` JSON，也没有嵌在 `text_config` 或 `llm_config` 里的 `bailing_moe`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。这一行在前 60 行之外。`Ling-flash-base-2.0` 是另一份检查点，目录未列。
+
+`hidden_act` 是 `silu`。隐藏宽 4096，32 层。第 0 层是稠密 SwiGLU，中间宽 `intermediate_size` 9216。后 31 层是 MoE，256 个专家，top-8，专家宽 1024。稠密前缀是 `first_k_dense_replace` 1。每个 MoE 层有一份不带门的共享专家，宽 `moe_intermediate_size * num_shared_experts` 1024。config 里的 `moe_shared_expert_intermediate_size` 数值相同，modeling 不读它，也没有 `shared_expert_gate`。路由器是分组路由：`n_group` 8，`topk_group` 4。`routed_plain_silu_product` 在 `n_shared` 为 1 或 `groups` 非空时失败，`routed_shared_one_silu_product` 在 `groups` 非空时失败，所以路由规则用 `routed_gated_silu_product`，共享专家用 `shared_one_silu_product`。稠密层用 `dense_silu_product`。
+
+主栈相乘宽度：`1 * 9216 + 31 * (8 + 1) * 1024 = 294,912`。每个 token、ep = 1 时，稠密层 `mlp_mul` 是 9216，MoE 层是共享 1024 加路由 `8 * 1024 = 8192`。`mlp_mul` 的 `a_fmt` 跟模型 `act_fmt`（bf16）。`expert_act` 仍是 bf16。共享 SiLU 不入账。GEMM 的名字、形状、FLOPs 不变。权重和激活都是 bf16。router 权重是 bf16。`router_dtype` 是 fp32，只影响选专家时的计算 dtype。`expert_bias` 是 fp32 buffer，只参与选专家，不是相乘位点。`partial_rotary_factor` 0.5 不改变相乘宽度。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 从 31 条到 32 条。入账这一行的值是 `("dense_silu_product", "routed_gated_silu_product", "shared_one_silu_product")`，和 0.530 的 `bailing_hybrid` 三元组相同。`product_rule` 保持空。每个主栈层都存这个三元组。`vec_kind` 保持空。`ir.py` 按 `ffn.kind` 分派：稠密层只计 `dense_silu_product`，MoE 层只计路由专家和一份共享专家。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。没有 MTP。没有投机草稿。没有量化配置。
+
+不绑的行：无。这一族没有混精行，也没有草稿对。
+
+不是 `bailing_moe`、因此不进这张表的行：
+
+- `ling-3.0-tiny`（314）、`ling-3.0-flash`（315）、`ling-3.1-flash`（96）是 `BailingMoeV3ForCausalLM`，`model_type` 是 `bailing_hybrid`，0.530 已入账，规则三元组不变。
+- `ling-3.0-tiny-ubtree`（316）是同一份 `bailing_hybrid` 目标加 UBTree 草稿，保持不入账。
+- `ling-3.0-flash-vl`（172）、`ling-3.2-air`（374）、`ling-3.2-flash`（375）是 `BailingMoeV3VLForConditionalGeneration`，外层 `model_type` 是 `bailing_moe_v3_vl`。
+- `ming-3.0-asr-tiny`（219）是 `ming_v3_asr`。`ming-3.0-tts-tiny`（220）外层是 `lingv3_tts`，`llm_config.model_type` 是 `bailing_moe_v3`。`ming-3.0-tts-0.5b`（221）和 `ming-omni-tts-0.5b`（222）是 `BailingMMNativeForConditionalGeneration`。
+
+改过的 hidden、intermediate、专家数、`first_k_dense_replace`、共享专家、分组、dtype、量化 ignore，以及已经打过标的层，都会在入账前被拒绝。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.543.0] — 2026-12-19
 
 ### 量化与精度权衡洞察
@@ -12600,3 +12625,4 @@ Web 工作台打磨与搜索提速。
 
 ### Added
 - 初版：output-stationary PE 与 M=1 利用率公式；由 tiling 推导外部流量；TTFT / TPOT；toy 手算用例。
+
