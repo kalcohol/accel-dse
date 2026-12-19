@@ -145,7 +145,7 @@ def _walk_step3p5(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.543.0"
+    assert __version__ == "0.544.0"
     assert _WIDTH == 517632
     assert _TOPK * _DE == 10240
     assert len(_PRIOR) == 30
@@ -167,8 +167,8 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 31
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 32
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID, "ling-flash-2.0"}
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert _MID not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)

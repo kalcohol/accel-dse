@@ -831,6 +831,24 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # swiglu_limits stay unbilled. The row stays outside the front 60
     # (index 104). There is no FP8 twin. step5_vl and step_audio_2 stay off.
     "step-3.5-flash": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.544: official InclusionAI Ling-flash-2.0 (BailingMoeV2ForCausalLM,
+    # model_type bailing_moe). Dense MLP, routed experts, and the one
+    # shared expert are down(silu(gate) * up). MoE linears are router,
+    # shared_gate_up, shared_down. There is no shared_expert_gate. The
+    # shared width is moe_intermediate_size * num_shared_experts. The
+    # router is group-limited (n_group 8, topk_group 4), so
+    # routed_plain_silu_product and routed_shared_one_silu_product fail.
+    # The routed rule is routed_gated_silu_product.
+    # 1 * 9216 + 31 * (8 + 1) * 1024 = 294,912.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. ir.py bills dense_silu_product only when
+    # ffn.kind is dense, and the two MoE rules only when ffn.kind is moe.
+    # There is no MTP and no speculative draft. The row stays outside
+    # the front 60 (index 103). Weights and activations are bf16.
+    # Nearby bailing_hybrid rows keep their 0.530 binding.
+    # bailing_moe_v3_vl, bailing_moe_v3, the UBTree draft pair, and Ming
+    # rows stay off.
+    "ling-flash-2.0": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
 }
 
 
@@ -1016,3 +1034,4 @@ _check_tables()
 def rule_ids() -> tuple[str, ...]:
     """Stable rule-id list. New billing adds an id here, not a vec_kind."""
     return tuple(RULES)
+

@@ -95,7 +95,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.543.0"
+    assert __version__ == "0.544.0"
     assert WIDTH == 884_736
     assert WIDTH == 32 * 27_648
     assert WIDTH == 32 * (8 + 1) * 3072
@@ -109,7 +109,7 @@ def test_version_catalog_and_tables():
     hun = [i for i in ids if "hunyuan" in i]
     assert hun == [_VIDEO, _MID]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 31
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 32
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {
         _MID,
         "jais-3-375b-a23b", "jais-3-375b-a23b-fp8",
@@ -123,7 +123,7 @@ def test_version_catalog_and_tables():
         "longcat-flash-thinking-2601", "longcat-flash-prover",
         "longcat-flash-thinking-2601-fp8",
         "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
-        "step-3.5-flash",
+        "step-3.5-flash", "ling-flash-2.0",
         }
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert vr.UNBOUND_MULTI_PRODUCT_RULES["glm-4.7"] == _GLM

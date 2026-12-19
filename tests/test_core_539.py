@@ -172,12 +172,12 @@ def _mono(scn: Scenario, rows: list[dict], prompt: int) -> None:
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.543.0"
+    assert __version__ == "0.544.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 31
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 32
     assert DEFAULT_BATCHES == (1, 2, 4, 8, 16, 32, 64, 128, 256, 512)
     assert DEFAULT_TPOT_TARGETS_MS == (5.0, 10.0, 20.0, 35.0, 50.0, 100.0)
     assert DEFAULT_PROMPT_REGIMES == (1024, 8192, 32768)
