@@ -139,7 +139,7 @@ def _walk_flint(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.560.0"
+    assert __version__ == "0.561.0"
     assert _WIDTH == 204800
     assert _TOPK * _DE == 3072
     assert _TOPK * _DE + _DSH == 4096

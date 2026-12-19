@@ -6,6 +6,23 @@
 
 
 
+## [0.561.0] — 2026-12-19
+
+### 功耗、能效与 TCO 成本选型面板
+
+Insight 页新增「功耗、能效与 TCO 成本选型」（Power, Energy Efficiency & TCO Cost）。按钮「运行功耗 / 能效 / TCO 选型」调用 0.559 的 `POST /api/insight_power_tco`，提交当前场景，以及 batch 网格 `batches`（默认 1、2、4、8、16、32、64；未改过该框时加入并跟随场景 batch）、频率倍率 `freq_scales`（默认 0.5、0.75、1、1.25）、可选 TDP 覆盖 `tdp_W`（留空则用 700 W）、电价 `usd_per_kWh`、利用率 `util`、摊销年 `life_years`，以及可选 TPOT / TTFT SLA `max_tpot_ms` / `max_ttft_ms`。
+
+- 摘要条：基线平均功耗与 TDP 利用率、J/tok、tok/s/W、$/1M tokens、CapEx vs OpEx 拆分、能耗最优与成本最优 batch 膝点，以及 `summary_zh` 与 `recommendations` 工程建议。
+- Batch 扫描：`batch_sweep` 上的 W/卡、TDP %、J/tok、tok/s/W、$/1M tokens 和 SLA 通过 / 未过，标出基线与两个膝点，并附柱状图和扫描表。
+- 频率 Pareto 前沿：`freq_sweep` 给出 GHz、TPOT / TTFT、W/卡、tok/s/W 和 $/1M tokens，标出 Pareto 点。
+- 能耗分项：`breakdown` 画出 MAC / 向量 / SRAM / DRAM / 互连 / 时钟 / 静态的焦耳与份额。
+- TCO 敏感度：`tco_sensitivity` 按电价、利用率和摊销年限报告 CapEx 与 OpEx 份额如何移动。
+- 非正 batch / 频率 / TDP / 电价、越界利用率、非自回归模型等 HTTP 400 在本面板给出中文错误，不影响其他面板。
+
+静态构建在 0.559 已把 `/api/insight_power_tco` 放进慢车道。已有 `insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.560.0] — 2026-12-19
 
 ### Gemma-4 / Gemma-4-26B-A4B 审计：没有新的 Phase C 入账行

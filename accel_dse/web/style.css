@@ -446,3 +446,20 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-sram-chart svg rect { cursor: pointer; }
 #ins-sram-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.561: power, energy efficiency and TCO cost */
+#ins-pt-kpis { margin: 8px 0; }
+#ins-pt-kpis .badge { margin-right: 4px; }
+#ins-pt-recs { margin: 8px 0; }
+#ins-pt-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-pt-tbl tr.energy td { background: rgba(245, 158, 11, .14); }
+#ins-pt-tbl tr.cost td { background: rgba(52, 211, 153, .12); }
+#ins-pt-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-pt-tbl tr.oom td, #ins-pt-tbl tr.sla td { color: var(--danger); }
+#ins-pt-tbl td .badge, #ins-pt-freq-tbl td .badge, #ins-pt-break-tbl td .badge, #ins-pt-sens td .badge { margin: 0 4px 2px 0; }
+#ins-pt-freq-tbl tr.pareto td { background: rgba(52, 211, 153, .12); }
+#ins-pt-freq-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-pt-freq-tbl tr.oom td, #ins-pt-freq-tbl tr.sla td { color: var(--danger); }
+#ins-pt-sens tr.hot td { box-shadow: inset 3px 0 0 #fbbf24; }
+#ins-pt-chart svg rect, #ins-pt-break svg rect { cursor: pointer; }
+#ins-pt-chart svg rect:hover, #ins-pt-break svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+

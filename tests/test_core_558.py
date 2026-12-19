@@ -225,7 +225,7 @@ def _width(m, phase):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.560.0"
+    assert __version__ == "0.561.0"
     assert _WIDTH28 == 344064
     assert _WIDTH28 == _WIDTH21
     assert _WIDTH424 == 1548288
