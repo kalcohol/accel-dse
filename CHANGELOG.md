@@ -6,6 +6,22 @@
 
 
 
+## [0.549.0] — 2026-12-19
+
+### 投机解码与 MTP 加速选型面板
+
+Insight 页新增「投机解码与 MTP 加速选型」（Speculative Decoding & MTP Acceleration）。按钮「运行投机 / MTP 选型」调用 0.547 的 `POST /api/insight_spec`，提交当前场景，以及参考接受率 `α`（默认 0.7；未改过该框时跟随场景接受率）、草稿长度（默认 1、2、3、4、6、8）、接受率扫描（默认 0.4、0.55、0.7、0.85）、batch 扫描（默认 1、2、4、8、16、32、64、128）、草稿模型（空 = 自动检测 MTP / DSpark）和接受模型（默认 chain）。
+
+- 摘要条：最优草稿长度、每步期望 token、相对基线 decode 加速、有效 TPOT，以及 `summary_zh` 工程建议和 batch 交叉点（或可行范围内始终更快）。
+- 草稿长度 × 接受率：`sweep` 上的有效 TPOT、tok/s、相对基线加速、验证步瓶颈，以及验证步是否从 memory-bound 转到 compute-bound，并附热力图和扫描表。
+- Batch 交叉：`batch_crossover.curve` 上加速随 batch 的衰减，标出 `crossover_batch`；若可行 HBM 范围内一直更快则注明加速仍在。
+- 盈亏平衡接受率：每个草稿长度的 `alpha_breakeven`。
+- 没有 MTP / DSpark、也没有草稿模型时，面板给出中文说明，而不是原始报错；可在本面板选择草稿模型，或切换到 `qwen3.8-27b`、`deepseek-v3`。
+
+静态构建在 0.547 已把 `/api/insight_spec` 放进慢车道。已有 `insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 33。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.548.0] — 2026-12-19
 
 ### Atria-Dawn `GlmMoeDsaForCausalLM` 审计：没有新的 Phase C 入账行
