@@ -6,6 +6,22 @@
 
 
 
+## [0.553.0] — 2026-12-19
+
+### Prefill-Decode 分离与比例选型面板
+
+Insight 页新增「Prefill-Decode 分离与比例选型」（Prefill-Decode Disaggregation & Ratio Sizing）。按钮「运行 PD 分离 / 比例选型」调用 0.551 的 `POST /api/insight_pd`，提交当前场景，以及总池卡数 `total_chips`（默认跟随场景卡数，场景不足 2 卡时用 8；最小 2）、KV 带宽扫描 `kv_bw_gbps_list`（默认 25、50、100、200、400 GB/s）和 prompt 交叉扫描 `prompt_lens`（默认 512、2048、8192、32768；未改过该框时加入并跟随场景 prompt）。
+
+- 摘要条：最优 `(n_prefill, n_decode)` 切分、相对合并部署的吞吐加速、TTFT / TPOT 变化、瓶颈池、KV 传输带宽下限，以及 `summary_zh` 工程建议。
+- PD 比例扫描：`ratio_sweep` 上的 prefill / decode / KV 池 req/s、含 KV 传输的 TTFT、无干扰 decode TPOT、相对合并加速和瓶颈池标记，标出最优切分，并附柱状图和扫描表。
+- KV 传输带宽敏感度：`kv_sweep` 上 25–400 GB/s 的 KV 暴露时间占 TTFT 份额，标出 KV 暴露降到 TTFT 10% 以下且不再成为瓶颈的带宽下限。
+- Prompt 长度交叉：`workload_crossover` 比较各 prompt 下的合并部署与该长度最优 PD 切分，标出 PD 在吞吐或 TTFT/TPOT 隔离上开始占优的位置。
+- `total_chips < 2`、OOM、非法参数等 HTTP 400 在本面板给出中文错误，不影响其他面板。
+
+静态构建在 0.551 已把 `/api/insight_pd` 放进慢车道。已有 `insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.552.0] — 2026-12-19
 
 ### Raon `Raon1MiniForCausalLM` 审计：没有新的 Phase C 入账行
