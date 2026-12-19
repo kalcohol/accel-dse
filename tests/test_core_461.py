@@ -96,7 +96,7 @@ def _bad(mid: str, edit):
 
 
 def test_version_is_461():
-    assert __version__ == "0.547.0"
+    assert __version__ == "0.548.0"
 
 
 def test_whisper_decoder_bills_erf_gelu_between_the_linears():

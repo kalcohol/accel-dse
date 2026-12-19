@@ -6,6 +6,46 @@
 
 
 
+## [0.548.0] — 2026-12-19
+
+### Atria-Dawn `GlmMoeDsaForCausalLM` 审计：没有新的 Phase C 入账行
+
+这一轮按 0.540、0.542、0.544、0.546 的 Phase C 规则，把目录和发布 JSON 里每一条 `glm_moe_dsa` / `GlmMoeDsaForCausalLM` 都对过 `hidden_act`、稠密前缀、共享专家、分组路由、`act_fmt`、官方 FP8 ignore、MTP 和现有绑定。
+
+官方顶层 `GlmMoeDsaForCausalLM`（`model_type` 是 `glm_moe_dsa`，`hidden_act` 是 `silu`）一共七行。发布目录里没有第八份 `glm_moe_dsa` JSON，也没有嵌在 `text_config` 或 `llm_config` 里的 `glm_moe_dsa`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。目录仍是 388 行。
+
+- `glm-5.3`（下标 0，`zai-org/GLM-5.3`，官方 FP8，前 60 行内）
+- `glm-5`（14，`zai-org/GLM-5`，官方 BF16，前 60 行内）
+- `glm-5.2`（15，`zai-org/GLM-5.2`，官方 BF16，前 60 行内）
+- `atria-dawn`（170，`internlm/Atria-Dawn`，官方 BF16）
+- `atria-dawn-fp8`（171，`internlm/Atria-Dawn-FP8`，官方 FP8）
+- `glm-5.1`（383，`zai-org/GLM-5.1`，官方 BF16）
+- `glm-5.1-fp8`（384，`zai-org/GLM-5.1-FP8`，官方 FP8）
+
+七行的 FFN 相同。隐藏宽 6144，78 层。`first_k_dense_replace` 是 3，`moe_layer_freq` 是 1，没有 `mlp_only_layers`。前 3 层是稠密 SwiGLU，中间宽 `intermediate_size` 12288。后 75 层是 MoE，256 个专家，top-8，专家宽 2048。每个 MoE 层有一份不带门的共享专家，宽 `moe_intermediate_size * n_shared_experts` 2048。`n_group` 和 `topk_group` 都是 1，所以 `groups` 是空的，路由不受分组限制。没有 latent。`routed_plain_silu_product` 在 `n_shared` 为 1 时失败，所以路由规则是 `routed_shared_one_silu_product`，共享专家是 `shared_one_silu_product`。稠密层是 `dense_silu_product`。匹配的三元组是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`，也就是现有 `glm5_swiglu` 的绑定。
+
+主栈相乘宽度：`3 * 12288 + 75 * (8 + 1) * 2048 = 1,419,264`。每个 token、ep = 1 时，稠密层 `mlp_mul` 是 12288，MoE 层是共享 2048 加路由 `8 * 2048 = 16384`。一层 MTP 是同一份 MoE，不打标。没有视觉塔。没有投机草稿。
+
+BF16 行的稠密、专家、共享专家权重都是 bf16，`act_fmt` 是 bf16，`mlp_mul` 跟它走。`atria-dawn` 的 `head_dim` 是 64，GLM-5.2 是 192；MLA 宽仍是 `qk_nope_head_dim` 192 加 `qk_rope_head_dim` 64，不改变相乘宽度。
+
+FP8 行是块 128 的动态 e4m3（`quant_method=fp8`，`activation_scheme=dynamic`）。`atria-dawn-fp8` 另有 `scale_fmt=ue8m0`，`modules_to_not_convert` 是 443 项（GLM-5.3 是 541，GLM-5.1-FP8 是 712）。ignore 是 embedding、lm_head、norm、indexer、router `mlp.gate` 和 MTP 的 `eh_proj`，不是把稠密、专家或共享专家投影留在 bf16。这三份 GEMM 是 fp8，`act_fmt` 是 fp8，`mlp_mul` 跟它走。`expert_act` 仍是 bf16。router 权重仍是 bf16。这不是混精错位，所以 FP8 行本身可以按这三条规则入账；挡住它们的是已经占用的 allow row。
+
+这七行已经在 `glm5_swiglu` allow row 上。`vec_kind` 是 `glm5_swiglu`，层上的 `product_rule` 和 `product_rules` 是空的，相乘走 kind 绑定。`UNBOUND_MULTI_PRODUCT_RULES` 要求 `vec_kind` 为空，并且导入时禁止同一 id 既在 allow row 又在这张表里。allow row 不能再进 `UNBOUND_MULTI_PRODUCT_RULES`。`glm-5`、`glm-5.2`、`glm-5.3` 还在前 60 行里。本轮不把任何一行改挂到 Phase C，也不改 `GLM5_IDS`。
+
+本轮新绑定的行：无。N 是 0。
+
+已经入账、这一轮不改的行：上面七行。主栈宽度仍是 `1,419,264`。
+
+不是 `glm_moe_dsa`、因此不进这张表的行：
+
+- `glm-5.3-flash`（下标 1，`zai-org/GLM-5.3-Flash`）是带视觉塔的 `Glm5NextForConditionalGeneration`（`glm5_next`），文本 `model_type` 是 `glm5_next_text`。隐藏宽 4096，45 层，288 个专家。`vec_kind` 和 `product_rules` 保持空。
+- `glm-4.7`、`glm-4.7-fp8`、`glm-4.7-flash` 不是 `glm_moe_dsa`，继续走各自已有的 Phase C 绑定。
+- 其他 internlm 行（`internlm3-8b`、`internlm2-5-20b`、Intern-S2、Intern-Decision、Sage-Decision）不是这一族。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 33 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.547.0] — 2026-12-19
 
 ### 投机解码与 MTP 加速洞察

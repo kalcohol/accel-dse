@@ -466,6 +466,8 @@ class Layer:
     # down(silu(gate) * up) on the three dense MLPs, on the routed experts,
     # and on the one shared expert. GLM-5.3 and Atria-Dawn-FP8 keep the
     # released dynamic fp8 activation. GLM-5.3-Flash stays untagged.
+    # 0.548 re-audited the same glm_moe_dsa rows for Phase C and left
+    # them on this allow row.
     # 0.461 Whisper / Distil-Whisper decoders: whisper bills erf-GELU between
     # up and down, and fp32 LayerNorm on the four published norms.
     # 0.462 Mistral-Large reuses mistral_small (MistralRMSNorm + SwiGLU
@@ -6516,7 +6518,10 @@ def _pred_glm5_swiglu(spec: ModelSpec, c: dict) -> ModelSpec:
     glm-5.3 and atria-dawn-fp8 are dynamic fp8 on the MLP, expert, shared
     expert, and attention weights, with fp8 activations. The router linear
     stays bf16. A width what-if leaves the row untagged. GLM-5.3-Flash is
-    a different class and stays untagged. Block RMSNorm is the T5 recipe,
+    a different class and stays untagged. 0.548 left these ids on this
+    allow row: the FFN matches the three glm5_swiglu rules, and an
+    allow-row id cannot also sit in UNBOUND_MULTI_PRODUCT_RULES. Block
+    RMSNorm is the T5 recipe,
     but the historical attn_norm / ffn_norm / final_norm already have the
     same element width and one rsqrt per token, so this bill does not
     move them. The routing-weight multiply after down is not this op.
