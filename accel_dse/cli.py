@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant."""
 
 from __future__ import annotations
 
@@ -776,6 +776,60 @@ def cmd_insight_sla(a) -> dict:
     return {}
 
 
+def cmd_insight_quant(a) -> dict:
+    """Quantization and precision tradeoff (same numbers as /api/insight_quant)."""
+    body = _body(a)
+    if getattr(a, "presets", None):
+        body["presets"] = [x.strip() for x in a.presets.split(",") if x.strip()]
+    if getattr(a, "compute_ratios", None):
+        try:
+            body["compute_ratios"] = [float(x) for x in a.compute_ratios.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--compute-ratios: expected comma-separated numbers") from None
+    if getattr(a, "compute_preset", None):
+        body["compute_preset"] = a.compute_preset
+    if getattr(a, "kv_dtypes", None):
+        body["kv_dtypes"] = [x.strip() for x in a.kv_dtypes.split(",") if x.strip()]
+    if getattr(a, "ctx_points", None):
+        try:
+            body["ctx_points"] = [int(x) for x in a.ctx_points.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--ctx-points: expected comma-separated integers") from None
+    if getattr(a, "speedup_pct", None) is not None:
+        body["speedup_pct"] = a.speedup_pct
+    out = api.api_insight_quant(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  ctx {out['ctx']}  "
+          f"prompt {out['prompt']}  W {b['weight_dtype']}  A {b['act_dtype']}  KV {b['kv_dtype']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"HBM {None if b['hbm_used_GB'] is None else round(b['hbm_used_GB'], 4)} GB  "
+          f"bound {b['bottleneck']}")
+    for row in out["precision_sweep"]:
+        print(f"  {row['name']:<12} feasible {row['feasible']}  oom {row['oom']}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s  "
+              f"HBM {None if row['hbm_used_GB'] is None else round(row['hbm_used_GB'], 4)} GB  "
+              f"加速 {None if row['speedup_vs_baseline'] is None else round(row['speedup_vs_baseline'], 4)}  "
+              f"bound {row['bottleneck']}")
+    for row in out["compute_ratio_sweep"]:
+        print(f"  TOPS x{row['ratio']:<4} TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"decode x{None if row['decode_speedup_vs_1x'] is None else round(row['decode_speedup_vs_1x'], 4)}  "
+              f"bound {row['bottleneck']}")
+    for row in out["kv_precision_sweep"]:
+        print(f"  ctx {row['ctx']:<7} KV {row['kv_dtype']:<6} feasible {row['feasible']}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"HBM {None if row['hbm_used_GB'] is None else round(row['hbm_used_GB'], 4)} GB  "
+              f"unlock {row['capacity_unlock']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1241,6 +1295,20 @@ def main(argv: list[str] | None = None) -> int:
                      help="comma-separated TPOT targets in ms (default 5,10,20,35,50,100 plus max-tpot-ms)")
     isl.add_argument("--prompt-regimes", dest="prompt_regimes", default=None,
                      help="comma-separated prompt lengths (default 1024,8192,32768 plus the scenario prompt)")
+    iq = sub.add_parser("insight-quant", help="quantization and precision tradeoff for one scenario")
+    _scenario_args(iq)
+    iq.add_argument("--presets", default=None,
+                    help="comma-separated preset names (default BF16,W8A8-FP8,W8A8-INT8,W8A16,W4A16,W4A8-FP8,W4A4-FP4)")
+    iq.add_argument("--compute-ratios", dest="compute_ratios", default=None,
+                    help="comma-separated low-precision TOPS multipliers (default 1,1.5,2,3,4)")
+    iq.add_argument("--compute-preset", dest="compute_preset", default=None,
+                    help="preset used for the compute-ratio sweep (default W8A8-FP8)")
+    iq.add_argument("--kv-dtypes", default=None,
+                    help="comma-separated KV dtypes (default bf16,fp8,int8)")
+    iq.add_argument("--ctx-points", default=None,
+                    help="comma-separated decode context lengths (default 4096,16384,32768,65536,131072)")
+    iq.add_argument("--speedup-pct", dest="speedup_pct", type=float, default=None,
+                    help="KV speedup threshold in percent (default 10)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1258,7 +1326,8 @@ def main(argv: list[str] | None = None) -> int:
     fn = {"models": cmd_models, "eval": cmd_eval, "search": cmd_search, "compare": cmd_compare,
           "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
           "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
-          "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla}[a.cmd]
+          "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla,
+          "insight-quant": cmd_insight_quant}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

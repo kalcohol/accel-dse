@@ -156,6 +156,8 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_parallel": {"n_chips", "max_chips", "chip_counts", "bw_scales", "topology"},
                "insight_sla": {"max_tpot_ms", "max_ttft_ms", "batches", "tpot_targets_ms", "prompt_regimes",
                                "max_batch"},
+               "insight_quant": {"presets", "compute_ratios", "compute_preset", "kv_dtypes", "ctx_points",
+                                 "speedup_pct"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1866,6 +1868,41 @@ def api_insight_sla(body: dict) -> dict:
     try:
         return {**insight_sla(scn, max_tpot_ms=mt, max_ttft_ms=tt, batches=bs, tpot_targets_ms=targets,
                               prompt_regimes=regimes, max_batch=mx), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_quant(body: dict) -> dict:
+    """0.543: quantization and precision tradeoff (core/quant_insight.insight_quant)."""
+    from .core.quant_insight import insight_quant
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_quant")
+    scn = scenario_from_body(body)
+    presets = body.get("presets")
+    if presets is not None and (not isinstance(presets, list) or not presets or len(presets) > 16
+                                or not all(isinstance(x, (str, dict)) for x in presets)):
+        raise ApiError("presets must be a list of 1 to 16 names or objects")
+    ratios = body.get("compute_ratios")
+    if ratios is not None and (not isinstance(ratios, list) or not ratios or len(ratios) > 64
+                               or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in ratios)):
+        raise ApiError("compute_ratios must be a list of 1 to 64 numbers")
+    target = body.get("compute_preset")
+    if target is not None and not isinstance(target, str):
+        raise ApiError("compute_preset must be a preset name")
+    dts = body.get("kv_dtypes")
+    if dts is not None and (not isinstance(dts, list) or not dts or len(dts) > 8
+                            or not all(isinstance(x, str) for x in dts)):
+        raise ApiError("kv_dtypes must be a list of 1 to 8 format names")
+    pts = body.get("ctx_points")
+    if pts is not None and (not isinstance(pts, list) or not pts or len(pts) > 64 or not all(
+            isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= SERVING_MAX for x in pts)):
+        raise ApiError(f"ctx_points must be a list of 1 to 64 integers in [1, {SERVING_MAX}]")
+    pct = body.get("speedup_pct", 10.0)
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        raise ApiError("speedup_pct must be a finite number >= 0")
+    try:
+        return {**insight_quant(scn, presets=presets, compute_ratios=ratios, compute_preset=target,
+                                kv_dtypes=dts, ctx_points=pts, speedup_pct=pct), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 
