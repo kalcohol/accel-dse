@@ -486,6 +486,9 @@ EXTRA_TAIL = [
     # gated MLA (rda_config.mla_layers, 1-based), Raon_mHC 4 streams (closed-form chart, no Sinkhorn), 1 dense + 24 MoE
     # (128 experts top-6 sigmoid + 1 shared, SiTU-GLU costed as SwiGLU 「近似」); routed experts MXFP8 (E4M3, e8m0 / 32),
     # rest bf16; params 28,783,218,602 = release header exactly
+    # 0.552: hidden_act is situ, not silu. Frozen product rules bill
+    # silu(gate)*up. SituAndMul is a different formula, so this row stays
+    # out of UNBOUND_MULTI_PRODUCT_RULES. There is no second raon1_mini row.
     ("raon-1-mini-preview", "KRAFTON/Raon-1-mini-preview"),
     # 0.363 catalog gap: public 2025-2026 LLM / MoE releases whose headers map onto existing builders
     ("qwen3-14b", "Qwen/Qwen3-14B"),
