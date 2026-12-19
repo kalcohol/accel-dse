@@ -3391,11 +3391,17 @@ def _builder(c: dict):
     if mt == "hunyuan_v1_moe":
         return _build_hunyuan_v1_moe, "GQA（q/k RMSNorm）+ 共享 MLP 的 MoE"
     if mt == "ernie4_5":
+        # 0.558: dense SwiGLU. 0.3B-PT stays on dense_silu_product.
+        # The same-width clone 0.3B-Base-PT stays off.
         return _build_ernie4_5, "GQA 稠密"
     if mt == "ernie4_5_moe_vl":
+        # 0.558: 424B stays on ernievl_swiglu. 28B has a second expert
+        # pool and one shared expert, so no frozen Phase C tuple matches.
         return _build_ernie4_5_moe_vl, "GQA 双池 MoE（文本 / 视觉专家）"
     if mt == "ernie4_5_moe":
         # Shared MLP exists only when moe_num_shared_experts > 0 (21B). 300B ships 0.
+        # 0.558: 21B keeps the 0.532 Phase C tuple. 300B stays on
+        # ernie300_swiglu. Allow-row ids cannot enter the multi-rule table.
         if int(c.get("moe_num_shared_experts") or 0) > 0:
             return _build_ernie4_5_moe, "GQA + 共享 MLP 的 MoE"
         return _build_ernie4_5_moe, "GQA MoE（无共享专家）"
@@ -6037,6 +6043,9 @@ def _pred_ernievl_swiglu(spec: ModelSpec, c: dict) -> ModelSpec:
     counts. vec_kind is ernievl_swiglu. No earlier allowlist is extended.
     The 28B rows have a shared expert and a smaller product, so they stay
     untagged.
+    0.558 re-audited the 28B rows. Dual-pool plus one shared expert
+    matches neither routed_vision_silu_product nor
+    routed_shared_one_silu_product, so they stay off Phase C as well.
     """
     if spec.id not in _ERNIEVL_SWIGLU:
         return spec
@@ -11807,7 +11816,8 @@ def _bill_ernie_0_3b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     linears. The IR already stores q / k / v / o. The row stays outside
     the first 60 catalog rows and is not moved. There is no FP8 twin.
     ernie-4.5-0.3b-base-pt is the same width and the same config and is
-    not this id.
+    not this id. 0.558 re-audited the clone and left it off.
+    UNBOUND_PRODUCT_RULES stays 40.
     """
     if spec.id != _ERNIE_0_3B:
         raise ValueError("ernie 0.3b id is not the published row")
