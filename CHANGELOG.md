@@ -6,6 +6,39 @@
 
 
 
+## [0.552.0] — 2026-12-19
+
+### Raon `Raon1MiniForCausalLM` 审计：没有新的 Phase C 入账行
+
+这一轮按 0.542、0.544、0.546、0.550 的 Phase C 规则，把目录和发布 JSON 里每一条 `raon1_mini` / `Raon1MiniForCausalLM` 都对过 `hidden_act`、稠密前缀、共享专家、分组路由、`act_fmt`、量化、MTP 和现有绑定。
+
+目录 388 行里，官方顶层 `Raon1MiniForCausalLM`（`model_type` 是 `raon1_mini`）只有一行：`raon-1-mini-preview`（下标 319，`KRAFTON/Raon-1-mini-preview`）。没有第二份 `raon1_mini` JSON，也没有嵌在 `text_config` 或 `llm_config` 里的 `raon1_mini`。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。这一行在前 60 行之外。`KRAFTON/` 在目录里只有这一行。
+
+`hidden_act` 是 `situ`，不是 `silu`。`activation_situ_beta` 是 4.0，`activation_situ_linear_beta` 是 25.0。发布实现是 SituAndMul，不是 `silu(gate) * up`。现有冻结规则全部是 silu 乘积。`kimi_situ` 打的是另一条 `situ` 算子，allowlist 只有 `kimi-k3`，并且写明 Raon 不进这张表。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。
+
+隐藏宽 2560，25 层。稠密前缀是 `first_k_dense_replace` 1，`moe_layer_freq` 是 1，没有 `mlp_only_layers`。第 0 层是稠密门控 MLP，中间宽 `intermediate_size` 12032。后 24 层是 MoE，128 个专家，top-6，专家宽 `moe_intermediate_size` 1088。每个 MoE 层有一份不带门的共享专家，宽 1088。没有 `n_group` / `topk_group`，路由不受分组限制。没有 latent。没有 MTP。没有投机草稿。没有视觉塔。18 层是 RDA，7 层是 NoPE 门控 MLA。这些注意力形状不改变 FFN 位点。
+
+如果只看 FFN 几何，匹配的三元组会是 `("dense_silu_product", "routed_shared_one_silu_product", "shared_one_silu_product")`。`routed_plain_silu_product` 在 `n_shared` 为 1 时失败。若按这三条 silu 规则入账，主栈相乘宽度会是 `1 * 12032 + 24 * (6 * 1088 + 1088) = 194,816`。每个 token、ep = 1 时，稠密层会是 12032，MoE 层会是共享 1088 加路由 `6 * 1088 = 6528`。`hidden_act` 不是 `silu`，所以这个宽度不入账。
+
+`dtype` 是 `bfloat16`。稠密 MLP、共享专家、注意力、router、embedding、lm_head 的权重是 bf16。路由专家权重是 MXFP8（`quant_method=mxfp8`，块 `[1, 32]`）。`ignored_layers` 留下 `mlp*`、`moe.shared_experts*`、`self_attn*`、`moe.gate*` 和 `lm_head`。`_act_fmt` 只在 `fp8` / compressed-tensors 动态激活时改 `act_fmt`，所以这一行的 `act_fmt` 仍是 bf16。专家 GEMM 的 `w_fmt` 是 fp8，`a_fmt` 是 bf16。稠密和共享 GEMM 的 `a_fmt` 也是 bf16。`mlp_mul` 若入账会跟 `act_fmt` bf16，和这些 GEMM 激活对齐。挡住入账的是激活公式，不是 `a_fmt`。
+
+当前未打标路径保持原样：稠密层在 `mlp.down` 之后发历史 `act`，MoE 层在 `expert.down` 之后发 `expert_act`，没有 `mlp_mul`，也没有 `situ`。`vec_kind`、`product_rule` 保持空，主栈 `product_rules` 保持 `()`。GEMM 的名字、形状、FLOPs 不变。
+
+本轮新绑定的行：无。N 是 0。
+
+不绑的行：
+
+- `raon-1-mini-preview`（319）：`hidden_act` 是 `situ`。FFN 几何对得上上述三元组，激活公式对不上冻结的 silu 乘积规则。
+
+不是 `raon1_mini`、因此不进这张表的行：
+
+- 目录下标 318 的 `flint` 是 `flint`，0.550 已入账。下标 320 的 `qwen3-14b` 是 `qwen3`。
+- `kimi-k3`（下标 4）和 `kimi-k3.1-pro`（下标 376）的文本栈 `hidden_act` 也是 `situ`，但是 `kimi_linear`，不是 `raon1_mini`。`kimi-k3` 继续走 `kimi_situ`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.551.0] — 2026-12-19
 
 ### Prefill-Decode 分离与比例选型洞察

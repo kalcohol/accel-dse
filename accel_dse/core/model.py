@@ -3433,6 +3433,7 @@ def _builder(c: dict):
     if mt.startswith("deepseek_v4"):
         return _build_dsv4, "DeepSeek-V4 (CSA/MQA-512)"
     if mt == "raon1_mini":     # 0.320 KRAFTON Raon-1-mini: RDA (gated delta) + NoPE gated MLA, Raon_mHC, MoE
+        # 0.552: hidden_act is situ. Phase C silu product rules stay off.
         return _build_hybrid, "混合注意力（RDA delta 规则 + NoPE 门控 MLA）mHC MoE"
     if mt == "minimax_m3_vl":
         return _build_minimax_m3, "MiniMax M3.1-Flash（GQA + 块级 MSA）MoE"
@@ -5378,6 +5379,8 @@ def _pred_qwen35_moe(spec: ModelSpec, c: dict) -> ModelSpec:
 
 # 0.469: Kimi-K3 text stack. SituAndMul is not ACT2FN["silu"] times up.
 # Raon and every other hidden_act stay off this allowlist.
+# 0.552 re-audited raon-1-mini-preview for Phase C. hidden_act is situ,
+# so the row also stays off the silu product tables.
 _KIMI_SITU = frozenset({"kimi-k3"})
 
 

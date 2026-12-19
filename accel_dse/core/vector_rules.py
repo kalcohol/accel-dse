@@ -901,6 +901,15 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # The catalog has no second flint row, no nested text_config flint,
     # and no VLM wrapper.
     "flint": (RULE_DENSE, RULE_ROUTED_SHARED_ONE, RULE_SHARED_ONE),
+    # 0.552 audited official KRAFTON Raon-1-mini-preview (index 319,
+    # Raon1MiniForCausalLM, model_type raon1_mini). The FFN geometry
+    # would match dense_silu_product, routed_shared_one_silu_product,
+    # and shared_one_silu_product: first_k_dense_replace is 1, there is
+    # one shared expert of width 1088, and groups is empty. hidden_act
+    # is situ, not silu. SituAndMul is not silu(gate)*up, and these
+    # frozen rules bill the silu product. The row stays off this table.
+    # The catalog has no second raon1_mini row, no nested text_config
+    # raon, and no VLM wrapper.
 }
 
 
