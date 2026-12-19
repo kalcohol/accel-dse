@@ -510,6 +510,9 @@ class Layer:
     # qwen3-30b-a3b and qwen3-30b-a3b-fp8 stay off this bill: they are
     # inside the front 60 and billing them moves the pipe fingerprints.
     # The three Qwen3-Omni-30B-A3B rows stay off this bill.
+    # 0.556: Thinker text matches only routed_plain_silu_product.
+    # Phase C needs two rules. Vision, AuT, Talker, and code2wav stay
+    # off the catalog layer bill.
     # 0.517: product_rules is the multi-rule field. It stays empty on
     # every single-rule row. product_rule stays empty when product_rules
     # is set. vec_kind still wins when it has a binding.
@@ -896,6 +899,9 @@ def _tc(cfg: dict) -> dict:
         return tc
     if mt == "qwen3_omni_moe" and isinstance((cfg.get("thinker_config") or {}).get("text_config"), dict):
         # 0.345 Qwen3-Omni: Thinker text_config (qwen3_omni_moe_text MoE); Talker MoE + code2wav → core/qwen3_omni.py
+        # 0.556: Thinker FFN is routed SwiGLU with no shared expert and no
+        # dense prefix. Phase C stays off. Vision, AuT, and Talker are
+        # not catalog layers.
         tc = {**cfg["thinker_config"]["text_config"]}
         tc.setdefault("model_type", "qwen3_omni_moe_text")
     if mt == "qwen2_5_omni" and isinstance((cfg.get("thinker_config") or {}).get("text_config"), dict):
@@ -8505,7 +8511,7 @@ def _bill_qwen3_vl_30b_product(spec: ModelSpec, c: dict) -> ModelSpec:
     qwen3-30b-a3b and qwen3-30b-a3b-fp8 are the same routed width, but they
     sit inside the front 60. Billing them moves the pipe fingerprints.
     They are not this gate. The three Qwen3-Omni-30B-A3B rows are a
-    different class.
+    different class. 0.556 re-audited those rows and left them unbound.
     """
     if spec.id not in _QWEN3_VL_30B_IDS:
         raise ValueError("qwen3 vl 30b id is not the published row")

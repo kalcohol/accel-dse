@@ -6,6 +6,47 @@
 
 
 
+## [0.556.0] — 2026-12-19
+
+### Qwen3-Omni-30B-A3B 审计：没有新的 Phase C 入账行
+
+这一轮按 0.546、0.550、0.552、0.554 的 Phase C 规则，把目录和发布 JSON 里每一条 `qwen3_omni` / `Qwen3OmniMoeForConditionalGeneration` / Qwen3-Omni 都对过 Thinker 的 `hidden_act`、门控 SwiGLU、路由专家、共享专家、稠密层、`act_fmt`、量化，以及视觉塔、AuT 音频编码器、Talker、code predictor 和 code2wav。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。发布目录里一共五份带 `qwen3_omni` 或 `Qwen3Omni` 的 JSON，没有第六份。
+
+官方顶层 `Qwen3OmniMoeForConditionalGeneration`（`model_type` 是 `qwen3_omni_moe`）三行，都在前 60 行之外：
+
+- `qwen3-omni-30b-a3b`（下标 246，`Qwen/Qwen3-Omni-30B-A3B-Instruct`）
+- `qwen3-omni-30b-a3b-thinking`（247，`Qwen/Qwen3-Omni-30B-A3B-Thinking`）
+- `qwen3-omni-30b-a3b-captioner`（248，`Qwen/Qwen3-Omni-30B-A3B-Captioner`）
+
+目录 LLM 只建 Thinker 的 `thinker_config.text_config`。`model_type` 是 `qwen3_omni_moe_text`，不是 `Qwen3VLMoeForConditionalGeneration`。`hidden_act` 是 `silu`。隐藏宽 2048，48 层。`decoder_sparse_step` 是 1，`mlp_only_layers` 是空表，没有 `first_k_dense_replace`。48 层全部是 MoE，没有稠密前缀。128 个专家，top-8，专家宽 `moe_intermediate_size` 768。`shared_expert_intermediate_size` 是 0，没有共享专家。没有 `n_group` / `topk_group`。没有 latent。没有 MTP。MoE 线性层只有 `router`。实现是门控 SwiGLU：`expert.gate_up` 宽 1536，然后 `expert.down`。
+
+如果只看 Thinker FFN 几何，匹配的是单条 `routed_plain_silu_product`：`n_shared` 为 0，`groups` 为空，`latent` 为 0。`routed_shared_one_silu_product` 在 `n_shared` 为 0 时失败。主栈相乘宽度会是 `48 * 8 * 768 = 294,912`，和已入账的 `qwen3-vl-30b-a3b` 相同。Phase C 的 `product_rules` 至少要两条规则。这一栈没有稠密层，也没有共享专家，凑不出第二条。`UNBOUND_PRODUCT_RULES` 仍冻结在 40，不能把这三行加进单规则表。0.502 已写明同宽不把 Omni 行加进 VL 表。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。
+
+视觉塔是 Qwen3-VL DeepStack ViT，`hidden_act` 是 `gelu_pytorch_tanh`，深度 27，DeepStack 下标 8、16、24。AuT 音频编码器 32 层，激活是 `gelu`。`params_vision` 是 1,186,558,576，其中 AuT 是 647,927,168。这两座塔不在 `ModelSpec.layers` 里，走历史 gelu 位点，不是 silu 乘积。Qwen3-VL-30B-A3B 已经在保留视觉塔历史 ops 的前提下给文本专家入了单规则账，所以视觉塔本身不是 Phase C 的几何匹配条件。Omni 行缺的是第二条规则，以及单规则表的空位。
+
+Instruct 行 `enable_audio_output` 为真，另有 Talker、code predictor 和 code2wav，由 `core/qwen3_omni.py` 按输出音频秒计，不进目录主栈。Talker 是 20 层 MoE，隐藏宽 1024，128 个专家，top-6，专家宽 384，共享专家宽 768，`hidden_act` 是 `silu`。`_talker_model` 建成的线性层是 `router`、`shared_gate_up`、`shared_down`、`shared_expert_gate`。Talker 几何对得上 `routed_shared_one_silu_product` 加 `shared_one_silu_product`，但 Talker 不是目录 `layers`，`talker_ops` 走未打标的嵌套 `ModelSpec`，当前没有 `mlp_mul`。code predictor 是 5 层稠密 SwiGLU，`gate` / `up` / `down` 分开，没有 `mlp_mul`。code2wav 的 `hidden_act` 是 `silu`，pre-transformer 发 `gate_up` 然后 `down`，也没有 `mlp_mul`。Thinking 和 Captioner 的 `enable_audio_output` 为假，没有 Talker / code2wav。
+
+三行权重和激活都是 bf16。没有 `quantization_config`。`act_fmt` 和 `kv_fmt` 都是 bf16。专家 GEMM 的 `w_fmt` 和 `a_fmt` 都是 bf16。挡住入账的是 Phase C 需要至少两条规则、以及单规则表冻结，不是 dtype。
+
+当前未打标路径保持原样：Thinker 在 `expert.down` 之后发 `expert_act`，没有 `mlp_mul`。`vec_kind`、`product_rule` 保持空，主栈 `product_rules` 保持 `()`。GEMM 的名字、形状、FLOPs 不变。
+
+本轮新绑定的行：无。N 是 0。
+
+不绑的行：上面三行。Thinker 几何只对上单条 `routed_plain_silu_product`，对不上 Phase C 多规则元组。
+
+不是这一族、因此不进这张表的行：
+
+- `index-echo-s2st-2b`（277）和 `index-echo-s2st-9b`（278）只在 `audio_config` 里复用 `qwen3_omni_moe_audio_encoder`。文本栈是 `qwen3_5_text`，架构是 `DubbingBridgeModel`。
+- `qwen3-asr-0.6b`、`qwen3-asr-1.7b` 的音频编码器是 `qwen3_asr_audio_encoder`，不是 `qwen3_omni`。
+- 下标 245 的 `qwen2.5-omni-3b` 是 `qwen2_5_omni`，继续走 `qwen2_text`。下标 249 的 `moss-tts` 是 `moss_tts_delay`。
+- `qwen3-vl-30b-a3b`（335）和它的 FP8 行继续走 0.502 的单规则 `routed_plain_silu_product`。`qwen3-30b-a3b`（22）仍因前 60 行指纹保持不入账。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.555.0] — 2026-12-19
 
 ### 片上 SRAM、分块与数据流层次洞察
