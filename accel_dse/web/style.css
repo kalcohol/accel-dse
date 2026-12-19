@@ -426,3 +426,23 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-pd-kv-chart svg rect { cursor: pointer; }
 #ins-pd-chart svg rect:hover,
 #ins-pd-kv-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+
+/* 0.557: on-chip SRAM capacity and dataflow hierarchy */
+#ins-sram-kpis { margin: 8px 0; }
+#ins-sram-kpis .badge { margin-right: 4px; }
+#ins-sram-recs { margin: 8px 0; }
+#ins-sram-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-sram-tbl tr.best td { background: rgba(52, 211, 153, .12); }
+#ins-sram-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-sram-tbl tr.knee td { background: rgba(245, 158, 11, .14); }
+#ins-sram-tbl tr.oom td { color: var(--danger); }
+#ins-sram-tbl td .badge, #ins-sram-bw-tbl td .badge, #ins-sram-xo td .badge { margin: 0 4px 2px 0; }
+#ins-sram-bw-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-sram-bw-tbl tr.feed td { box-shadow: inset 3px 0 0 #fbbf24; }
+#ins-sram-xo tr.help td { background: rgba(52, 211, 153, .12); }
+#ins-sram-xo tr.stay td { background: rgba(245, 158, 11, .14); }
+#ins-sram-xo tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-sram-xo tr.oom td { color: var(--danger); }
+#ins-sram-chart svg rect { cursor: pointer; }
+#ins-sram-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+
