@@ -6,6 +6,21 @@
 
 
 
+## [0.559.0] — 2026-12-19
+
+### 功耗、能效与 TCO 成本洞察
+
+新增 `accel_dse/core/power_tco_insight.py`。`compute_power_tco_insight` 的每个 batch 点、频率点和 TCO 敏感度点都来自真实 `evaluate()`、`energy_report()` 和 `eval_tco()`。decode 的 W/卡、J/tok 和分项能耗取 decode 评估的 `energy_report()`；prefill 的 TTFT 与 J/prompt-token 取 prefill 评估。$/1M token 取 decode 工作点的 `eval_tco()`。频率扫描替换 `chip.freq_ghz` 后重跑同一组引擎调用。不拟合，也不另写功耗或成本公式。
+
+- `baseline` 记录当前场景的 prefill / decode tok/s、TTFT、TPOT、平均功耗、TDP 利用率、J/tok、tok/s/W、$/1M token，以及 CapEx / OpEx 拆分。
+- `batch_sweep` 默认扫 batch 1、2、4、8、16、32、64，给出每个点的功耗、TDP 利用率、J/tok、tok/s/W 和 $/1M token，并在可选 TPOT / TTFT SLA 下标出能耗最优与成本最优 batch 膝点。
+- `freq_sweep` 默认按基线时钟的 0.5x 到 1.25x 扫描，给出 TPOT / TTFT、tok/s/W 与 $/1M token 的 Pareto 前沿，对照降频省电与 CapEx 摊销。
+- `breakdown` 直接取引擎 `energy_report()` 的 MAC / 向量 / SRAM / DRAM / 互连 / 时钟 / 静态分项。`tco_sensitivity` 按电价、利用率和摊销年限调用同一 `eval_tco()`，报告 CapEx 与 OpEx 份额如何移动。
+- `summary` / `summary_zh` / `recommendations` 给出芯片架构与数据中心运营建议。
+- `POST /api/insight_power_tco` 与 CLI `insight-power-tco`。未知模型、非正 batch / prompt / gen_len / 电价 / 摊销 / 扫描网格返回 HTTP 400，而不是 500。省略模型时用目录模型 `qwen3-8b`。默认能耗预设 `tpuv4i_7nm`，默认 TDP 700 W（与该预设 `idle_frac_tdp` 引用的 H100 SXM TDP 相同，可覆盖）。默认 TCO 预设 `accel_2026`，封装成本预设 `n5_cowos_s`。静态构建把该接口放进慢车道，挨着 `/api/insight_sram`。已有 `/api/eval`、`/api/insight_sram`、`/api/insight_pd` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.558.0] — 2026-12-19
 
 ### ERNIE-4.5 / ERNIE-4.5-VL 审计：没有新的 Phase C 入账行
