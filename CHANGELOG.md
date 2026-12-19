@@ -6,6 +6,59 @@
 
 
 
+## [0.560.0] — 2026-12-19
+
+### Gemma-4 / Gemma-4-26B-A4B 审计：没有新的 Phase C 入账行
+
+这一轮按 0.546、0.550、0.552、0.554、0.556、0.558 的 Phase C 规则，把目录和发布 JSON 里每一条 `gemma4` / Gemma-4 都对过 `hidden_activation`、门控 GeGLU、稠密 MLP 与路由专家并行、共享专家映射、`act_fmt`、量化、视觉塔和音频塔。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。发布目录里一共十一份带 `gemma4` 或 `Gemma4` 的 JSON：十份 `google/gemma-4-*`，一份 `nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16`。没有第十二份。这十一行都在前 60 行之外。
+
+官方一共十一行：
+
+- MoE `gemma4` / `Gemma4ForConditionalGeneration`，文本 `gemma4_text`：`gemma-4-26b-a4b-it`（下标 345）、`gemma-4-26b-a4b`（346）
+- 稠密 `gemma4` / `Gemma4ForConditionalGeneration`：`gemma-4-31b-it`（343）、`gemma-4-31b`（344）、`gemma-4-e4b-it`（349）、`gemma-4-e4b`（350）、`gemma-4-e2b-it`（351）、`gemma-4-e2b`（352）、`nemotron-3.5-bolt-e4b-bf16`（294）
+- 稠密 `gemma4_unified` / `Gemma4UnifiedForConditionalGeneration`，文本 `gemma4_unified_text`：`gemma-4-12b-it`（347）、`gemma-4-12b`（348）
+
+文本栈没有 `hidden_act`。`hidden_activation` 都是 `gelu_pytorch_tanh`。实现是门控 GeGLU：`down(gelu_pytorch_tanh(gate) * up)`。现有冻结规则全部是 `silu(gate)*up`。GeGLU 不是 SwiGLU。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。
+
+26B 两行几何相同。隐藏宽 2816，30 层，头 16 / 8。`enable_moe_block` 是 true。没有稠密前缀。30 层全部同时跑稠密 MLP 和路由专家。稠密中间宽 `intermediate_size` 2112。128 个专家，top-8，专家宽 `moe_intermediate_size` 704。没有 `n_group` / `topk_group`。没有 latent。没有 MTP。没有 PLE。builder 把每层稠密 MLP 建成一份共享专家，`n_shared` 是 1，`d_shared` 是 2112，`d_ff` 是 0。MoE 线性层是 `router`、`shared_gate_up`、`shared_down`。`shared_gate_up` 宽 4224。专家 `gate_up` 宽 1408。
+
+如果只看 FFN 几何，匹配的二元组会是 `("routed_shared_one_silu_product", "shared_one_silu_product")`。`routed_plain_silu_product` 在 `n_shared` 为 1 时失败。`dense_silu_product` 用不上，因为没有 `ffn.kind` 为 dense 的层。若按这两条 silu 规则入账，主栈相乘宽度会是 `30 * (8 * 704 + 2112) = 232,320`。每个 token、ep = 1 时，共享 2112 加路由 `8 * 704 = 5632`。`hidden_activation` 不是 `silu`，所以这个宽度不入账。挡住入账的是激活公式，不是几何。
+
+稠密行都是门控 GeGLU，线性层是 `gate_up`、`down`：
+
+- 31B：隐藏宽 5376，60 层，中间宽 21504。若只看几何，宽度会是 `60 * 21504 = 1,290,240`
+- 12B：隐藏宽 3840，48 层，中间宽 15360。宽度会是 `48 * 15360 = 737,280`
+- E4B 与 Bolt-E4B：隐藏宽 2560，42 层，中间宽 10240，PLE 256，后 18 层共享 KV。宽度会是 `42 * 10240 = 430,080`。Bolt-E4B 的 `max_position_embeddings` 是 65536，E4B 是 131072，语言几何相同
+- E2B：隐藏宽 1536，35 层，`use_double_wide_mlp` 是 true，PLE 256，后 20 层共享 KV。前 15 层中间宽 6144，后 20 层 12288。宽度会是 `15 * 6144 + 20 * 12288 = 337,920`
+
+Phase C 至少要两条规则。稠密栈只有 `dense_silu_product` 这一条。`UNBOUND_PRODUCT_RULES` 仍冻结在 40，不能把这些行加进去。即便激活是 silu，稠密 Gemma-4 也进不了 Phase C。E2B、E4B、Bolt-E4B 的 FFN 线性层还带着 `ple_gate`、`ple_up`，`dense_silu_product` 要求恰好是 `gate_up` 再 `down`，这条也会失败。
+
+`dtype` 是 `bfloat16`。没有量化配置。语言权重和激活都是 bf16。router 也是 bf16。`act_fmt` 是 bf16。`mlp_mul` 若入账会跟 `act_fmt` bf16。挡住入账的是激活公式，不是 dtype。
+
+视觉塔不在 `ModelSpec.layers` 里。31B、26B、E4B、E2B、Bolt-E4B 是 Gemma-4 ViT，`hidden_activation` 是 `gelu_pytorch_tanh`。31B / 26B 深度 27，宽 1152。E4B / E2B / Bolt-E4B 深度 16，宽 768。12B 是 encoder-free unified embedder，没有 ViT MLP。E2B、E4B、Bolt-E4B 的 `gemma4_audio` conformer 的 `hidden_act` 是 `silu`，那是音频塔，不是语言 FFN 位点。12B 的 unified audio 是一次投影。31B 和 26B 的 `audio_config` 是 null。塔和音频都不进这张表。
+
+当前未打标路径保持原样：稠密层在 `mlp.down` 之后发历史 `act`，26B 在 `expert.down` 之后发 `expert_act`，没有 `mlp_mul`。`vec_kind`、`product_rule` 保持空，主栈 `product_rules` 保持 `()`。GEMM 的名字、形状、FLOPs 不变。
+
+本轮新绑定的行：无。N 是 0。
+
+不绑的行：
+
+- 26B 两行：语言激活是 GeGLU。几何对得上上述二元组，激活公式对不上冻结的 silu 乘积规则
+- 31B、12B、E4B、E2B、Bolt-E4B：稠密 GeGLU。单规则表冻结，Phase C 也凑不出第二条。E2B / E4B / Bolt-E4B 还有 PLE 线性层，对不上 `gate_up` 再 `down`
+
+不是这一族、因此不进这张表的行：
+
+- 下标 293 的 `nemotron-3.5-bolt-74b-a9b-bf16` 是 `nemotron_h_omni`，0.554 已审计
+- 下标 295 的 `nemotron-3.5-lightning-30b-a3b-nvfp4` 是 `nemotron_h`
+- 下标 342 的 `qwen3-vl-2b-fp8` 是 `qwen3_vl`
+- 下标 353 的 `granite-4.1-30b-fp8` 是 `granite`
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.559.0] — 2026-12-19
 
 ### 功耗、能效与 TCO 成本洞察

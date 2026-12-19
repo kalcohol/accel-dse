@@ -2728,6 +2728,13 @@ def _build_gemma4(c: dict) -> tuple[list[Layer], list[Layer], list[str], str]:
     Per-layer embeddings: one packed row (layers * ple) per token, one projection
     GEMM on layer 0, then a gate and a projection on every layer.
     use_double_wide_mlp widens only the shared layers' MLP.
+
+    0.560: text hidden_activation is gelu_pytorch_tanh. Dense MLP and
+    routed experts are gated GeGLU. Frozen silu product rules stay off.
+    When enable_moe_block is set, every layer keeps the dense MLP of
+    width intermediate_size and runs it beside the routed experts. The
+    builder stores that dense MLP as n_shared 1 and d_shared equal to
+    intermediate_size. There is no dense prefix.
     """
     h = c["hidden_size"]
     H = c["num_attention_heads"]
@@ -3406,6 +3413,9 @@ def _builder(c: dict):
             return _build_ernie4_5_moe, "GQA + 共享 MLP 的 MoE"
         return _build_ernie4_5_moe, "GQA MoE（无共享专家）"
     if mt in ("gemma4_text", "gemma4_unified_text"):
+        # 0.560: hidden_activation is gelu_pytorch_tanh. Phase C silu
+        # product rules stay off. 26B-A4B stores the parallel dense
+        # GeGLU as one shared expert; GeGLU is not SwiGLU.
         moe = " MoE" if c.get("enable_moe_block") else ""
         return _build_gemma4, "Gemma-4 混合注意力（滑窗 + 全注意力）" + moe
     if mt == "beam":
