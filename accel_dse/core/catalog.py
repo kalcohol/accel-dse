@@ -392,6 +392,9 @@ EXTRA_TAIL = [
     ("drama-3", "fishaudio/drama-3"),
     # 0.278: NVIDIA Nemotron-3.5-Super-VL (2026-10-12, as released NVFP4 / FP8 mixed) — Nemotron-H hybrid: 40 Mamba-2 +
     # 8 GQA + 40 latent-MoE layers (512 experts top-22, relu²), 1 MTP block pair, RADIO ViT-H vision
+    # 0.554: mlp_hidden_act is relu2 and the MoE is ungated, so there is
+    # no silu(gate)*up site. NVFP4 experts are W4A4 while act_fmt stays
+    # bf16. The row stays out of UNBOUND_MULTI_PRODUCT_RULES.
     ("nemotron-3.5-super-vl-120b-a12b-nvfp4", "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"),
     # 0.279: bilibili Index-Echo S2ST (2026-10-12 v4.1) — speech → translated speech: Qwen3-Omni AuT + connector +
     # Qwen3.5 ST decoder (2B / 9B) → Hidden2CV mapper (fp32) → CosyVoice3 (= Fun-CosyVoice3-0.5B-2512 files)
@@ -433,6 +436,8 @@ EXTRA_TAIL = [
     ("nemotron-3.5-bolt-e4b-bf16", "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"),
     # Lightning 30B-A3B (2026-08-01 / 04): nemotron_h text-only, 52 layers, 128 experts top-6 (no latent), 1 MTP layer;
     # NVFP4 = ModelOpt MIXED_PRECISION (W4A16 NVFP4 experts / shared / lm_head, FP8 attention, fp8 KV)
+    # 0.554: Lightning, Super-VL, and Bolt MoE FFNs are ungated relu2.
+    # Frozen silu product rules stay off. Bolt-E4B is gemma4.
     ("nemotron-3.5-lightning-30b-a3b-nvfp4", "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"),
     ("nemotron-3.5-lightning-30b-a3b-bf16", "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"),
     ("nemotron-3.5-super-vl-120b-a12b-bf16", "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"),
@@ -497,6 +502,9 @@ EXTRA_TAIL = [
     ("qwen3-coder-480b-a35b-fp8", "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8"),
     ("qwen3-coder-next-fp8", "Qwen/Qwen3-Coder-Next-FP8"),
     ("qwen3.8-27b-fp8", "Qwen/Qwen3.8-27B-FP8"),
+    # 0.554: Nano-9B-v2 and Nano-4B are ungated relu2 dense MLP on
+    # hybrid_override_pattern. Ultra is ungated relu2 latent MoE.
+    # None of these three rows match a frozen silu product rule.
     ("nemotron-nano-9b-v2", "nvidia/NVIDIA-Nemotron-Nano-9B-v2"),
     ("nemotron-3-nano-4b-bf16", "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"),
     ("nemotron-3-ultra-550b-a55b-bf16", "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16"),

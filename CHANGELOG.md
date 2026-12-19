@@ -6,6 +6,59 @@
 
 
 
+## [0.554.0] — 2026-12-19
+
+### Nemotron-3 / Nemotron-3.5 MoE 审计：没有新的 Phase C 入账行
+
+这一轮按 0.546、0.548、0.550、0.552 的 Phase C 规则，把目录和发布 JSON 里每一条 `nemotron_h` / `NemotronHForCausalLM` / Nemotron-3 / Nemotron-3.5 MoE 都对过 `mlp_hidden_act` / `hidden_act`、门控与否、`hybrid_override_pattern` / `layers_block_type`、Mamba / Attention / MoE 层数、latent 投影、共享专家、`act_fmt`、量化 ignore 和视觉塔。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。发布目录里一共九份带 `nemotron_h` 或 `NemotronH` 的 JSON，没有第十份，也没有嵌在 `text_config` 里的 `nemotron_h`。VLM 行把语言模型放在 `llm_config`。
+
+官方顶层 `NemotronHForCausalLM`（`model_type` 是 `nemotron_h`）五行：
+
+- `nemotron-3.5-lightning-30b-a3b-nvfp4`（下标 295，`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4`）
+- `nemotron-3.5-lightning-30b-a3b-bf16`（296，`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`）
+- `nemotron-nano-9b-v2`（326，`nvidia/NVIDIA-Nemotron-Nano-9B-v2`）
+- `nemotron-3-nano-4b-bf16`（327，`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`）
+- `nemotron-3-ultra-550b-a55b-bf16`（328，`nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16`）
+
+嵌在 `nemotron_h_omni` / `NemotronH_Omni_Reasoning_V3` 的 `llm_config` 里的四行：
+
+- `nemotron-3.5-super-vl-120b-a12b-nvfp4`（276，`llm_config` 是 `nemotron_h` / `NemotronHForCausalLM`）
+- `nemotron-3.5-bolt-74b-a9b-24gb`（292，`llm_config` 是 `nemotron_h_puzzle` / `NemotronHPuzzleForCausalLM`）
+- `nemotron-3.5-bolt-74b-a9b-bf16`（293，同上）
+- `nemotron-3.5-super-vl-120b-a12b-bf16`（297，`llm_config` 是 `nemotron_h`）
+
+这些行都在前 60 行之外。每一层只有一个 mixer：Mamba-2、GQA 或 FFN。Mamba 和 Attention 层的 FFN 是空的，没有相乘位点。`mamba_hidden_act` 是 `silu`，那是 Mamba 混合器的激活，不是 FFN 乘积。
+
+MoE 行的 FFN 激活是 `relu2`。Lightning 和 Ultra / Super-VL 发布 JSON 写的是 `mlp_hidden_act`，没有 `hidden_act`。Bolt 的 `hidden_act` 和 `mlp_hidden_act` 都是 `relu2`。实现是非门控 `relu2`，不是 `silu(gate) * up`。`_build_nemotron_h` 把 MoE 和稠密 MLP 都建成 `gated=False`。冻结规则全部要求门控 SwiGLU：`_expert_fail` 和 `_shared_fail` 在 `gated` 为假时失败。`dense_silu_product` 要求 `gate_up` 然后 `down`。所以这些行对不上任何现有 `RULES` 条目。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。
+
+Lightning 隐藏宽 2688，52 层：23 Mamba-2、6 GQA、23 MoE。`layers_block_type` 给出这个日程，没有 `hybrid_override_pattern`。128 个专家，top-6，专家宽 1856。没有 latent（`moe_latent_size` 是 null）。一份非门控共享专家，宽 `moe_shared_expert_intermediate_size` 3712。`n_group` 和 `topk_group` 都是 1。MoE 线性层是 `router`、`shared_gate_up`、`shared_down`；非门控时 `shared_gate_up` 的宽度是 3712，不是 7424。一层 MTP 是 `[attention, moe]`，不打标。没有视觉塔。BF16 行权重和激活都是 bf16，router 权重是 bf16 加 fp32 的 `e_score_correction_bias`。NVFP4 行是 ModelOpt `MIXED_PRECISION`：专家、共享专家和 lm_head 是 `W4A16_NVFP4`，注意力是 FP8，`ignore_count` 72，KV 是 fp8。专家 GEMM 的 `w_fmt` 是 nvfp4，`a_fmt` 仍是 bf16。挡住入账的是激活公式和非门控结构，不是 `a_fmt`。
+
+Ultra 隐藏宽 8192，108 层：48 Mamba-2、12 GQA、48 MoE。512 个专家，top-22，专家宽 5120。latent 宽 2048，线性层多 `latent_up` / `latent_down`。共享专家宽 10240。一层 MTP。没有视觉塔。权重和激活都是 bf16。`routed_latent_silu_product` 仍要求门控，并且 `n_shared` 为 0，这一行两条都不满足。
+
+Super-VL 隐藏宽 4096，88 层：40 Mamba-2、8 GQA、40 MoE。512 个专家，top-22，专家宽 2688，latent 1024，共享专家宽 5376。一层 MTP。外层有 RADIO 视觉塔，视觉 `hidden_act` 是 `gelu`。BF16 行权重和激活都是 bf16。NVFP4 行是 `modelopt_mixed`：专家和共享专家是 NVFP4 W4A4，注意力和 lm_head 是 FP8，latent 投影保持 bf16，`ignore_count` 172，KV 是 fp8。专家 GEMM 的 `a_fmt` 是 nvfp4，模型 `act_fmt` 仍是 bf16。这是混精错位，但先挡住入账的仍是非门控 `relu2`。
+
+Bolt 74B-A9B 是同一份 88 层日程的 Puzzle：`block_configs` 逐层改专家数和宽度，专家数 240–496，专家宽 1536–2560，top-9，latent 1024，共享专家宽 5376。没有 MTP。有 RADIO 视觉塔。BF16 行权重和激活都是 bf16。24GB 行是 ModelOpt 混精：专家和共享专家 IQ2_XXS，Mamba 入出 NVFP4，注意力和 latent / lm_head 是 Q8_0，`ignore_count` 0。激活仍是 bf16。异构专家数和混精都不能把非门控 `relu2` 变成 silu 乘积。
+
+Nano 两行不是 MoE。`nemotron-nano-9b-v2` 用 `hybrid_override_pattern`，56 层：27 Mamba-2、4 GQA、25 层稠密 `relu2` MLP，中间宽 15680，线性层是 `up` 然后 `down`。`nemotron-3-nano-4b-bf16` 是 42 层：21 Mamba-2、4 GQA、17 层稠密 `relu2` MLP，中间宽 12544。没有 MTP，没有视觉塔，权重和激活都是 bf16。`dense_silu_product` 对不上。
+
+当前未打标路径保持原样：MoE 层在 `expert.down` 之后发 `expert_act`，稠密层在 `mlp.down` 之后发 `act`，没有 `mlp_mul`。`vec_kind`、`product_rule` 保持空，主栈 `product_rules` 保持 `()`。GEMM 的名字、形状、FLOPs 不变。
+
+本轮新绑定的行：无。N 是 0。
+
+不绑的行：上面九行。MoE 七行是非门控 `relu2`，Nano 两行是非门控稠密 `relu2`。
+
+不是这一族、因此不进这张表的行：
+
+- `nemotron-3.5-bolt-e4b-bf16`（294）是 `Gemma4ForConditionalGeneration`，`model_type` 是 `gemma4`。
+- `dory1.0-4b`（210）是 `dory`，稠密 SwiGLU，已在 `UNBOUND_PRODUCT_RULES`。`dory1.0-4b-mxfp8`（211）和 `dory1.0-4b-nvfp4`（212）保持不入账。
+- 下标 275 的 `drama-3`、277 / 278 的 Index-Echo、298 的 `pplx-decider-v1.2`、329 的 `hy3` 都不是 `nemotron_h`。
+
+`UNBOUND_PRODUCT_RULES` 仍是 40 条（27 条 `dense_silu_product`，13 条 `routed_plain_silu_product`）。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34 条。不新增 `vec_kind`，不新增 `RULES` 条目，不改 `FROZEN_PRODUCT_KINDS`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.553.0] — 2026-12-19
 
 ### Prefill-Decode 分离与比例选型面板

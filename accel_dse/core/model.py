@@ -2607,7 +2607,9 @@ def _build_nemotron_h(c: dict) -> tuple[list[Layer], list[Layer], list[str], str
     top-k router with correction bias, relu² non-gated routed experts in the moe_latent_size space between
     fc1_latent_proj / fc2_latent_proj, one relu² shared expert at full width) | mlp (relu² up / down); one pre-norm
     each.  MTP (num_nextn_predict_layers, mtp_layers_block_type): eh_proj 2h → h + enorm / hnorm + one block per type.
-    0.363: a release that only ships hybrid_override_pattern uses that string (see _NEMOTRON_PAT)."""
+    0.363: a release that only ships hybrid_override_pattern uses that string (see _NEMOTRON_PAT).
+    0.554: mlp_hidden_act is relu2. Dense and MoE FFNs stay ungated, so the
+    frozen silu product rules do not bill these layers."""
     h = c["hidden_size"]
     # 0.289 Nemotron-H Puzzle (Nemotron-3.5-Bolt, configuration_nemotron_h_puzzle.py 「来源」): ``block_configs[i]`` updates
     # the global config for layer i (get_nemotron_h_config_for_layer) — per-layer routed experts, MoE width and top-k
@@ -3397,8 +3399,11 @@ def _builder(c: dict):
     if mt == "beam":
         return _build_beam, "GQA（SWA + full NoPE，输出门）MoE"
     if mt == "nemotron_h":
+        # 0.554: mlp_hidden_act is relu2 and the FFN is ungated. Phase C
+        # silu product rules stay off.
         return _build_nemotron_h, "Nemotron-H 混合（Mamba-2 + GQA）latent MoE"
     if mt == "nemotron_h_puzzle":       # 0.289 Nemotron-3.5-Bolt: per-layer heterogeneous MoE (block_configs)
+        # 0.554: same ungated relu2 MoE as nemotron_h. Phase C stays off.
         return _build_nemotron_h, "Nemotron-H Puzzle 混合（Mamba-2 + GQA）异构 latent MoE"
     if mt == "dory":
         return _build_dory, "nGPT 循环 LM（SWA + full GQA，输出门）"
