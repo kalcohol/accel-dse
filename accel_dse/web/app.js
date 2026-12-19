@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -586,6 +586,7 @@ function cardsNote() {
   syncQuantInputs();
   syncSpecInputs();
   syncPdInputs();
+  syncSramInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -738,7 +739,8 @@ function invalidate() {
   // 0.545: + the quantization / precision panel (channel insight_quant is the req() cancel key)
   // 0.549: + the speculative decoding / MTP panel (channel insight_spec is the req() cancel key)
   // 0.553: + the prefill-decode disaggregation panel (channel insight_pd is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.557: + the on-chip SRAM / dataflow hierarchy panel (channel insight_sram is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -5958,6 +5960,520 @@ async function runInsightPd() {
   }
 }
 
+/* 0.557: On-chip SRAM capacity and dataflow hierarchy (/api/insight_sram, core/sram_insight.py).
+   Text goes through h() / textContent. The insight_sram channel aborts the previous run. */
+const SR_SERVING_MAX = 16777216;
+const SR_MIB_MAX = 1048576;
+const SR_SCALE_MAX = 64;
+const SR_SCALE_DEFAULT = [0.25, 0.5, 1, 2, 4, 8];
+const SR_BW_DEFAULT = [0.25, 0.5, 1, 2, 4];
+const SR_BATCH_DEFAULT = [1, 4, 8, 16, 32];
+const SR_SEQ_DEFAULT = [512, 2048, 8192];
+function srIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function srList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function srJoin(xs) {
+  const list = srList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function srBound(name) {
+  if (!name) return '—';
+  return String(name);
+}
+function srLimiter(name) {
+  const zh = {
+    hbm_bandwidth: 'HBM 带宽',
+    sram_capacity: 'SRAM 容量',
+    sram_bandwidth: 'SRAM 端口 FEED',
+    sram_capacity_then_compute: 'SRAM 容量，随后算力',
+    sram_capacity_then_sram_bandwidth: 'SRAM 容量，随后 SRAM 端口',
+    compute: '算力',
+    slc: 'SLC',
+    interconnect: '互连',
+    sync: '同步',
+    unknown: '未知',
+  };
+  if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(zh, name)) return name ? String(name) : '—';
+  return zh[name];
+}
+function srRegime(name) {
+  const zh = {
+    memory_bound: '访存受限',
+    compute_bound: '算力受限',
+    sram_bandwidth_bound: 'SRAM 端口受限',
+  };
+  if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(zh, name)) return name ? String(name) : '—';
+  return zh[name];
+}
+function srPctDrop(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function srSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function srCross(x, y, color) {
+  const d = 4.5;
+  return srSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function srErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0) {
+    return '片上 SRAM 洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请增加卡数、降低 batch / 上下文，或换更大显存。';
+  }
+  if (s.indexOf('sram_mib_list') >= 0 || s.indexOf('sram_mb_list') >= 0 || s.indexOf('sram_scales') >= 0
+      || s.indexOf('sram_mib') >= 0) {
+    return 'SRAM 容量倍率或 MiB 网格不合法。倍率须为正且不超过 64，MiB 须为正且不超过 1048576。';
+  }
+  if (s.indexOf('bw_scales') >= 0 || s.indexOf('sram_bw_scales') >= 0) {
+    return 'SRAM 端口倍率须为正有限数，且不超过 64。';
+  }
+  if (s.indexOf('batches') >= 0 || s.indexOf('batch_sizes') >= 0 || s.indexOf('batch_size') >= 0) {
+    return 'batch 列表须为正整数。';
+  }
+  if (s.indexOf('seq_lens') >= 0 || s.indexOf('prompt_lens') >= 0 || s.indexOf('ctx_points') >= 0
+      || s.indexOf('seq_len') >= 0 || s.indexOf('prompt_len') >= 0) {
+    return '序列长度列表须为正整数。';
+  }
+  return s;
+}
+function srReadFloats(el, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || !(n > 0) || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function srReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function syncSramInputs() {
+  const scEl = $('ins-sram-scales');
+  if (scEl && !scEl.dataset.touched) scEl.value = SR_SCALE_DEFAULT.join(', ');
+  const bwEl = $('ins-sram-bw');
+  if (bwEl && !bwEl.dataset.touched && !String(bwEl.value || '').trim()) {
+    bwEl.value = SR_BW_DEFAULT.join(', ');
+  }
+  const bEl = $('ins-sram-batches');
+  if (bEl && !bEl.dataset.touched) {
+    const vals = SR_BATCH_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.batch) && S.sc.serving.batch >= 1
+        && S.sc.serving.batch <= SR_SERVING_MAX && vals.indexOf(S.sc.serving.batch) < 0) {
+      vals.push(S.sc.serving.batch);
+    }
+    vals.sort((a, b) => a - b);
+    bEl.value = vals.join(', ');
+  }
+  const qEl = $('ins-sram-seqs');
+  if (qEl && !qEl.dataset.touched) {
+    const vals = SR_SEQ_DEFAULT.slice();
+    const add = (n) => {
+      if (Number.isInteger(n) && n >= 1 && n <= SR_SERVING_MAX && vals.indexOf(n) < 0) vals.push(n);
+    };
+    if (S.sc && S.sc.serving) {
+      add(S.sc.serving.ctx);
+      add(S.sc.serving.prompt);
+    }
+    vals.sort((a, b) => a - b);
+    qEl.value = vals.join(', ');
+  }
+}
+function srSweepClass(row, kneeMib, baseMib, bestMib) {
+  const bits = [];
+  if (row.feasible === false || row.oom) bits.push('oom');
+  if (baseMib != null && row.sram_mib === baseMib) bits.push('base');
+  if (kneeMib != null && row.sram_mib === kneeMib) bits.push('knee');
+  if (bestMib != null && row.sram_mib === bestMib) bits.push('best');
+  return bits.join(' ') || null;
+}
+function srSweepMarks(row, kneeMib, baseMib, bestMib) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (row.oom) marks.push('OOM');
+  if (baseMib != null && row.sram_mib === baseMib) marks.push('场景基线');
+  if (kneeMib != null && row.sram_mib === kneeMib) marks.push('膝点');
+  if (bestMib != null && row.sram_mib === bestMib) marks.push('最大吞吐');
+  if (row.beats_baseline) marks.push('快于基线');
+  if (row.decode_regime) marks.push(srRegime(row.decode_regime));
+  if (row.decode_bound) marks.push('D ' + String(row.decode_bound));
+  if (row.prefill_bound) marks.push('P ' + String(row.prefill_bound));
+  if (row.decode_limiter) marks.push(srLimiter(row.decode_limiter));
+  if (row.prefill_limiter) marks.push('P ' + srLimiter(row.prefill_limiter));
+  if (row.prefill_regime) marks.push('P ' + srRegime(row.prefill_regime));
+  if (row.sram_scale != null) marks.push(num(row.sram_scale) + '×');
+  if (row.sram_mb != null) marks.push(num(row.sram_mb) + ' MB');
+  if (row.spill_frac != null) marks.push('spill ' + pct(row.spill_frac));
+  if (row.tok_s_per_chip != null) marks.push(num(row.tok_s_per_chip) + '/卡');
+  return marks;
+}
+function srSweepTable(rows, kneeMib, baseMib, bestMib) {
+  const body = srList(rows).map((row) => h('tr', { class: srSweepClass(row, kneeMib, baseMib, bestMib) },
+    h('td', { class: 'l' }, num(row.sram_mib) + ' MiB'),
+    h('td', {}, num(row.ttft_ms)
+      + (row.ttft_speedup == null ? '' : (' · ' + num(row.ttft_speedup) + '×'))
+      + (row.prefill_tok_s == null ? '' : (' · ' + num(row.prefill_tok_s) + ' tok/s'))),
+    h('td', {}, num(row.tpot_ms)
+      + (row.tpot_speedup == null ? '' : (' · ' + num(row.tpot_speedup) + '×'))),
+    h('td', {}, num(row.decode_tok_s)
+      + (row.speedup == null ? '' : (' · ' + num(row.speedup) + '×'))),
+    h('td', {}, num(row.hbm_bytes)
+      + (row.hbm_reduction_pct == null ? '' : (' · 降 ' + srPctDrop(row.hbm_reduction_pct)))),
+    h('td', {}, row.residency == null ? '—' : pct(row.residency)),
+    h('td', {}, srBound(row.decode_bound) + ' / ' + srBound(row.prefill_bound)
+      + (row.decode_regime == null ? '' : (' · ' + srRegime(row.decode_regime)))),
+    h('td', { class: 'l' }, srSweepMarks(row, kneeMib, baseMib, bestMib).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['SRAM MiB', 'prefill TTFT ms', 'decode TPOT ms', 'decode tok/s', 'HBM 流量 B',
+      '驻留率', '瓶颈区间', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function srSweepChart(rows, kneeMib, baseMib) {
+  const pts = srList(rows).filter((row) => row && isFinite(row.sram_mib) && row.sram_mib > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const rates = pts.map((row) => row.decode_tok_s).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, rates.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = srSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(srSvg('title', {}, 'SRAM 容量扫描：decode tok/s 与膝点'));
+  svg.append(srSvg('text', { x: P.l, y: 16, fill: '#f59e0b', 'font-size': 11 }, '黄 膝点'));
+  svg.append(srSvg('text', { x: P.l + 72, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(srSvg('text', { x: P.l + 160, y: 16, fill: '#34d399', 'font-size': 11 }, '绿 其他可行点'));
+  svg.append(srSvg('text', { x: P.l + 270, y: 16, fill: '#f87171', 'font-size': 11 }, '红 不可行'));
+  svg.append(srSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(srSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(srSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isKnee = kneeMib != null && row.sram_mib === kneeMib;
+    const isBase = baseMib != null && row.sram_mib === baseMib;
+    const tok = isFinite(row.decode_tok_s) ? row.decode_tok_s : 0;
+    const y = Y(tok);
+    const rect = srSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: row.feasible === false ? '#7f1d1d' : (isKnee ? '#f59e0b' : (isBase ? '#3d9cf0' : '#34d399')),
+      stroke: isKnee ? '#fbbf24' : '#1f2b3b',
+      'stroke-width': isKnee ? 2 : 1,
+    });
+    const tip = num(row.sram_mib) + ' MiB'
+      + ' · ' + num(row.decode_tok_s) + ' tok/s'
+      + (row.speedup == null ? '' : (' · ' + num(row.speedup) + '×'))
+      + ' · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms'
+      + ' · HBM ' + num(row.hbm_bytes) + ' B'
+      + (row.residency == null ? '' : (' · 驻留 ' + pct(row.residency)))
+      + ' · ' + (row.decode_bound || '—')
+      + (row.feasible === false ? ' · 不可行' : ' · 可行')
+      + (isKnee ? ' · 膝点' : '')
+      + (isBase ? ' · 场景基线' : '');
+    rect.append(srSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false) svg.append(srCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    svg.append(srSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isKnee ? '#fbbf24' : '#8fa3b8', 'font-size': 10,
+    }, num(row.sram_mib)));
+  });
+  svg.append(srSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'SRAM 容量 MiB（柱高为 decode tok/s）'));
+  return svg;
+}
+function srBwClass(bw, baseMib) {
+  const bits = [];
+  if (bw.feasible === false) bits.push('oom');
+  if (baseMib != null && bw.sram_mib === baseMib && bw.port_scale === 1) bits.push('base');
+  if (bw.decode_bound === 'FEED') bits.push('feed');
+  return bits.join(' ') || null;
+}
+function srBwMarks(bw, baseMib, hiMib) {
+  const marks = [];
+  if (bw.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (baseMib != null && bw.sram_mib === baseMib) marks.push('基线容量');
+  if (hiMib != null && bw.sram_mib === hiMib) marks.push('最大容量');
+  if (bw.port_scale === 1) marks.push('基线端口');
+  if (bw.decode_bound === 'FEED') marks.push('FEED 受限');
+  if (bw.decode_bound === 'DRAM') marks.push('HBM 受限');
+  if (bw.decode_bound === 'MAC' || bw.decode_bound === 'VECTOR') marks.push('算力受限');
+  if (bw.decode_limiter) marks.push(srLimiter(bw.decode_limiter));
+  if (bw.prefill_limiter) marks.push('P ' + srLimiter(bw.prefill_limiter));
+  if (bw.decode_regime) marks.push(srRegime(bw.decode_regime));
+  if (bw.prefill_regime) marks.push('P ' + srRegime(bw.prefill_regime));
+  if (bw.beats_baseline) marks.push('快于该容量基线端口');
+  if (bw.residency != null) marks.push('驻留 ' + pct(bw.residency));
+  return marks;
+}
+function srBwTable(rows, baseMib, hiMib) {
+  const body = srList(rows).map((bw) => h('tr', { class: srBwClass(bw, baseMib) },
+    h('td', { class: 'l' }, num(bw.sram_mib) + ' MiB'),
+    h('td', {}, num(bw.port_scale) + '×'),
+    h('td', {}, num(bw.sram_port_GBps) + ' GB/s'
+      + (bw.sram_port_Bpc == null ? '' : (' · ' + num(bw.sram_port_Bpc) + ' B/cycle'))),
+    h('td', {}, num(bw.ttft_ms)
+      + (bw.ttft_speedup == null ? '' : (' · ' + num(bw.ttft_speedup) + '×'))),
+    h('td', {}, num(bw.tpot_ms)
+      + (bw.tpot_speedup == null ? '' : (' · ' + num(bw.tpot_speedup) + '×'))),
+    h('td', {}, num(bw.decode_tok_s)
+      + (bw.speedup == null ? '' : (' · ' + num(bw.speedup) + '×'))),
+    h('td', {}, num(bw.hbm_bytes)
+      + (bw.hbm_reduction_pct == null ? '' : (' · 降 ' + srPctDrop(bw.hbm_reduction_pct)))),
+    h('td', {}, srBound(bw.decode_bound) + ' / ' + srBound(bw.prefill_bound)),
+    h('td', { class: 'l' }, srBwMarks(bw, baseMib, hiMib).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['SRAM MiB', '端口倍率', '端口带宽', 'prefill TTFT ms', 'decode TPOT ms',
+      'decode tok/s', 'HBM 流量 B', '瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function srXoClass(cv, homeBatch, homeSeq) {
+  const bits = [];
+  if (cv.feasible === false) bits.push('oom');
+  if (cv.sram_helps) bits.push('help');
+  if (cv.stays_hbm_bound) bits.push('stay');
+  if (homeBatch != null && homeSeq != null && cv.batch === homeBatch && cv.seq_len === homeSeq) bits.push('home');
+  return bits.join(' ') || null;
+}
+function srXoMarks(cv, homeBatch, homeSeq, xo) {
+  const marks = [];
+  if (cv.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (cv.sram_helps) marks.push('更大 SRAM 有收益');
+  else marks.push('放大 SRAM 收益不足');
+  if (cv.stays_hbm_bound) marks.push('放大后仍 HBM 受限');
+  if (homeBatch != null && homeSeq != null && cv.batch === homeBatch && cv.seq_len === homeSeq) {
+    marks.push('场景 batch / 序列');
+  }
+  if (xo && xo.first_unhelpful_batch != null && cv.batch === xo.first_unhelpful_batch) marks.push('首个无收益 batch');
+  if (xo && xo.first_unhelpful_seq_len != null && cv.seq_len === xo.first_unhelpful_seq_len) {
+    marks.push('首个无收益序列');
+  }
+  if (cv.baseline_bound) marks.push('基线 ' + String(cv.baseline_bound));
+  if (cv.scaled_bound) marks.push('放大 ' + String(cv.scaled_bound));
+  if (cv.baseline_limiter) marks.push(srLimiter(cv.baseline_limiter));
+  if (cv.scaled_limiter) marks.push('放大 ' + srLimiter(cv.scaled_limiter));
+  if (cv.ctx != null) marks.push('ctx ' + srIntText(cv.ctx));
+  if (cv.prompt != null) marks.push('prompt ' + srIntText(cv.prompt));
+  if (cv.baseline_sram_mib != null) marks.push('基线 ' + num(cv.baseline_sram_mib) + ' MiB');
+  if (cv.scaled_sram_mib != null) marks.push('放大 ' + num(cv.scaled_sram_mib) + ' MiB');
+  return marks;
+}
+function srXoTable(rows, homeBatch, homeSeq, xo) {
+  const body = srList(rows).map((cv) => h('tr', { class: srXoClass(cv, homeBatch, homeSeq) },
+    h('td', { class: 'l' }, srIntText(cv.batch)),
+    h('td', {}, srIntText(cv.seq_len)),
+    h('td', {}, num(cv.baseline_tok_s) + ' tok/s'
+      + (cv.baseline_tpot_ms == null ? '' : (' · TPOT ' + num(cv.baseline_tpot_ms)))),
+    h('td', {}, num(cv.scaled_tok_s) + ' tok/s'
+      + (cv.scaled_tpot_ms == null ? '' : (' · TPOT ' + num(cv.scaled_tpot_ms)))),
+    h('td', {}, cv.speedup == null ? '—' : (num(cv.speedup) + '×')),
+    h('td', {}, srPctDrop(cv.hbm_reduction_pct)),
+    h('td', {}, srBound(cv.baseline_bound) + ' → ' + srBound(cv.scaled_bound)),
+    h('td', { class: 'l' }, srXoMarks(cv, homeBatch, homeSeq, xo).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['batch', '序列', '基线 SRAM', '放大 SRAM', '加速', 'HBM 降幅', '瓶颈变化', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function srRecs(rows) {
+  const list = srList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.sram_mib == null ? '' : (' · 膝点 ' + num(rec.sram_mib) + ' MiB'))
+      + (rec.limiter == null ? '' : (' · ' + srLimiter(rec.limiter)))
+      + (rec.sram_helps_any == null ? '' : (rec.sram_helps_any ? ' · 部分负载仍受益' : ' · 扫描负载几乎不受益')))));
+}
+async function runInsightSram() {
+  const v0 = S.ver;
+  const scEl = $('ins-sram-scales');
+  const mibEl = $('ins-sram-mib');
+  const bwEl = $('ins-sram-bw');
+  const bEl = $('ins-sram-batches');
+  const qEl = $('ins-sram-seqs');
+  const scales = srReadFloats(scEl, SR_SCALE_MAX);
+  const mibs = srReadFloats(mibEl, SR_MIB_MAX);
+  const bws = srReadFloats(bwEl, SR_SCALE_MAX);
+  const batches = srReadInts(bEl, 1, SR_SERVING_MAX, 64);
+  const seqs = srReadInts(qEl, 1, SR_SERVING_MAX, 64);
+  if (scales === undefined || mibs === undefined || bws === undefined
+      || batches === undefined || seqs === undefined) {
+    $('ins-sram-status').textContent = '错误：SRAM 倍率 / MiB 网格、端口倍率、batch 与序列长度列表须合法';
+    $('ins-sram-status').dataset.done = '1';
+    return;
+  }
+  $('ins-sram-status').textContent = '计算中（片上 SRAM 与访存层次）…';
+  delete $('ins-sram-status').dataset.done;
+  try {
+    const r = await track(req('insight_sram', '/api/insight_sram', body({
+      sram_scales: mibs ? null : scales, sram_mib_list: mibs, bw_scales: bws,
+      batches: batches, seq_lens: seqs,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const xo = r.workload_crossover || {};
+    const knee = r.knee || {};
+    const lay = r.layout || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const dec = base.decode || {};
+    const pre = base.prefill || {};
+    const bits = [
+      sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + srIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || base.mapping || '—'),
+      '布局 TP' + srIntText(lay.tp) + ' PP' + srIntText(lay.pp) + ' EP' + srIntText(lay.ep) + ' DP' + srIntText(lay.dp),
+      'batch ' + srIntText(r.batch) + ' · ctx ' + srIntText(r.ctx)
+        + ' · 序列 ' + srIntText(r.seq_len)
+        + ' · prompt ' + srIntText(r.prompt)
+        + (r.prompt_len == null ? '' : (' · prompt_len ' + srIntText(r.prompt_len)))
+        + ' · 输出 ' + srIntText(r.output_len != null ? r.output_len : r.out_len)
+        + (r.gen_len == null ? '' : (' · gen_len ' + srIntText(r.gen_len))),
+      '请求阶段 ' + (r.requested_phase || '—'),
+      '基线 SRAM ' + num(r.baseline_sram_mib != null ? r.baseline_sram_mib : base.sram_mib) + ' MiB'
+        + (base.sram_mb == null ? '' : (' · ' + num(base.sram_mb) + ' MB')),
+      'SRAM 网格 ' + srJoin(r.sram_mib_list)
+        + (r.sram_scales == null ? '' : (' · 倍率 ' + srJoin(r.sram_scales))),
+      '端口倍率 ' + srJoin(r.bw_scales),
+      'batch 扫描 ' + srJoin(r.batches) + ' · 序列扫描 ' + srJoin(r.seq_lens),
+      (r.working_set_mib == null && base.working_set_mib == null && sum.working_set_mib == null ? ''
+        : ('工作集 ' + num(r.working_set_mib != null ? r.working_set_mib
+          : (base.working_set_mib != null ? base.working_set_mib : sum.working_set_mib)) + ' MiB')),
+      r.basis || 'evaluate() after chip.sram_mib / chip.sram_port_Bpc replacement; no fitted traffic',
+      '评估 ' + srIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-sram-summary').textContent = bits.join(' · ');
+    put($('ins-sram-recs'), srRecs(recs));
+    const kneeMib = sum.knee_sram_mib != null ? sum.knee_sram_mib : knee.knee_sram_mib;
+    const satMib = sum.saturation_sram_mib != null ? sum.saturation_sram_mib : knee.saturation_sram_mib;
+    const baseMib = sum.baseline_sram_mib != null ? sum.baseline_sram_mib
+      : (r.baseline_sram_mib != null ? r.baseline_sram_mib : base.sram_mib);
+    const hiMib = sum.scaled_sram_mib;
+    put($('ins-sram-kpis'),
+      kpi('基线 SRAM / 瓶颈区间',
+        baseMib == null ? '—' : (num(baseMib) + ' MiB'),
+        (sum.baseline_bound || base.decode_bound
+          ? ('decode ' + (sum.baseline_bound || base.decode_bound)) : '—')
+          + (sum.baseline_regime || base.decode_regime
+            ? (' · ' + srRegime(sum.baseline_regime || base.decode_regime)) : '')
+          + (sum.baseline_limiter || base.decode_limiter
+            ? (' · ' + srLimiter(sum.baseline_limiter || base.decode_limiter)) : '')
+          + (base.prefill_bound == null ? '' : (' · prefill ' + base.prefill_bound))
+          + (base.prefill_regime == null ? '' : (' · ' + srRegime(base.prefill_regime)))
+          + (base.prefill_limiter == null ? '' : (' · ' + srLimiter(base.prefill_limiter)))
+          + (base.ttft_ms == null ? '' : (' · TTFT ' + num(base.ttft_ms) + ' ms'))
+          + (base.tpot_ms == null ? '' : (' · TPOT ' + num(base.tpot_ms) + ' ms'))
+          + (base.decode_tok_s == null ? '' : (' · ' + num(base.decode_tok_s) + ' tok/s'))
+          + (base.prefill_tok_s == null ? '' : (' · prefill ' + num(base.prefill_tok_s) + ' tok/s'))
+          + (base.tok_s_per_chip == null ? '' : (' · ' + num(base.tok_s_per_chip) + '/卡'))
+          + (base.fits === false ? ' · 基线不可行' : '')
+          + (dec.t_feed_ms == null ? '' : (' · decode FEED ' + num(dec.t_feed_ms) + ' ms'))
+          + (dec.t_dram_ms == null ? '' : (' · decode DRAM ' + num(dec.t_dram_ms) + ' ms'))
+          + (dec.t_mac_ms == null ? '' : (' · decode MAC ' + num(dec.t_mac_ms) + ' ms'))
+          + (pre.t_feed_ms == null ? '' : (' · prefill FEED ' + num(pre.t_feed_ms) + ' ms'))
+          + (pre.hbm_bytes == null ? '' : (' · prefill HBM ' + num(pre.hbm_bytes) + ' B')),
+        base.decode_bound === 'DRAM' || base.decode_bound === 'FEED' ? 'warn' : ''),
+      kpi('SRAM 膝点 / 饱和容量',
+        kneeMib == null ? '尚未饱和' : (num(kneeMib) + ' MiB'),
+        (satMib == null ? '饱和容量 —' : ('饱和 ' + num(satMib) + ' MiB'))
+          + ((sum.saturated != null ? sum.saturated : knee.saturated) ? ' · 已饱和' : ' · 扫描范围内仍在下降')
+          + (knee.hbm_floor_bytes == null ? '' : (' · HBM 下限 ' + num(knee.hbm_floor_bytes) + ' B'))
+          + (sum.working_set_mib == null && base.working_set_mib == null ? ''
+            : (' · 工作集 ' + num(sum.working_set_mib != null ? sum.working_set_mib : base.working_set_mib) + ' MiB')),
+        kneeMib == null ? 'warn' : 'good'),
+      kpi('SRAM 放大最大加速',
+        sum.max_speedup == null ? '—' : (num(sum.max_speedup) + '×'),
+        (sum.best_sram_mib == null ? '—' : ('最佳 ' + num(sum.best_sram_mib) + ' MiB'))
+          + (sum.best_decode_tok_s == null ? '' : (' · ' + num(sum.best_decode_tok_s) + ' tok/s'))
+          + (base.decode_tok_s == null ? '' : (' · 基线 ' + num(base.decode_tok_s) + ' tok/s'))
+          + (hiMib == null ? '' : (' · 扫描上限 ' + num(hiMib) + ' MiB')),
+        sum.max_speedup != null && sum.max_speedup > 1 ? 'good' : 'warn'),
+      kpi('HBM 流量降幅',
+        sum.max_hbm_reduction_pct == null ? '—' : srPctDrop(sum.max_hbm_reduction_pct),
+        (base.hbm_bytes == null ? '—' : ('基线 decode ' + num(base.hbm_bytes) + ' B'))
+          + (base.prefill_hbm_bytes == null ? '' : (' · prefill ' + num(base.prefill_hbm_bytes) + ' B'))
+          + (base.residency == null ? '' : (' · 驻留 ' + pct(base.residency)))
+          + (base.spill_frac == null ? '' : (' · spill ' + pct(base.spill_frac)))
+          + (base.hbm_GBps == null ? '' : (' · HBM ' + num(base.hbm_GBps) + ' GB/s')),
+        sum.max_hbm_reduction_pct != null && sum.max_hbm_reduction_pct > 0 ? 'good' : ''),
+      kpi('活跃限制因素',
+        srLimiter(sum.active_limiter),
+        (sum.active_limiter ? String(sum.active_limiter) : '—')
+          + (base.sram_port_GBps == null ? '' : (' · 端口 ' + num(base.sram_port_GBps) + ' GB/s'))
+          + (base.sram_port_Bpc == null ? '' : (' · ' + num(base.sram_port_Bpc) + ' B/cycle'))
+          + (base.sram_to_hbm_bw_ratio == null ? '' : (' · 端口/HBM ' + num(base.sram_to_hbm_bw_ratio)))
+          + (xo.sram_helps_any || sum.sram_helps_any ? ' · 部分负载放大 SRAM 仍有收益' : ' · 扫描负载放大 SRAM 收益不足')
+          + (xo.sram_helps_all ? ' · 扫描负载全部受益' : '')
+          + (xo.first_unhelpful_batch == null ? '' : (' · 首个无收益 batch ' + srIntText(xo.first_unhelpful_batch)))
+          + (xo.first_unhelpful_seq_len == null ? '' : (' · 首个无收益序列 ' + srIntText(xo.first_unhelpful_seq_len)))
+          + (xo.first_hbm_bound_after_scale == null ? ''
+            : (' · 放大后仍 HBM：batch ' + srIntText((xo.first_hbm_bound_after_scale || {}).batch)
+              + ' / 序列 ' + srIntText((xo.first_hbm_bound_after_scale || {}).seq_len))),
+        sum.active_limiter === 'compute' || sum.active_limiter === 'sram_capacity_then_compute' ? 'good' : 'warn'));
+    put($('ins-sram-chart'), srSweepChart(r.sram_sweep, kneeMib, baseMib));
+    put($('ins-sram-tbl'), srSweepTable(r.sram_sweep, kneeMib, baseMib, sum.best_sram_mib));
+    put($('ins-sram-bw-tbl'), srBwTable(r.bw_sweep, baseMib, hiMib));
+    put($('ins-sram-xo'), srXoTable(xo.curve, r.batch, r.seq_len != null ? r.seq_len : r.ctx, xo));
+    $('ins-sram-status').textContent = '完成 · ' + (r.model_id || '—') + ' · '
+      + (baseMib == null ? 'SRAM —' : (num(baseMib) + ' MiB'))
+      + (kneeMib == null ? ' · 尚未饱和' : (' · 膝点 ' + num(kneeMib) + ' MiB'))
+      + (sum.max_speedup == null ? '' : (' · ' + num(sum.max_speedup) + '×'))
+      + (sum.active_limiter ? (' · ' + srLimiter(sum.active_limiter)) : '')
+      + staleTag(v0);
+    $('ins-sram-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-sram-status').textContent = '错误：' + srErrText(raw);
+    $('ins-sram-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -6516,6 +7032,7 @@ function paintPanel() {
   syncQuantInputs();
   syncSpecInputs();
   syncPdInputs();
+  syncSramInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -6815,6 +7332,7 @@ async function init() {
   syncQuantInputs();
   syncSpecInputs();
   syncPdInputs();
+  syncSramInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -6856,6 +7374,12 @@ async function init() {
   $('ins-pd-chips').addEventListener('input', () => { $('ins-pd-chips').dataset.touched = '1'; });
   $('ins-pd-kv').addEventListener('input', () => { $('ins-pd-kv').dataset.touched = '1'; });
   $('ins-pd-prompts').addEventListener('input', () => { $('ins-pd-prompts').dataset.touched = '1'; });
+  $('ins-sram-run').addEventListener('click', runInsightSram);   // 0.557
+  $('ins-sram-scales').addEventListener('input', () => { $('ins-sram-scales').dataset.touched = '1'; });
+  $('ins-sram-mib').addEventListener('input', () => { $('ins-sram-mib').dataset.touched = '1'; });
+  $('ins-sram-bw').addEventListener('input', () => { $('ins-sram-bw').dataset.touched = '1'; });
+  $('ins-sram-batches').addEventListener('input', () => { $('ins-sram-batches').dataset.touched = '1'; });
+  $('ins-sram-seqs').addEventListener('input', () => { $('ins-sram-seqs').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
@@ -6865,3 +7389,4 @@ async function init() {
   runEval();
 }
 init();
+

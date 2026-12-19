@@ -79,7 +79,7 @@ def _shape(layer):
 
 
 def test_version():
-    assert __version__ == "0.556.0"
+    assert __version__ == "0.557.0"
 
 
 def test_catalog_tail_and_billing_invariants():

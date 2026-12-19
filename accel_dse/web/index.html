@@ -817,6 +817,26 @@
     <div class="scroll"><table class="tbl tight" id="ins-pd-kv-tbl"></table></div>
     <p class="small muted">Prompt 长度交叉</p>
     <div class="scroll"><table class="tbl tight" id="ins-pd-xo"></table></div>
+    <h4 title="0.557：On-Chip SRAM &amp; Dataflow Hierarchy。当前场景的片上 SRAM 容量、SRAM 端口带宽与访存层次选型。基线、每个 SRAM 容量点、端口带宽点和 batch / 序列交叉点都来自真实 evaluate()，容量替换 chip.sram_mib，端口带宽替换 chip.sram_port_Bpc。">片上 SRAM 与访存层次选型</h4>
+    <div class="row">
+      <label title="SRAM 容量倍率，逗号分隔，相对当前芯片 SRAM。留空则用 0.25、0.5、1、2、4、8。须为正有限数，且不超过 64。若填写了 MiB 网格则本框不提交。">SRAM 倍率<input type="text" id="ins-sram-scales" value="0.25, 0.5, 1, 2, 4, 8" style="width:14em"></label>
+      <label title="可选 SRAM 容量网格，逗号分隔，单位 MiB。留空则按倍率扫描。须为正有限数。">SRAM MiB 网格<input type="text" id="ins-sram-mib" value="" placeholder="空 = 按倍率" style="width:12em"></label>
+      <label title="SRAM 端口带宽倍率，逗号分隔。留空则用 0.25、0.5、1、2、4。须为正有限数，且不超过 64。">SRAM 端口倍率<input type="text" id="ins-sram-bw" value="0.25, 0.5, 1, 2, 4" style="width:12em"></label>
+      <label title="batch 交叉扫描，逗号分隔。留空则用 1、4、8、16、32，并加入场景 batch。">batch<input type="text" id="ins-sram-batches" value="1, 4, 8, 16, 32" style="width:12em"></label>
+      <label title="序列长度交叉扫描，逗号分隔。留空则用 512、2048、8192，并加入场景 ctx / prompt。">序列长度<input type="text" id="ins-sram-seqs" value="512, 2048, 8192" style="width:12em"></label>
+      <button class="btn" id="ins-sram-run">运行 SRAM / 访存层次选型</button>
+      <span class="small muted" id="ins-sram-status"></span>
+    </div>
+    <div class="kpis" id="ins-sram-kpis"></div>
+    <div class="note small" id="ins-sram-summary"></div>
+    <div class="note small" id="ins-sram-recs"></div>
+    <p class="small muted">SRAM 容量扫描</p>
+    <div class="chart" id="ins-sram-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-sram-tbl"></table></div>
+    <p class="small muted">SRAM 端口带宽敏感度</p>
+    <div class="scroll"><table class="tbl tight" id="ins-sram-bw-tbl"></table></div>
+    <p class="small muted">Batch / 序列交叉</p>
+    <div class="scroll"><table class="tbl tight" id="ins-sram-xo"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
@@ -849,3 +869,4 @@
 <script src="app.js"></script>
 </body>
 </html>
+

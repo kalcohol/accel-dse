@@ -6,6 +6,22 @@
 
 
 
+## [0.557.0] — 2026-12-19
+
+### 片上 SRAM 与访存层次选型面板
+
+Insight 页新增「片上 SRAM 与访存层次选型」（On-Chip SRAM & Dataflow Hierarchy）。按钮「运行 SRAM / 访存层次选型」调用 0.555 的 `POST /api/insight_sram`，提交当前场景，以及 SRAM 容量倍率 `sram_scales`（默认 0.25、0.5、1、2、4、8）、可选 MiB 网格 `sram_mib_list`（留空则按倍率）、SRAM 端口倍率 `bw_scales`（默认 0.25、0.5、1、2、4）、batch 交叉扫描 `batches`（默认 1、4、8、16、32；未改过该框时加入并跟随场景 batch）和序列长度交叉扫描 `seq_lens`（默认 512、2048、8192；未改过该框时加入并跟随场景 ctx / prompt）。
+
+- 摘要条：基线 SRAM 容量与瓶颈区间、SRAM 膝点 / 饱和容量（MiB）、SRAM 放大的最大加速、HBM 流量降幅、活跃限制因素（SRAM 容量、SRAM 端口 FEED 或 HBM 带宽），以及 `summary_zh` 与 `recommendations` 工程建议。
+- SRAM 容量扫描：`sram_sweep` 上的 prefill TTFT、decode TPOT、tok/s、HBM 流量、驻留率和瓶颈区间，标出基线与膝点，并附柱状图和扫描表。
+- SRAM 端口带宽敏感度：`bw_sweep` 在基线容量和扫描最大容量上对照端口倍率，标出 FEED / DRAM / MAC 区间。
+- Batch / 序列交叉：`workload_crossover` 比较各 batch 与序列长度下基线 SRAM 与放大 SRAM，标出更大 SRAM 开始有收益、以及放大后仍 HBM 受限的位置。
+- 非正 SRAM 网格、空扫描、非自回归模型等 HTTP 400 在本面板给出中文错误，不影响其他面板。
+
+静态构建在 0.555 已把 `/api/insight_sram` 放进慢车道。已有 `insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.556.0] — 2026-12-19
 
 ### Qwen3-Omni-30B-A3B 审计：没有新的 Phase C 入账行
