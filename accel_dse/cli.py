@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram."""
 
 from __future__ import annotations
 
@@ -949,6 +949,75 @@ def cmd_insight_pd(a) -> dict:
     return {}
 
 
+def cmd_insight_sram(a) -> dict:
+    """On-chip SRAM capacity, port bandwidth and dataflow hierarchy (same numbers as /api/insight_sram)."""
+    body = _body(a)
+    if getattr(a, "sram_scales", None):
+        try:
+            body["sram_scales"] = [float(x) for x in a.sram_scales.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--sram-scales: expected comma-separated numbers") from None
+    if getattr(a, "sram_mib_list", None):
+        try:
+            body["sram_mib_list"] = [float(x) for x in a.sram_mib_list.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--sram-mib-list: expected comma-separated numbers") from None
+    if getattr(a, "bw_scales", None):
+        try:
+            body["bw_scales"] = [float(x) for x in a.bw_scales.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--bw-scales: expected comma-separated numbers") from None
+    if getattr(a, "batches", None):
+        try:
+            body["batches"] = [int(x) for x in a.batches.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batches: expected comma-separated integers") from None
+    if getattr(a, "seq_lens", None):
+        try:
+            body["seq_lens"] = [int(x) for x in a.seq_lens.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--seq-lens: expected comma-separated integers") from None
+    out = api.api_insight_sram(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  "
+          f"ctx {out['ctx']}  prompt {out['prompt']}  mapping {out['mapping']}  "
+          f"SRAM {out['baseline_sram_mib']:g} MiB")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"bound {b['decode_bound']}  limiter {b['decode_limiter']}  "
+          f"HBM {None if b['hbm_bytes'] is None else round(b['hbm_bytes'], 4)} B  "
+          f"residency {None if b['residency'] is None else round(b['residency'], 4)}")
+    for row in out["sram_sweep"]:
+        print(f"  SRAM {row['sram_mib']:<8g} feasible {row['feasible']}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s  "
+              f"加速 {None if row['speedup'] is None else round(row['speedup'], 4)}  "
+              f"HBM {None if row['hbm_bytes'] is None else round(row['hbm_bytes'], 4)} B  "
+              f"res {None if row['residency'] is None else round(row['residency'], 4)}  "
+              f"bound {row['decode_bound']}")
+    print(f"knee_sram_mib {out['knee']['knee_sram_mib']}  "
+          f"saturation_sram_mib {out['knee']['saturation_sram_mib']}  "
+          f"active_limiter {s['active_limiter']}")
+    for row in out["bw_sweep"]:
+        print(f"  SRAM {row['sram_mib']:<8g} port x{row['port_scale']:<4g}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s  "
+              f"bound {row['decode_bound']}  limiter {row['decode_limiter']}")
+    xo = out["workload_crossover"]
+    print(f"sram_helps_any {xo['sram_helps_any']}  sram_helps_all {xo['sram_helps_all']}")
+    for row in xo["curve"]:
+        print(f"  batch {row['batch']:<4} seq {row['seq_len']:<6}  "
+              f"加速 {None if row['speedup'] is None else round(row['speedup'], 4)}  "
+              f"helps {row['sram_helps']}  bound {row['baseline_bound']} -> {row['scaled_bound']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1455,6 +1524,18 @@ def main(argv: list[str] | None = None) -> int:
                      help="comma-separated KV transfer GB/s values (default 25,50,100,200,400)")
     ipd.add_argument("--prompt-lens", dest="prompt_lens", default=None,
                      help="comma-separated prompt lengths (default 512,2048,8192,32768 plus the scenario prompt)")
+    isr = sub.add_parser("insight-sram", help="on-chip SRAM capacity, port bandwidth and dataflow hierarchy for one scenario")
+    _scenario_args(isr)
+    isr.add_argument("--sram-scales", dest="sram_scales", default=None,
+                     help="comma-separated SRAM capacity multipliers of the chip baseline (default 0.25,0.5,1,2,4,8)")
+    isr.add_argument("--sram-mib-list", dest="sram_mib_list", default=None,
+                     help="comma-separated SRAM capacities in MiB (alternative to --sram-scales)")
+    isr.add_argument("--bw-scales", dest="bw_scales", default=None,
+                     help="comma-separated SRAM-port bandwidth multipliers (default 0.25,0.5,1,2,4)")
+    isr.add_argument("--batches", default=None,
+                     help="comma-separated batch sizes for the workload crossover (default 1,4,8,16,32)")
+    isr.add_argument("--seq-lens", dest="seq_lens", default=None,
+                     help="comma-separated sequence lengths for the workload crossover (default 512,2048,8192)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1474,7 +1555,7 @@ def main(argv: list[str] | None = None) -> int:
           "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
           "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla,
           "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec,
-          "insight-pd": cmd_insight_pd}[a.cmd]
+          "insight-pd": cmd_insight_pd, "insight-sram": cmd_insight_sram}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

@@ -6,6 +6,21 @@
 
 
 
+## [0.555.0] — 2026-12-19
+
+### 片上 SRAM、分块与数据流层次洞察
+
+新增 `accel_dse/core/sram_insight.py`。`compute_sram_insight` 的基线、每个 SRAM 容量点、SRAM 端口带宽点和 batch / 序列交叉点都来自真实 `evaluate()`：容量替换 `chip.sram_mib`，端口带宽替换 `chip.sram_port_Bpc`。不拟合，也不用经验流量公式。SRAM 容量单位是 MiB（`2**20`），与 `Chip.sram_mib` 相同。HBM 流量取最重 stage 的 `StageTime.dram_bytes`。
+
+- `baseline` 记录当前芯片 SRAM、端口带宽、decode / prefill 的 TTFT、TPOT、tok/s、HBM 字节、驻留率、spill 份额和引擎 bound。
+- `sram_sweep` 默认按基线容量的 0.25x 到 8x 扫描；若引擎内存规划给出的权重+KV+staging 工作集更大，再补上该工作集及其 2 倍，便于看到膝点。每个点给出 TTFT、TPOT、tok/s、HBM 流量、compute vs memory 区间，以及每 MiB 的边际吞吐 / 流量收益。
+- `bw_sweep` 在基线容量和扫描最大容量上扫 SRAM 端口倍率，对照 `FEED` / `DRAM` / `MAC` 判断当前是 SRAM 容量、SRAM 端口还是 HBM 带宽在限制。
+- `workload_crossover` 默认扫 batch 1、4、8、16、32 与序列 512、2048、8192，比较基线 SRAM 与扫描最大 SRAM。
+- `summary` / `summary_zh` / `recommendations` 给出基线区间、膝点容量、SRAM 放大的最大加速、HBM 流量降幅和芯片容量 / 端口 / HBM 的选型建议。
+- `POST /api/insight_sram` 与 CLI `insight-sram`。未知模型、非正 batch / prompt / gen_len / SRAM 网格、空扫描返回 HTTP 400，而不是 500。省略模型时用目录模型 `qwen3-8b`。静态构建把该接口放进慢车道，挨着 `/api/insight_pd`。已有 `/api/eval`、`/api/insight_pd`、`/api/insight_spec` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.554.0] — 2026-12-19
 
 ### Nemotron-3 / Nemotron-3.5 MoE 审计：没有新的 Phase C 入账行

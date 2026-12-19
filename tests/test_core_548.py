@@ -157,7 +157,7 @@ def _proj_ignored(names):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.554.0"
+    assert __version__ == "0.555.0"
     assert _WIDTH == 1419264
     assert _TOPK * _DE == 16384
     assert len(_PRIOR) == 34
