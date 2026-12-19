@@ -6,6 +6,21 @@
 
 
 
+## [0.551.0] — 2026-12-19
+
+### Prefill-Decode 分离与比例选型洞察
+
+新增 `accel_dse/core/pd_insight.py`。`compute_pd_insight` 的合并部署基线、每个 `(n_prefill, n_decode)` 切分、KV 带宽扫描和 prompt 交叉点都来自真实 `goodput()` / `evaluate()` / `disagg_report()`，不拟合，也不用经验系数。排队与 DES 关闭，口径与 `/api/eval` 的流体 PD 模型相同。
+
+- `baseline` 在同一总卡数上关闭 PD，记录 TTFT、TPOT、有效 TPOT、tok/s、req/s、decode / prefill 时间份额，以及能耗（仅当引擎或用户能耗表给出焦耳时）。
+- `ratio_sweep` 默认枚举总池上所有可行整数切分。每个点给出 prefill / decode / KV 池容量、瓶颈池、含 KV 传输的 TTFT、无 prefill 干扰的 TPOT，以及相对合并部署的加速。
+- `kv_sweep` 默认扫 25、50、100、200、400 GB/s，标出 KV 暴露时间降到 TTFT 10% 以下且不再成为瓶颈的带宽下限。
+- `workload_crossover` 默认扫 prompt 512、2048、8192、32768，比较合并部署与该长度下的最优 PD 切分，报告吞吐或 TTFT/TPOT 隔离开始占优的 prompt。
+- `summary` / `summary_zh` 给出最优 `(n_prefill, n_decode)`、相对合并部署加速、TTFT/TPOT 变化、瓶颈池、KV 带宽下限和集群切分建议。
+- `POST /api/insight_pd` 与 CLI `insight-pd`。未知模型、`total_chips < 2`、非正 prompt / output、非法 KV 带宽返回 HTTP 400，而不是 500。省略模型时用目录模型 `qwen3-8b`。静态构建把该接口放进慢车道，挨着 `/api/insight_spec`。已有 `/api/eval`、`/api/insight_spec`、`/api/insight_quant` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 34。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.550.0] — 2026-12-19
 
 ### Flint `FlintForCausalLM` 按三条已有规则入账
