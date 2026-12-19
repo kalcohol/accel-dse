@@ -487,7 +487,8 @@ UNBOUND_PRODUCT_RULES: dict[str, str] = {
     # qwen3-omni-30b-a3b, -thinking, and -captioner are separate Omni rows.
     # The thinker text has this routed width, but model_type is
     # qwen3_omni_moe_text and the stack is not Qwen3VLMoeForConditionalGeneration.
-    # Same width does not add them here.
+    # Same width does not add them here. 0.556 re-audited the three rows
+    # and left them off this table: UNBOUND_PRODUCT_RULES stays 40.
     "qwen3-vl-30b-a3b": RULE_ROUTED_PLAIN,
     "qwen3-vl-30b-a3b-fp8": RULE_ROUTED_PLAIN,
     # 0.503: Mellum2.1-12B-A2.5B-Thinking routed experts. vec_kind stays empty.
@@ -920,6 +921,18 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # rows stay off this table. Nano-9B-v2 and Nano-4B are ungated
     # relu2 dense MLP, not MoE. Bolt-E4B is gemma4. Dory stays on
     # UNBOUND_PRODUCT_RULES.
+    # 0.556 audited every qwen3_omni / Qwen3OmniMoe catalog row. The
+    # three official rows build Thinker text as 48 MoE layers, hidden
+    # 2048, 128 experts, top-8, expert width 768, hidden_act silu, no
+    # shared expert, and no dense prefix. That geometry matches only
+    # routed_plain_silu_product. Phase C product_rules needs at least
+    # two rule ids, so these rows stay off this table.
+    # UNBOUND_PRODUCT_RULES stays 40. The vision tower is
+    # gelu_pytorch_tanh and the AuT encoder is gelu; neither is a
+    # catalog layer. Instruct Talker is a sidecar MoE with one shared
+    # expert of width 768 and a shared_expert_gate; talker_ops stays
+    # untagged. Thinking and Captioner ship no Talker. Index-Echo
+    # reuses the AuT encoder only. Weights and activations are bf16.
 }
 
 

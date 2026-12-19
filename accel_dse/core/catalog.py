@@ -341,8 +341,15 @@ EXTRA_TAIL = [
     # 0.339: Qwen2.5-Omni-3B (same qwen2_5_omni builder; Thinker Qwen2.5-3B-shaped + Talker + token2wav)
     ("qwen2.5-omni-3b", "Qwen/Qwen2.5-Omni-3B"),
     # 0.345: Qwen3-Omni-30B-A3B (Thinker MoE + Talker MoE + code2wav; core/qwen3_omni.py)
+    # 0.556: Thinker text is 48-layer routed SwiGLU with no shared expert
+    # and no dense prefix. That geometry matches only the single
+    # routed_plain_silu_product rule. Phase C needs two rules, and
+    # UNBOUND_PRODUCT_RULES stays 40, so the row stays unbound. Vision
+    # is gelu_pytorch_tanh and AuT is gelu; neither tower is a catalog
+    # layer. Talker is a sidecar MoE with a shared expert.
     ("qwen3-omni-30b-a3b", "Qwen/Qwen3-Omni-30B-A3B-Instruct"),
     # 0.360: same Thinker (AuT + MoE + ViT); enable_audio_output false — no Talker / code2wav
+    # 0.556: same Thinker geometry as the Instruct row. No Talker.
     ("qwen3-omni-30b-a3b-thinking", "Qwen/Qwen3-Omni-30B-A3B-Thinking"),
     ("qwen3-omni-30b-a3b-captioner", "Qwen/Qwen3-Omni-30B-A3B-Captioner"),
     ("moss-tts", "OpenMOSS-Team/MOSS-TTS"),  # 0.346 Delay-8B
@@ -398,6 +405,8 @@ EXTRA_TAIL = [
     ("nemotron-3.5-super-vl-120b-a12b-nvfp4", "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"),
     # 0.279: bilibili Index-Echo S2ST (2026-10-12 v4.1) — speech → translated speech: Qwen3-Omni AuT + connector +
     # Qwen3.5 ST decoder (2B / 9B) → Hidden2CV mapper (fp32) → CosyVoice3 (= Fun-CosyVoice3-0.5B-2512 files)
+    # 0.556: audio_config reuses qwen3_omni_moe_audio_encoder. The text
+    # stack is qwen3_5_text, so these rows are not Qwen3-Omni catalog LLMs.
     ("index-echo-s2st-2b", "IndexTeam/Index-Echo-S2ST-2B"),
     ("index-echo-s2st-9b", "IndexTeam/Index-Echo-S2ST-9B"),
     # 0.280: nvidia Qwen3.8-Flash-Next-FP4-Local (2026-10-08, ModelOpt MIXED_PRECISION as released: NVFP4 W4A4 routed
