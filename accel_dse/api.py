@@ -158,6 +158,9 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                                "max_batch"},
                "insight_quant": {"presets", "compute_ratios", "compute_preset", "kv_dtypes", "ctx_points",
                                  "speedup_pct"},
+               "insight_spec": {"draft_lengths", "acceptance_rates", "accept_model", "draft_cost_ratio",
+                                "draft_model", "spec_topk", "spec_draft_tokens", "batch_sizes", "batches",
+                                "reference_accept", "seq_len", "context_len", "batch_size"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -1868,6 +1871,69 @@ def api_insight_sla(body: dict) -> dict:
     try:
         return {**insight_sla(scn, max_tpot_ms=mt, max_ttft_ms=tt, batches=bs, tpot_targets_ms=targets,
                               prompt_regimes=regimes, max_batch=mx), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_spec(body: dict) -> dict:
+    """0.547: speculative decoding and MTP acceleration (core/spec_insight.compute_spec_insight)."""
+    from .core.spec_insight import DEFAULT_MODEL, compute_spec_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_spec")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    lengths = body.get("draft_lengths")
+    if lengths is not None and (not isinstance(lengths, list) or not lengths or len(lengths) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in lengths)):
+        raise ApiError("draft_lengths must be a list of 1 to 64 integers")
+    rates = body.get("acceptance_rates")
+    if rates is not None and (not isinstance(rates, list) or not rates or len(rates) > 64
+                              or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in rates)):
+        raise ApiError("acceptance_rates must be a list of 1 to 64 numbers")
+    model_name = body.get("accept_model")
+    if model_name is not None and not isinstance(model_name, str):
+        raise ApiError("accept_model must be a string")
+    ratio = body.get("draft_cost_ratio")
+    if ratio is not None and (isinstance(ratio, bool) or not isinstance(ratio, (int, float))):
+        raise ApiError("draft_cost_ratio is not an engine lever")
+    dm = body.get("draft_model")
+    if dm is not None and not isinstance(dm, str):
+        raise ApiError("draft_model must be a model id string")
+    topk = body.get("spec_topk")
+    if topk is not None and (isinstance(topk, bool) or not isinstance(topk, int)):
+        raise ApiError("spec_topk must be an integer")
+    n_draft = body.get("spec_draft_tokens")
+    if n_draft is not None and (isinstance(n_draft, bool) or not isinstance(n_draft, int)):
+        raise ApiError("spec_draft_tokens must be an integer")
+    sizes = body.get("batch_sizes")
+    batches = body.get("batches")
+    for name, raw in (("batch_sizes", sizes), ("batches", batches)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 integers")
+    ref = body.get("reference_accept")
+    if ref is not None and (isinstance(ref, bool) or not isinstance(ref, (int, float))):
+        raise ApiError("reference_accept must be a finite number in (0, 1]")
+    seq = body.get("seq_len")
+    ctx = body.get("context_len")
+    for name, raw in (("seq_len", seq), ("context_len", ctx)):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= SERVING_MAX):
+            raise ApiError(f"{name} must be an integer in [0, {SERVING_MAX}]")
+    bsz = body.get("batch_size")
+    if bsz is not None and (isinstance(bsz, bool) or not isinstance(bsz, int)):
+        raise ApiError("batch_size must be an integer")
+    try:
+        return {**compute_spec_insight(
+            scn, draft_lengths=lengths, acceptance_rates=rates, accept_model=model_name,
+            draft_cost_ratio=ratio, draft_model=dm, spec_topk=topk, spec_draft_tokens=n_draft,
+            batch_sizes=sizes, batches=batches, reference_accept=ref, seq_len=seq,
+            context_len=ctx, batch_size=bsz), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 

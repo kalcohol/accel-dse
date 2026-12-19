@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec."""
 
 from __future__ import annotations
 
@@ -830,6 +830,60 @@ def cmd_insight_quant(a) -> dict:
     return {}
 
 
+def cmd_insight_spec(a) -> dict:
+    """Speculative decoding and MTP acceleration (same numbers as /api/insight_spec)."""
+    body = _body(a)
+    if getattr(a, "draft_lengths", None):
+        try:
+            body["draft_lengths"] = [int(x) for x in a.draft_lengths.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--draft-lengths: expected comma-separated integers") from None
+    if getattr(a, "acceptance_rates", None):
+        try:
+            body["acceptance_rates"] = [float(x) for x in a.acceptance_rates.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--acceptance-rates: expected comma-separated numbers") from None
+    if getattr(a, "accept_model", None):
+        body["accept_model"] = a.accept_model
+    if getattr(a, "batch_sizes", None):
+        try:
+            body["batch_sizes"] = [int(x) for x in a.batch_sizes.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batch-sizes: expected comma-separated integers") from None
+    if getattr(a, "reference_accept", None) is not None:
+        body["reference_accept"] = a.reference_accept
+    out = api.api_insight_spec(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  ctx {out['ctx']}  "
+          f"MTP {out['mtp_layers']}  accept_model {out['accept_model']}  "
+          f"ref_accept {out['reference_accept']:g}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"bound {b['bottleneck']}  AI {None if b['arithmetic_intensity'] is None else round(b['arithmetic_intensity'], 4)}")
+    for row in out["sweep"]:
+        print(f"  k {row['draft_length']:<3} a {row['acceptance_rate']:<5} feasible {row['feasible']}  "
+              f"tau {None if row['expected_tokens_per_step'] is None else round(row['expected_tokens_per_step'], 4)}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s  "
+              f"加速 {None if row['speedup'] is None else round(row['speedup'], 4)}  "
+              f"bound {row['verify_bound']}")
+    xo = out["batch_crossover"]
+    print(f"crossover_batch {xo['crossover_batch']}  remains_faster {xo['remains_faster']}  "
+          f"curve_k {xo['draft_length']}")
+    for row in xo["curve"]:
+        print(f"  batch {row['batch']:<4} feasible {row['feasible']}  "
+              f"加速 {None if row['speedup'] is None else round(row['speedup'], 4)}  "
+              f"beats {row['beats_baseline']}  bound {row['spec_bound']}")
+    for row in out["breakeven"]:
+        print(f"  k {row['draft_length']:<3} alpha_breakeven "
+              f"{None if row['alpha_breakeven'] is None else round(row['alpha_breakeven'], 4)}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1309,6 +1363,19 @@ def main(argv: list[str] | None = None) -> int:
                     help="comma-separated decode context lengths (default 4096,16384,32768,65536,131072)")
     iq.add_argument("--speedup-pct", dest="speedup_pct", type=float, default=None,
                     help="KV speedup threshold in percent (default 10)")
+    isp = sub.add_parser("insight-spec", help="speculative decoding and MTP acceleration for one scenario")
+    _scenario_args(isp)
+    isp.set_defaults(model="qwen3.8-27b")
+    isp.add_argument("--draft-lengths", dest="draft_lengths", default=None,
+                     help="comma-separated draft lengths (default 1,2,3,4,6,8)")
+    isp.add_argument("--acceptance-rates", dest="acceptance_rates", default=None,
+                     help="comma-separated acceptance rates in (0, 1] (default 0.4,0.55,0.7,0.85)")
+    isp.add_argument("--accept-model", dest="accept_model", default=None,
+                     help="iid|chain|rank|indep|tree (default chain)")
+    isp.add_argument("--batch-sizes", dest="batch_sizes", default=None,
+                     help="comma-separated batch sizes (default 1,2,4,8,16,32,64,128)")
+    isp.add_argument("--reference-accept", dest="reference_accept", type=float, default=None,
+                     help="acceptance rate used for the batch curve and the optimal point (default scenario spec_accept)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1327,7 +1394,7 @@ def main(argv: list[str] | None = None) -> int:
           "stability": cmd_stability, "validate": cmd_validate, "d2d": cmd_d2d,
           "insight-vec": cmd_insight_vec, "insight-kv": cmd_insight_kv,
           "insight-parallel": cmd_insight_parallel, "insight-sla": cmd_insight_sla,
-          "insight-quant": cmd_insight_quant}[a.cmd]
+          "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
