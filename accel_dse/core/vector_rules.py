@@ -796,8 +796,8 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # The rows stay outside the front 60 (indices 105 and 106).
     # Chat-FP8 and Thinking-FP8 are the same class but mixed blocks: ignored
     # expert and dense GEMMs stay bf16 while mlp_mul would follow act_fmt
-    # fp8, so they stay off. Lite is longcat_flash_ngram. Omni and Omni-FP8
-    # are a separate tower family. 0.538 bills LongcatCausalLM below.
+    # fp8, so they stay off. 0.538 bills LongcatCausalLM below.
+    # 0.562 bills Omni BF16 and the Lite rows. Omni-FP8 stays off.
     "longcat-flash-chat": (RULE_DENSE, RULE_ROUTED_GATED),
     "longcat-flash-thinking": (RULE_DENSE, RULE_ROUTED_GATED),
     # 0.538: official Meituan LongcatCausalLM rows (class model_type longcat).
@@ -976,6 +976,57 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # are not catalog layers. E2B / E4B / Bolt-E4B audio is silu
     # and is not a language FFN site. Weights and activations
     # are bf16.
+    # 0.562: official LongCat-Flash-Omni BF16
+    # (LongcatFlashOmniForCausalLM). The published JSON omits model_type
+    # and hidden_act. The class default activation is silu. The language
+    # stack is the Flash dual-sublayer decoder without MTP, so the tuple
+    # is dense_silu_product and routed_gated_silu_product and the width
+    # is 28 * 12288 + 28 * 8 * 2048 = 802,816. Vision is longcatvit
+    # SwiGLU, audio is an FSMN encoder, and codebook lookup is not a
+    # catalog layer. Those towers are not product sites. Weights and
+    # activations are bf16. The row stays outside the front 60
+    # (index 114). Omni-FP8 keeps ignored expert and dense blocks in
+    # bf16 on layers 46-55 while act_fmt is fp8, so mlp_mul would not
+    # match those GEMMs. That row stays off.
+    "longcat-flash-omni": (RULE_DENSE, RULE_ROUTED_GATED),
+    # 0.562: official LongCat-Flash-Lite rows
+    # (LongcatFlashNgramForCausalLM). The published JSON omits
+    # model_type and hidden_act. The class default activation is silu.
+    # The language stack is the same dual-sublayer decoder: 14 blocks,
+    # hidden 3072, dense width 6144, 256 routed experts, 128 identity
+    # zero-experts, top-12, expert width 1024. Expected routed hits are
+    # 12 * 256 / 384 = 8. Width is 14 * 6144 + 14 * 8 * 1024 = 200,704.
+    # Identity zero-experts and the parallel dense width make
+    # routed_plain and routed_shared_one fail. The routed rule is
+    # routed_gated_silu_product. There is no MTP. N-gram tables are
+    # lookups and the projections stay bf16. They are not product sites.
+    # BF16 weights and activations are bf16. Lite-FP8 ignores no expert
+    # or dense projection, so those GEMMs are fp8 and match act_fmt fp8.
+    # Attention is fp8 and is not a product site. The rows stay outside
+    # the front 60 (indices 109 and 110).
+    "longcat-flash-lite": (RULE_DENSE, RULE_ROUTED_GATED),
+    "longcat-flash-lite-fp8": (RULE_DENSE, RULE_ROUTED_GATED),
+    # 0.562 audited every minimax / MiniMax catalog row and every
+    # longcat / LongCat catalog row. MiniMax-Text-01 and MiniMax-M1-80K
+    # stay on the minimax_swiglu allow row. Allow-row ids cannot enter
+    # this table. MiniMax-H3 is a video DiT domain row, not a language
+    # FFN stack. MiniMax-M3.1-Flash and MiniMax-M3 use hidden_act
+    # swigluoai (alpha 1.702, limit 7.0), not silu. Geometry would match
+    # dense_silu_product, routed_shared_one_silu_product, and
+    # shared_one_silu_product: first 3 layers are dense width 12288,
+    # then 57 MoE layers, 128 experts, top-4, expert and shared width
+    # 3072, one shared expert. Hypothetical width is
+    # 3 * 12288 + 57 * (4 * 3072 + 3072) = 912,384. The activation
+    # formula fails the frozen silu rules. M3.1-Flash also keeps NVFP4
+    # expert GEMMs while act_fmt stays bf16. The M3 builder emits no
+    # MTP. Vision is CLIP gelu and is not a catalog layer. Both rows
+    # stay off. MiniMax-M2, M2.1, M2.5, and M2.7 stay on
+    # UNBOUND_PRODUCT_RULES as routed_plain_silu_product: 62 MoE layers,
+    # 256 experts, top-8, width 1536, no shared expert, no dense prefix.
+    # Phase C needs two rule ids. UNBOUND_PRODUCT_RULES stays 40.
+    # LongCat Chat, Thinking, and the three LongcatCausalLM rows keep
+    # their earlier tuples. Chat-FP8 and Thinking-FP8 stay off because
+    # ignored expert and dense blocks stay bf16 while act_fmt is fp8.
 }
 
 

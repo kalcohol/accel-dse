@@ -72,12 +72,12 @@ KV_FIELDS = {
 
 
 def test_version_catalog_rules():
-    assert __version__ == "0.561.0"
+    assert __version__ == "0.562.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 34
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
     assert len(vr.FROZEN_PRODUCT_KINDS) == 19
     assert len(vr.RULES) == 8
 
