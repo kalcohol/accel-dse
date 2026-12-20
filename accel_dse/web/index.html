@@ -863,6 +863,24 @@
     <div class="scroll"><table class="tbl tight" id="ins-pt-break-tbl"></table></div>
     <p class="small muted">TCO 敏感度</p>
     <div class="scroll"><table class="tbl tight" id="ins-pt-sens"></table></div>
+    <h4 title="0.565: Long-Context &amp; Attention Architecture Scaling. Current-scenario context-length sweep, attention / KV crossovers, HBM ceiling and optional GQA vs MLA vs hybrid / linear comparison. Every TTFT, TPOT, attention share, KV GiB, traffic share and fits_hbm flag is a real evaluate() after replacing serving.prompt and serving.ctx.">长上下文与注意力架构缩放</h4>
+    <div class="row">
+      <label title="上下文长度扫描点，逗号分隔。留空则用 2048、4096、8192、16384、32768、65536、131072、262144，并加入场景 prompt。须为正整数。">上下文长度<input type="text" id="ins-ctx-lens" value="2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144" style="width:28em"></label>
+      <label title="可选 TPOT SLA，单位 ms。留空则不设上限。须为正有限数。">TPOT SLA ms<input type="number" id="ins-ctx-tpot" min="0" step="1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="可选 TTFT SLA，单位 ms。留空则不设上限。须为正有限数。">TTFT SLA ms<input type="number" id="ins-ctx-ttft" min="0" step="1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="跨架构对比。不对比只扫当前模型；默认对比 qwen3-8b（GQA）、deepseek-v3（MLA）与 qwen3-next-80b-a3b（混合 / 线性）；自定义则填写模型 id。">架构对比<select id="ins-ctx-compare"><option value="" selected>不对比</option><option value="default">GQA / MLA / 混合（默认）</option><option value="custom">自定义模型</option></select></label>
+      <label title="自定义对比模型 id，逗号分隔，1 到 16 个。仅在架构对比选「自定义模型」时提交。">对比模型<input type="text" id="ins-ctx-models" value="" placeholder="qwen3-8b, deepseek-v3, lfm2.5-1.2b" style="width:22em"></label>
+      <button class="btn" id="ins-ctx-run">运行长上下文 / 注意力缩放</button>
+      <span class="small muted" id="ins-ctx-status"></span>
+    </div>
+    <div class="kpis" id="ins-ctx-kpis"></div>
+    <div class="note small" id="ins-ctx-summary"></div>
+    <div class="note small" id="ins-ctx-recs"></div>
+    <p class="small muted">上下文长度扫描</p>
+    <div class="chart" id="ins-ctx-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-ctx-tbl"></table></div>
+    <p class="small muted">跨架构对比</p>
+    <div class="scroll"><table class="tbl tight" id="ins-ctx-cmp"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>

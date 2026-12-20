@@ -6,6 +6,21 @@
 
 
 
+## [0.565.0] — 2026-12-20
+
+### 长上下文与注意力架构缩放面板
+
+Insight 页新增「长上下文与注意力架构缩放」（Long-Context & Attention Architecture Scaling）。按钮「运行长上下文 / 注意力缩放」调用 0.563 的 `POST /api/insight_context`，提交当前场景，以及上下文长度网格 `prompt_lens`（默认 2048、4096、8192、16384、32768、65536、131072、262144；未改过该框时加入并跟随场景 prompt）、可选 TPOT / TTFT SLA `max_tpot_ms` / `max_ttft_ms`，以及可选架构对比：选择器「不对比」、默认 `compare=true`（`qwen3-8b` GQA、`deepseek-v3` MLA、`qwen3-next-80b-a3b` 混合 / 线性），或自定义 `compare_models`。
+
+- 摘要条：注意力交叉点 `attn_crossover_tokens`、KV 交叉点 `kv_crossover_tokens`、当前 batch 的 HBM 最长上下文 `max_fit_context_tokens`、可选 SLA 上限 `max_sla_context_tokens`，以及 `summary_zh` 与 `recommendations` 工程建议。
+- 上下文长度扫描：`context_sweep` 上的 TTFT、注意力份额与 `attn_dominant`、TPOT、KV GiB、KV 流量份额、HBM 利用率与 `fits_hbm` OOM 边界，并附柱状图和扫描表。
+- 跨架构对比：启用 `compare_models` 时，`arch_comparison` 给出各模型的架构、交叉点、HBM 上限，以及 32K / 128K / 256K 标记点。
+- 非正上下文长度 / SLA、空对比列表、未知模型、非自回归模型等 HTTP 400 在本面板给出中文错误，不影响其他面板。
+
+静态构建在 0.563 已把 `/api/insight_context` 放进慢车道。已有 `insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 37。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.564.0] — 2026-12-20
 
 ### Qwen3.5-MoE / MiniCPM-V-4.7 审计：没有新的 Phase C 入账行

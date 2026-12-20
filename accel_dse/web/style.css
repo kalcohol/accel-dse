@@ -463,3 +463,18 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-pt-chart svg rect, #ins-pt-break svg rect { cursor: pointer; }
 #ins-pt-chart svg rect:hover, #ins-pt-break svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.565: long-context and attention architecture scaling */
+#ins-ctx-kpis { margin: 8px 0; }
+#ins-ctx-kpis .badge { margin-right: 4px; }
+#ins-ctx-recs { margin: 8px 0; }
+#ins-ctx-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-ctx-tbl tr.attn td { background: rgba(245, 158, 11, .14); }
+#ins-ctx-tbl tr.kv td { background: rgba(167, 139, 250, .12); }
+#ins-ctx-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-ctx-tbl tr.oom td, #ins-ctx-tbl tr.sla td { color: var(--danger); }
+#ins-ctx-tbl td .badge, #ins-ctx-cmp td .badge { margin: 0 4px 2px 0; }
+#ins-ctx-cmp tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-ctx-cmp tr.oom td { color: var(--danger); }
+#ins-ctx-chart svg rect { cursor: pointer; }
+#ins-ctx-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+
