@@ -37,7 +37,7 @@ def _core(L):
 
 
 def test_version():
-    assert __version__ == "0.569.0"
+    assert __version__ == "0.570.0"
 
 
 def test_kimi_k31_reuses_k3_and_the_indexer():

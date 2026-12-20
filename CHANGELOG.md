@@ -6,6 +6,36 @@
 
 
 
+## [0.570.0] — 2026-12-20
+
+### Phase C 尾部 MoE 收口审计：没有新的入账行，目录 MoE 行全部入账或入排除账本
+
+这一轮按 0.540、0.562、0.564、0.566、0.568 的 Phase C 规则，收口目录里最后五条尚未入账的尾部 MoE 行，并扫完整份 388 行目录里每一条下标 `>= 60` 的 MoE 行。每一条都必须恰好落在四处之一：`UNBOUND_MULTI_PRODUCT_RULES`、`UNBOUND_PRODUCT_RULES`、已有 `vec_kind` allow / kind 行，或本轮写下的排除账本。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。本轮新绑定的行：无。N 是 0。
+
+下标 `>= 60` 的 MoE 行一共 117 条：42 条已在多规则表，11 条已在单规则表，30 条已在 `vec_kind` 行，34 条进入排除账本。前 60 行里的 MoE（含 `qwen3.8-flash-next`）本轮不改账单。
+
+最后五条尾部行都不入账：
+
+- `lfm2.5-24b-a2b-fp8-dspark`（下标 182）：目标是已入账的 `lfm2.5-24b-a2b-fp8`，架构 `Lfm2MoeForCausalLM`，`model_type` `lfm2_moe`，64 专家 top-4。稠密 2 层宽 11776，其后 38 层 plain routed MoE，专家宽 1536。宽度 `2 * 11776 + 38 * 4 * 1536 = 257,024`。官方 compressed-tensors FP8，专家、稠密 MLP 和 `act_fmt` 都是 fp8，精度对齐。配置省略 `hidden_act`，实现是 `w2(silu(w1) * w3)`。目录 `hf_id` 是目标加 `LiquidAI/LFM2.5-24B-A2B-DSpark`。草稿架构 `Lfm2DSparkDraftModel`，`model_type` `qwen3`，`hidden_act` `silu`，5 层，中间宽 6144。建成的 spec 里 `draft` 是 `dspark`，`draft_block` 是 9，5 层 MTP。Phase C 只绑官方基座发布，投机草稿包装不入账。已入账的 `lfm2.5-24b-a2b`、`lfm2.5-24b-a2b-fp8`、`lfm2.5-8b-a1b` 保持 0.526 的二元组。
+- `beam-1.0-501b-a23b-nvfp4`（216）：与 0.540 已入账的 `beam-1.0-501b-a23b` / `-fp8` 同一套 `BeamForCausalLM` 几何。`hidden_act` 是 `silu`。隐藏宽 5120，52 层，前 3 层稠密宽 20480，其后 49 层 MoE，256 专家 top-8，专家宽 2560，分组路由 `n_group` 8、`topk_group` 4，没有共享专家。宽度 `3 * 20480 + 49 * 8 * 2560 = 1,064,960`。ModelOpt `quant_algo` NVFP4，ignore 103 项，三层稠密保持 bf16。专家 GEMM 是 nvfp4，`act_fmt` 仍是 bf16。`routed_gated_silu_product` 的 `mlp_mul` 跟 `act_fmt`，和专家 GEMM 对不上。整行不能只绑稠密一半。
+- `beam-1.0-501b-a23b-nvfp4-dflash2`（217）：同一份 NVFP4 目标，再加上 DFlash2 草稿。草稿 `model_type` 是 `qwen3`，架构 `DFlash2BeamDraftModel`，`hidden_act` `silu`，5 层，中间宽 17408。建成的 spec 里 `draft` 是 `dspark`，`draft_dflash2` 是 `(2, 16, 256, 16, 16)`，`draft_block` 是 8，5 层 MTP。主栈仍有 nvfp4 激活对不上，又是投机草稿包装，保持不入账。
+- `qwen3.8-flash-next-fp4-local`（279）：外层 `qwen4_exp` / `Qwen4ExpForConditionalGeneration`，文本 `qwen4_exp_text`。`hidden_act` 是 `silu`。48 层全是 MoE，512 专家 top-10，专家和共享专家宽度 640，一份共享专家，MoE 线性层含 `shared_expert_gate`。几何若按 silu 计，对得上 `routed_gated_silu_product` 加 `shared_positive_silu_product`。这是 NVIDIA ModelOpt `MIXED_PRECISION` 本地包装，不是官方 Qwen 发布。专家 NVFP4，共享专家 MXFP8，`mlp` 角色 fp8，`act_fmt` 仍是 bf16，`act_expert` 是 nvfp4，`act_shared` 是 fp8。`ple_embedding_dtype` 是 nvfp4。视觉塔 `gelu_pytorch_tanh`，视觉角色是 bf16 + fp8 + nvfp4，不在主栈。官方 BF16 基座 `qwen3.8-flash-next` 在前 60 行（下标 8），本轮不改。本地混精包装不入账。
+- `lingbot-video-moe-dmd`（79）：`LingBotVideoTransformer3DModel`，目录域 `gen`，非自回归视频 DiT。48 层单流，隐藏宽 2048，128 专家 top-8，专家和共享专家宽度 768，一份共享专家。配置没有 `hidden_act`，路由是 sigmoid 分组（`n_group` 4、`topk_group` 2）。builder 把 `ffn.groups` 留空。这不是语言 FFN 栈，不入账。
+
+排除账本上其余已审计行保持原理由，本轮只核对、不改账单：
+
+- 非 silu：`minimax-m3`、`minimax-m3.1-flash`（`swigluoai`；后者还有 NVFP4 专家）、`raon-1-mini-preview` 与 `kimi-k3.1-pro`（`situ`）、`gemma-4-26b-a4b` 与 `-it`（`gelu_pytorch_tanh`）、Nemotron-H 各行（`relu2` 且未门控）。
+- 混合精度：`step-5-preview`、`step-5-preview-nvfp4`、`mimo-v2.6-flash`、`mimo-v2.6-pro`、`longcat-flash-chat-fp8`、`longcat-flash-thinking-fp8`、`longcat-flash-omni-fp8`、`drama-3`。
+- 单规则：`qwen3-omni-30b-a3b` 三行只对得上 `routed_plain_silu_product`。Phase C 需要至少两条规则。`UNBOUND_PRODUCT_RULES` 冻结在 40。
+- 双池几何：ERNIE-4.5-VL 28B 四行是文本专家池加视觉专家池，再加一份共享专家，没有冻结的 2+ 规则元组能覆盖。
+- 投机草稿：`ling-3.0-tiny-ubtree`。
+
+扰动 `hidden_act`、专家数、top-k、中间宽、稠密层数或量化时，五条尾部行仍不入账。Beam NVFP4 若强行打上 0.540 二元组，MoE 层 `mlp_mul` 是 bf16，专家 GEMM 是 nvfp4。Flash-Next FP4-Local 若强行打上 Qwen4 二元组，`mlp_mul` 是 bf16，专家 GEMM 是 nvfp4，共享专家 GEMM 是 fp8。LingBot 不能走语言 `from_release`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.569.0] — 2026-12-20
 
 ### MoE 专家并行与 All-to-All 通信选型面板

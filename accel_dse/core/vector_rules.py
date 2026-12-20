@@ -1115,6 +1115,27 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # with two shared experts, mxfp4 expert weights, and act_fmt bf16.
     # kimi-k3 stays on kimi_situ. This row stays off that allowlist
     # and off this table. UNBOUND_PRODUCT_RULES stays 40.
+    # 0.570 closed the remaining tail MoE rows and bound none of them.
+    # N is 0. UNBOUND_MULTI_PRODUCT_RULES stays 42.
+    # lfm2.5-24b-a2b-fp8-dspark is the official FP8 Lfm2Moe target plus
+    # a DSpark draft. The target geometry matches the 0.526 tuple
+    # dense_silu_product and routed_plain_silu_product, and the FP8
+    # GEMMs match act_fmt fp8. Phase C binds official base releases
+    # only. Speculative draft wrappers stay off.
+    # beam-1.0-501b-a23b-nvfp4 keeps the 0.540 Beam geometry
+    # (dense_silu_product and routed_gated_silu_product) but ModelOpt
+    # NVFP4 leaves expert GEMMs at nvfp4 while act_fmt stays bf16.
+    # mlp_mul follows act_fmt, so the expert product does not align.
+    # The DFlash2 pair has the same mismatch and an untagged draft.
+    # qwen3.8-flash-next-fp4-local is an NVIDIA ModelOpt MIXED_PRECISION
+    # local wrapper of Qwen4ExpForConditionalGeneration. Experts are
+    # NVFP4, the shared expert is MXFP8, mlp fmt is fp8, and act_fmt
+    # stays bf16. The official BF16 base sits inside the front 60.
+    # lingbot-video-moe-dmd is a video DiT (LingBotVideoTransformer3DModel,
+    # domain gen, 128 experts). It is not a language FFN stack.
+    # Every other idx>=60 MoE row already sits in this table, in
+    # UNBOUND_PRODUCT_RULES, on a vec_kind allow row, or on the Phase C
+    # exclusion ledger recorded by tests/test_core_570.py.
 }
 
 
