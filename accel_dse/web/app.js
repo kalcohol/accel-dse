@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -593,6 +593,7 @@ function cardsNote() {
   syncOmniInputs();
   syncGenInputs();
   syncChipInputs();
+  syncBioInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -752,7 +753,8 @@ function invalidate() {
   // 0.572: + the multimodal vision / audio tower panel (channel insight_omni is the req() cancel key)
   // 0.574: + the diffusion / DiT generation panel (channel insight_gen is the req() cancel key)
   // 0.576: + the cross-chip fleet / Pareto panel (channel insight_chip is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.578: + the Bio-AI protein / genomics length-scaling panel (channel insight_bio is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -10101,6 +10103,707 @@ async function runInsightChip() {
   }
 }
 
+
+/* 0.578: Bio-AI protein folding and genomics sequence-length scaling (/api/insight_bio, core/bio_insight.py).
+   Text goes through h() / textContent. The insight_bio channel aborts the previous run. */
+const BIO_SERVING_MAX = 16777216;
+const BIO_SEQ_MAX = 65536;
+const BIO_TP_MAX = 64;
+const BIO_SP_MAX = 64;
+const BIO_LAT_MAX = 1e7;
+const BIO_DEFAULT_MODEL = 'boltz-1';
+const BIO_LEN_PROTEIN = [128, 256, 384, 512, 768, 1024];
+const BIO_LEN_GENOMICS = [2048, 4096, 8192, 16384, 32768];
+const BIO_TP_DEFAULT = [1, 2, 4, 8];
+const BIO_SP_DEFAULT = [1, 2, 4, 8];
+const BIO_BATCH_DEFAULT = [1, 2, 4, 8];
+function bioIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function bioList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function bioJoin(xs) {
+  const list = bioList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function bioPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function bioWall(wall) {
+  const key = String(wall || '');
+  if (key === 'compute') return '计算';
+  if (key === 'hbm_bandwidth') return 'HBM 带宽';
+  if (key === 'parallel_comm') return '并行通信';
+  if (key === 'hbm_capacity') return 'HBM 容量';
+  return key || '—';
+}
+function bioKind(kind) {
+  const key = String(kind || '');
+  if (key === 'compute') return '计算';
+  if (key === 'memory') return '访存';
+  if (key === 'comm') return '通信';
+  return key || '—';
+}
+function bioRegime(regime) {
+  const key = String(regime || '');
+  if (key === 'pairformer') return 'Pairformer';
+  if (key === 'evoformer') return 'Evoformer';
+  if (key === 'protein_lm') return '蛋白质语言模型';
+  if (key === 'genomics_lm') return '基因组语言模型';
+  return key || '—';
+}
+function bioExpText(exp, regime) {
+  if (exp === null || exp === undefined || !isFinite(exp)) return '—';
+  let tag = '';
+  if (regime === 'cubic' || exp >= 2.5) tag = ' · O(L^3)';
+  else if (regime === 'quadratic' || exp >= 1.5) tag = ' · O(L^2)';
+  else if (regime === 'near_linear' || exp >= 0.75) tag = ' · 近线性';
+  else tag = ' · 亚线性';
+  return num(exp) + tag;
+}
+function bioSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function bioCross(x, y, color) {
+  const d = 4.5;
+  return bioSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function bioIsBio(m) {
+  return !!m && (m.domain === 'protein' || m.domain === 'genomics');
+}
+function bioErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('protein') >= 0 || s.indexOf('genomics') >= 0 || s.indexOf('bio insight') >= 0
+      || s.indexOf('domain') >= 0) {
+    return '生物科学洞察需要目录中的蛋白质或基因组模型。请切换到 boltz-1 或 alphafold2 等 Bio-AI 模型，不要使用 LLM / VLM / Gen。';
+  }
+  if (s.indexOf('tp = 1') >= 0 || s.indexOf('structure models require tp') >= 0) {
+    return '结构模型的 pair stack 不做 TP。请把 TP 设为 1，多卡请用 DAP（SP）。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请缩短序列、降低 batch，提高 DAP / TP，或换更大显存。';
+  }
+  if (s.indexOf('lengths') >= 0 || s.indexOf('seq_lens') >= 0 || s.indexOf('seq_len') >= 0
+      || s.indexOf('length') >= 0 || s.indexOf('residues') >= 0 || s.indexOf('bp') >= 0) {
+    return '序列长度须为 1 到 65536 的整数。';
+  }
+  if (s.indexOf('tp_grid') >= 0 || s.indexOf('tp') >= 0) {
+    return 'TP 须为 1 到 64 的整数。';
+  }
+  if (s.indexOf('sp_grid') >= 0 || s.indexOf('sp') >= 0) {
+    return 'DAP / SP 须为 1 到 64 的整数。';
+  }
+  if (s.indexOf('batch_size') >= 0 || s.indexOf('batches') >= 0 || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('target_latency_s') >= 0 || s.indexOf('fold_slo_s') >= 0) {
+    return '折叠 / 窗口延迟 SLA 须为正有限数。';
+  }
+  if (s.indexOf('compare_models') >= 0 || s.indexOf('compare') >= 0) {
+    return '对比模型须为 1 到 16 个已知蛋白质或基因组模型 id。';
+  }
+  if (s.indexOf('dtype') >= 0) {
+    return 'dtype 须为 bf16、fp16、fp8、int8、int4、nvfp4 或 mxfp4。';
+  }
+  if (s.indexOf('recycles') >= 0 || s.indexOf('diff_steps') >= 0 || s.indexOf('msa') >= 0
+      || s.indexOf('samples') >= 0) {
+    return 'recycles / 扩散步 / MSA / samples 仅对结构模型有效，且须为正整数。';
+  }
+  return s;
+}
+function bioReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function bioReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function bioReadModels(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 16) return undefined;
+  for (const part of parts) {
+    if (!part) return undefined;
+  }
+  return parts;
+}
+function bioNoticeText(m) {
+  if (bioIsBio(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  const dom = (m && m.domain) ? String(m.domain) : '非 Bio-AI';
+  return name + ' 是 ' + dom + ' 模型，不是蛋白质 / 基因组。生物科学洞察需要 protein 或 genomics 模型。可一键切换到默认折叠模型 '
+    + BIO_DEFAULT_MODEL + '，或手动选择 alphafold2 等 Bio-AI 模型后再运行。LLM / VLM / Gen 不能用于本面板。';
+}
+function syncBioInputs() {
+  const notice = $('ins-bio-notice');
+  const sw = $('ins-bio-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = bioNoticeText(m);
+  if (sw) sw.hidden = bioIsBio(m);
+  const wl = (m && m.workload) || {};
+  const lenEl = $('ins-bio-lengths');
+  if (lenEl && !lenEl.dataset.touched) {
+    const genomics = !!(m && m.domain === 'genomics');
+    const vals = (genomics ? BIO_LEN_GENOMICS : BIO_LEN_PROTEIN).slice();
+    const cur = (S.sc && S.sc.workload && Number.isInteger(S.sc.workload.seq_len) && S.sc.workload.seq_len >= 1)
+      ? S.sc.workload.seq_len
+      : (Number.isInteger(wl.seq_len) ? wl.seq_len : null);
+    if (cur != null && cur >= 1 && cur <= BIO_SEQ_MAX && vals.indexOf(cur) < 0) vals.push(cur);
+    vals.sort((a, b) => a - b);
+    lenEl.value = vals.join(', ');
+  }
+  const tpEl = $('ins-bio-tp');
+  if (tpEl && !tpEl.dataset.touched) {
+    const pair = !!(m && m.is_pair);
+    const vals = pair ? [1] : BIO_TP_DEFAULT.slice();
+    if (!pair && S.sc && S.sc.layout && Number.isInteger(S.sc.layout.tp) && S.sc.layout.tp >= 1
+        && S.sc.layout.tp <= BIO_TP_MAX && vals.indexOf(S.sc.layout.tp) < 0) {
+      vals.push(S.sc.layout.tp);
+    }
+    vals.sort((a, b) => a - b);
+    tpEl.value = vals.join(', ');
+  }
+  const spEl = $('ins-bio-sp');
+  if (spEl && !spEl.dataset.touched) {
+    const vals = BIO_SP_DEFAULT.slice();
+    if (S.sc && S.sc.layout && Number.isInteger(S.sc.layout.sp) && S.sc.layout.sp >= 1
+        && S.sc.layout.sp <= BIO_SP_MAX && vals.indexOf(S.sc.layout.sp) < 0) {
+      vals.push(S.sc.layout.sp);
+    }
+    vals.sort((a, b) => a - b);
+    spEl.value = vals.join(', ');
+  }
+  const batEl = $('ins-bio-batches');
+  if (batEl && !batEl.dataset.touched) {
+    const vals = BIO_BATCH_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.batch) && S.sc.serving.batch >= 1
+        && S.sc.serving.batch <= BIO_SERVING_MAX && vals.indexOf(S.sc.serving.batch) < 0) {
+      vals.push(S.sc.serving.batch);
+    }
+    vals.sort((a, b) => a - b);
+    batEl.value = vals.join(', ');
+  }
+}
+function bioSwitchDefault() {
+  if (!S.byId || !S.byId[BIO_DEFAULT_MODEL]) {
+    $('ins-bio-status').textContent = '错误：目录中没有默认折叠模型 ' + BIO_DEFAULT_MODEL;
+    $('ins-bio-status').dataset.done = '1';
+    return;
+  }
+  setModel(BIO_DEFAULT_MODEL);
+  syncBioInputs();
+  $('ins-bio-status').textContent = '已切换到 ' + BIO_DEFAULT_MODEL + '，可运行生物科学序列长度缩放';
+  $('ins-bio-status').dataset.done = '1';
+}
+function bioPointMarks(pt) {
+  const marks = [];
+  if (!pt) return marks;
+  if (pt.seq_len != null) marks.push('L ' + bioIntText(pt.seq_len));
+  if (pt.length != null && pt.length !== pt.seq_len) marks.push('length ' + bioIntText(pt.length));
+  if (pt.batch != null) marks.push('batch ' + bioIntText(pt.batch));
+  if (pt.tp != null) marks.push('TP ' + bioIntText(pt.tp));
+  if (pt.sp != null) marks.push('SP ' + bioIntText(pt.sp));
+  if (pt.recycles != null) marks.push('recycles ' + bioIntText(pt.recycles));
+  if (pt.diff_steps != null) marks.push('扩散步 ' + bioIntText(pt.diff_steps));
+  if (pt.msa != null) marks.push('MSA ' + bioIntText(pt.msa));
+  if (pt.samples != null) marks.push('samples ' + bioIntText(pt.samples));
+  if (pt.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (pt.sla_ok) marks.push('SLA 通过');
+  else if (pt.sla_ok === false) marks.push('SLA 未过');
+  if (pt.total_s != null) marks.push('总延迟 ' + num(pt.total_s) + ' s');
+  if (pt.total_ms != null) marks.push(num(pt.total_ms) + ' ms');
+  if (pt.batch_ms != null) marks.push('batch ' + num(pt.batch_ms) + ' ms');
+  if (pt.forward_ms != null) marks.push('前向 ' + num(pt.forward_ms) + ' ms');
+  if (pt.compute_ms != null) marks.push('计算 ' + num(pt.compute_ms) + ' ms');
+  if (pt.memory_ms != null) marks.push('访存 ' + num(pt.memory_ms) + ' ms');
+  if (pt.comm_ms != null) marks.push('通信 ' + num(pt.comm_ms) + ' ms');
+  if (pt.compute_share_pct != null) marks.push('计算份额 ' + bioPct(pt.compute_share_pct));
+  if (pt.memory_share_pct != null) marks.push('访存份额 ' + bioPct(pt.memory_share_pct));
+  if (pt.comm_share_pct != null) marks.push('通信份额 ' + bioPct(pt.comm_share_pct));
+  if (pt.arithmetic_intensity != null) marks.push('算术强度 ' + num(pt.arithmetic_intensity));
+  if (pt.array_util != null) marks.push('阵列利用率 ' + num(pt.array_util));
+  if (pt.hbm_need_gib != null) marks.push('HBM 需求 ' + num(pt.hbm_need_gib) + ' GiB');
+  if (pt.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(pt.hbm_cap_gib) + ' GiB');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + bioPct(pt.hbm_util_pct));
+  if (pt.throughput != null) marks.push('吞吐 ' + num(pt.throughput));
+  if (pt.per_card != null) marks.push('每卡 ' + num(pt.per_card));
+  if (pt.seq_per_s != null) marks.push(num(pt.seq_per_s) + ' seq/s');
+  if (pt.residues_per_s != null) marks.push(num(pt.residues_per_s) + ' residues/s');
+  if (pt.windows_per_s != null) marks.push(num(pt.windows_per_s) + ' windows/s');
+  if (pt.bp_per_s != null) marks.push(num(pt.bp_per_s) + ' bp/s');
+  if (pt.tokens_per_s != null) marks.push(num(pt.tokens_per_s) + ' tok/s');
+  if (pt.tflop_per_request != null) marks.push(num(pt.tflop_per_request) + ' TFLOP');
+  if (pt.tokens != null) marks.push('token ' + bioIntText(pt.tokens));
+  if (pt.atoms != null) marks.push('原子 ' + bioIntText(pt.atoms));
+  if (pt.kmer != null) marks.push(bioIntText(pt.kmer) + '-mer');
+  if (pt.bp_per_window != null) marks.push(bioIntText(pt.bp_per_window) + ' bp/窗');
+  if (pt.new_bp_per_window != null) marks.push('新 bp ' + bioIntText(pt.new_bp_per_window));
+  if (pt.unit) marks.push(String(pt.unit));
+  if (pt.bound) marks.push(String(pt.bound));
+  if (pt.bound_kind) marks.push(bioKind(pt.bound_kind));
+  if (pt.speedup_vs_baseline != null) marks.push('加速 ' + num(pt.speedup_vs_baseline));
+  if (pt.scaling_efficiency_pct != null) marks.push('扩展效率 ' + bioPct(pt.scaling_efficiency_pct));
+  if (pt.scaling_exponent != null) marks.push('经验指数 ' + bioExpText(pt.scaling_exponent, pt.scaling_regime));
+  else if (pt.scaling_regime) marks.push(String(pt.scaling_regime));
+  if (pt.error) marks.push(String(pt.error));
+  const warns = bioList(pt.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function bioSweepClass(row, homeKey, homeVal) {
+  const bits = [];
+  if (row.feasible === false || row.oom || row.fits_hbm === false) bits.push('oom');
+  if (row.sla_ok === false) bits.push('sla');
+  if (homeKey && homeVal != null && row[homeKey] === homeVal) bits.push('base');
+  return bits.join(' ') || null;
+}
+function bioSweepMarks(row, homeKey, homeVal) {
+  const marks = bioPointMarks(row);
+  if (homeKey && homeVal != null && row[homeKey] === homeVal) marks.push('场景基线');
+  return marks;
+}
+function bioThru(row) {
+  if (!row) return '—';
+  if (row.bp_per_s != null) return num(row.bp_per_s) + ' bp/s';
+  if (row.residues_per_s != null) return num(row.residues_per_s) + ' residues/s';
+  if (row.seq_per_s != null) return num(row.seq_per_s) + ' seq/s';
+  if (row.throughput != null) return num(row.throughput);
+  return '—';
+}
+function bioLenTable(rows, homeLen) {
+  const list = bioList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['长度', '总延迟', '经验指数', 'HBM', '吞吐', 'SLA', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '无序列长度扫描')))];
+  }
+  const body = list.map((row) => h('tr', { class: bioSweepClass(row, 'seq_len', homeLen) },
+    h('td', { class: 'l' }, bioIntText(row.seq_len != null ? row.seq_len : row.length)),
+    h('td', {}, num(row.total_s) + ' s'),
+    h('td', {}, bioExpText(row.scaling_exponent, row.scaling_regime)),
+    h('td', {}, (row.hbm_need_gib == null ? '—' : (num(row.hbm_need_gib) + ' GiB'))
+      + ' · ' + bioPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', {}, bioThru(row)),
+    h('td', {}, row.sla_ok ? '通过' : (row.sla_ok === false ? '未过' : '—')),
+    h('td', { class: 'l' }, bioSweepMarks(row, 'seq_len', homeLen)
+      .map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['长度', '总延迟', '经验指数', 'HBM', '吞吐', 'SLA', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function bioLenChart(rows, homeLen, maxFit) {
+  const pts = bioList(rows).filter((row) => row && isFinite(row.seq_len));
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const vals = pts.map((row) => row.total_s).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, vals.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = bioSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(bioSvg('title', {}, '序列长度扫描：总延迟与 HBM 边界'));
+  svg.append(bioSvg('text', { x: P.l, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(bioSvg('text', { x: P.l + 96, y: 16, fill: '#f87171', 'font-size': 11 }, '红 OOM'));
+  svg.append(bioSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(bioSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(bioSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isBase = homeLen != null && row.seq_len === homeLen;
+    const j = isFinite(row.total_s) ? row.total_s : 0;
+    const y = Y(j);
+    const fill = (row.feasible === false || row.fits_hbm === false) ? '#7f1d1d'
+      : (isBase ? '#3d9cf0' : '#67e8f9');
+    const rect = bioSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isBase ? '#93c5fd' : '#1f2b3b',
+      'stroke-width': isBase ? 2 : 1,
+    });
+    const tip = 'L ' + bioIntText(row.seq_len)
+      + ' · 总延迟 ' + num(row.total_s) + ' s'
+      + ' · 经验指数 ' + bioExpText(row.scaling_exponent, row.scaling_regime)
+      + ' · ' + bioThru(row)
+      + ' · HBM ' + bioPct(row.hbm_util_pct)
+      + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')
+      + (isBase ? ' · 场景基线' : '');
+    rect.append(bioSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false || row.fits_hbm === false) {
+      svg.append(bioCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    }
+    svg.append(bioSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isBase ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, bioIntText(row.seq_len)));
+  });
+  svg.append(bioSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '序列长度（柱高为总延迟 s'
+    + (maxFit == null ? '' : (' · HBM 最长 ' + bioIntText(maxFit)))
+    + '）'));
+  return svg;
+}
+function bioScaleTable(rows, homeKey, homeVal, axisLabel) {
+  const list = bioList(rows);
+  const head = [axisLabel, '总延迟', '加速', '扩展效率', '通信份额', '吞吐', 'HBM', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无' + axisLabel + '扫描')))];
+  }
+  const body = list.map((row) => {
+    let axis = '—';
+    if (homeKey === 'tp') axis = 'TP ' + bioIntText(row.tp);
+    else if (homeKey === 'sp') axis = 'SP ' + bioIntText(row.sp);
+    else if (homeKey === 'batch') axis = bioIntText(row.batch);
+    else axis = String(row[homeKey] == null ? '—' : row[homeKey]);
+    return h('tr', { class: bioSweepClass(row, homeKey, homeVal) },
+      h('td', { class: 'l' }, axis),
+      h('td', {}, num(row.total_s) + ' s'),
+      h('td', {}, num(row.speedup_vs_baseline)),
+      h('td', {}, bioPct(row.scaling_efficiency_pct)),
+      h('td', {}, bioPct(row.comm_share_pct)),
+      h('td', {}, bioThru(row)),
+      h('td', {}, bioPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+      h('td', { class: 'l' }, bioSweepMarks(row, homeKey, homeVal)
+        .map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function bioCmpClass(cmp, homeModel) {
+  const bits = [];
+  if (cmp.fits_hbm === false) bits.push('oom');
+  if (homeModel && cmp.model_id === homeModel) bits.push('home');
+  return bits.join(' ') || null;
+}
+function bioCmpMarks(cmp) {
+  const marks = [];
+  if (cmp.domain) marks.push(String(cmp.domain));
+  if (cmp.regime) marks.push(bioRegime(cmp.regime));
+  if (cmp.structure) marks.push('结构');
+  else if (cmp.structure === false) marks.push('编码器');
+  if (cmp.seq_len != null) marks.push('L ' + bioIntText(cmp.seq_len));
+  if (cmp.batch != null) marks.push('batch ' + bioIntText(cmp.batch));
+  if (cmp.tp != null) marks.push('TP ' + bioIntText(cmp.tp));
+  if (cmp.sp != null) marks.push('SP ' + bioIntText(cmp.sp));
+  if (cmp.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (cmp.bound) marks.push(String(cmp.bound));
+  if (cmp.total_s != null) marks.push('总延迟 ' + num(cmp.total_s) + ' s');
+  if (cmp.throughput != null) marks.push('吞吐 ' + num(cmp.throughput));
+  if (cmp.seq_per_s != null) marks.push(num(cmp.seq_per_s) + ' seq/s');
+  if (cmp.residues_per_s != null) marks.push(num(cmp.residues_per_s) + ' residues/s');
+  if (cmp.bp_per_s != null) marks.push(num(cmp.bp_per_s) + ' bp/s');
+  if (cmp.hbm_need_gib != null) marks.push('HBM ' + num(cmp.hbm_need_gib) + ' GiB');
+  const pt = cmp.point || {};
+  if (pt.feasible) marks.push('可行');
+  else if (pt.feasible === false) marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + bioPct(pt.hbm_util_pct));
+  if (pt.sla_ok === false) marks.push('SLA 未过');
+  return marks;
+}
+function bioCmpTable(rows, homeModel) {
+  const list = bioList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['模型', '领域', '长度', '总延迟', '吞吐', 'HBM', '瓶颈', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '未启用蛋白质 / 基因组对比')))];
+  }
+  const body = list.map((cmp) => h('tr', { class: bioCmpClass(cmp, homeModel) },
+    h('td', { class: 'l' }, cmp.model_id || '—'),
+    h('td', {}, (cmp.domain || '—') + (cmp.regime ? (' · ' + bioRegime(cmp.regime)) : '')),
+    h('td', {}, bioIntText(cmp.seq_len)),
+    h('td', {}, num(cmp.total_s) + ' s'),
+    h('td', {}, bioThru(cmp)),
+    h('td', {}, cmp.fits_hbm ? 'fits_hbm' : 'OOM'),
+    h('td', {}, cmp.bound || '—'),
+    h('td', { class: 'l' }, bioCmpMarks(cmp).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['模型', '领域', '长度', '总延迟', '吞吐', 'HBM', '瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function bioRecs(rows) {
+  const list = bioList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.wall ? (' · ' + bioWall(rec.wall)) : '')
+      + (rec.exponent == null ? '' : (' · 指数 ' + num(rec.exponent)))
+      + (rec.seq_len == null ? '' : (' · L ' + bioIntText(rec.seq_len)))
+      + (rec.tp == null ? '' : (' · TP ' + bioIntText(rec.tp)))
+      + (rec.sp == null ? '' : (' · SP ' + bioIntText(rec.sp))))));
+}
+async function runInsightBio() {
+  const v0 = S.ver;
+  const lenEl = $('ins-bio-lengths');
+  const tpEl = $('ins-bio-tp');
+  const spEl = $('ins-bio-sp');
+  const batEl = $('ins-bio-batches');
+  const slaEl = $('ins-bio-sla');
+  const cmpEl = $('ins-bio-compare');
+  const modelsEl = $('ins-bio-models');
+  const m = model();
+  syncBioInputs();
+  if (!bioIsBio(m)) {
+    $('ins-bio-status').textContent = '错误：' + bioNoticeText(m);
+    $('ins-bio-status').dataset.done = '1';
+    return;
+  }
+  const lengths = bioReadInts(lenEl, 1, BIO_SEQ_MAX, 64);
+  const tps = bioReadInts(tpEl, 1, BIO_TP_MAX, 64);
+  const sps = bioReadInts(spEl, 1, BIO_SP_MAX, 64);
+  const batches = bioReadInts(batEl, 1, BIO_SERVING_MAX, 64);
+  const sla = bioReadOptFloat(slaEl, 0, BIO_LAT_MAX);
+  const mode = cmpEl ? String(cmpEl.value || '') : '';
+  let compare = null;
+  let models = null;
+  if (mode === 'default') compare = true;
+  if (mode === 'custom') {
+    models = bioReadModels(modelsEl);
+    if (models === undefined || models === null) {
+      $('ins-bio-status').textContent = '错误：自定义对比须填写 1 到 16 个模型 id';
+      $('ins-bio-status').dataset.done = '1';
+      return;
+    }
+  }
+  if (lengths === undefined || tps === undefined || sps === undefined || batches === undefined
+      || sla === undefined) {
+    $('ins-bio-status').textContent = '错误：序列长度、TP、DAP / SP、batch 和 SLA 须合法';
+    $('ins-bio-status').dataset.done = '1';
+    return;
+  }
+  const sv = (S.sc && S.sc.serving) ? S.sc.serving : {};
+  const layNow = (S.sc && S.sc.layout) ? S.sc.layout : {};
+  const batch = Number.isInteger(sv.batch) && sv.batch >= 1 && sv.batch <= BIO_SERVING_MAX ? sv.batch : null;
+  const tpNow = (m && m.is_pair) ? 1
+    : (Number.isInteger(layNow.tp) && layNow.tp >= 1 && layNow.tp <= BIO_TP_MAX ? layNow.tp : null);
+  const spNow = Number.isInteger(layNow.sp) && layNow.sp >= 1 && layNow.sp <= BIO_SP_MAX ? layNow.sp : null;
+  const dtype = S.wiAct ? String(S.wiAct) : (S.wiW ? String(S.wiW) : null);
+  $('ins-bio-status').textContent = '计算中（生物科学序列长度缩放）…';
+  delete $('ins-bio-status').dataset.done;
+  try {
+    const r = await track(req('insight_bio', '/api/insight_bio', body({
+      lengths: lengths, tp_grid: tps, sp_grid: sps, batches: batches,
+      target_latency_s: sla, compare_models: models, compare: compare,
+      batch_size: batch, tp: tpNow, sp: spNow, dtype: dtype,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const meta = r.model || {};
+    const lay = r.layout || {};
+    const scale = r.scaling_sweep || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—')
+        + (r.bio ? ' · Bio-AI' : '')
+        + (r.domain ? (' · ' + String(r.domain)) : '')
+        + (r.regime ? (' · ' + bioRegime(r.regime)) : '')
+        + (r.structure ? ' · 结构' : ''),
+      (r.chip || '—') + ' · ' + bioIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + bioIntText(lay.tp) + ' PP' + bioIntText(lay.pp) + ' EP' + bioIntText(lay.ep)
+        + ' DP' + bioIntText(lay.dp) + ' SP' + bioIntText(lay.sp),
+      'batch ' + bioIntText(r.batch) + ' · L ' + bioIntText(r.seq_len)
+        + (r.length == null ? '' : (' · length ' + bioIntText(r.length)))
+        + ' · TP ' + bioIntText(r.tp)
+        + ' · SP ' + bioIntText(r.sp)
+        + (r.dtype ? (' · ' + String(r.dtype)) : '')
+        + (r.recycles == null ? '' : (' · recycles ' + bioIntText(r.recycles)))
+        + (r.diff_steps == null ? '' : (' · 扩散步 ' + bioIntText(r.diff_steps)))
+        + (r.msa == null ? '' : (' · MSA ' + bioIntText(r.msa)))
+        + (r.samples == null ? '' : (' · samples ' + bioIntText(r.samples))),
+      (r.target_latency_s == null ? '延迟 SLA 不限' : ('延迟 SLA ' + num(r.target_latency_s) + ' s')),
+      '长度网格 ' + bioJoin(r.lengths)
+        + (r.seq_lens ? (' · seq_lens ' + bioJoin(r.seq_lens)) : '')
+        + ' · TP 网格 ' + bioJoin(r.tp_grid)
+        + ' · SP 网格 ' + bioJoin(r.sp_grid)
+        + ' · batch 网格 ' + bioJoin(r.batches),
+      r.compare_models == null ? '未对比模型' : ('对比 ' + bioJoin(r.compare_models)),
+      '模型 params ' + bioIntText(meta.params)
+        + (meta.params_B == null ? '' : (' · ' + num(meta.params_B) + ' B'))
+        + ' · 层 ' + bioIntText(meta.n_layers)
+        + ' · hidden ' + bioIntText(meta.hidden)
+        + (meta.domain ? (' · ' + String(meta.domain)) : '')
+        + (meta.regime ? (' · ' + bioRegime(meta.regime)) : '')
+        + (meta.structure ? ' · 结构' : '')
+        + (meta.act_fmt ? (' · act ' + String(meta.act_fmt)) : '')
+        + (meta.w_fmt ? (' · w ' + String(meta.w_fmt)) : '')
+        + ' · 发布 L ' + bioIntText(meta.native_seq_len)
+        + ' · recycles ' + bioIntText(meta.native_recycles)
+        + ' · 扩散步 ' + bioIntText(meta.native_diff_steps)
+        + ' · MSA ' + bioIntText(meta.native_msa)
+        + ' · samples ' + bioIntText(meta.native_samples)
+        + (meta.max_seq == null ? '' : (' · max_seq ' + bioIntText(meta.max_seq))),
+      '基线总延迟 ' + num(base.total_s) + ' s'
+        + (base.feasible ? ' · 可行' : ' · 不可行')
+        + (base.oom ? ' · OOM' : '')
+        + (base.fits_hbm ? ' · fits_hbm' : ' · HBM 放不下'),
+      '首先碰到 ' + bioWall(sum.first_wall),
+      (r.empirical_scaling_exponent == null && sum.empirical_scaling_exponent == null)
+        ? '无经验缩放指数'
+        : ('经验指数 ' + bioExpText(
+          r.empirical_scaling_exponent != null ? r.empirical_scaling_exponent : sum.empirical_scaling_exponent)),
+      (r.max_fit_seq_len == null && sum.max_fit_seq_len == null)
+        ? 'HBM 最长序列 —'
+        : ('HBM 最长 ' + bioIntText(r.max_fit_seq_len != null ? r.max_fit_seq_len : sum.max_fit_seq_len)),
+      (r.max_sla_seq_len == null && sum.max_sla_seq_len == null)
+        ? '未设 SLA 长度上限'
+        : ('SLA 最长 ' + bioIntText(r.max_sla_seq_len != null ? r.max_sla_seq_len : sum.max_sla_seq_len)),
+      (r.best_tp == null && sum.best_tp == null)
+        ? '最佳 TP —'
+        : ('最佳 TP ' + bioIntText(r.best_tp != null ? r.best_tp : sum.best_tp)),
+      (r.best_sp == null && sum.best_sp == null)
+        ? '最佳 SP —'
+        : ('最佳 SP ' + bioIntText(r.best_sp != null ? r.best_sp : sum.best_sp)),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after workload.seq_len / serving.batch / layout.tp / layout.sp replacement',
+      '评估 ' + bioIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-bio-summary').textContent = bits.join(' · ');
+    put($('ins-bio-recs'), bioRecs(recs));
+    const maxFit = r.max_fit_seq_len != null ? r.max_fit_seq_len : sum.max_fit_seq_len;
+    const maxSla = r.max_sla_seq_len != null ? r.max_sla_seq_len : sum.max_sla_seq_len;
+    const emp = r.empirical_scaling_exponent != null ? r.empirical_scaling_exponent : sum.empirical_scaling_exponent;
+    const bestTp = r.best_tp != null ? r.best_tp : sum.best_tp;
+    const bestSp = r.best_sp != null ? r.best_sp : sum.best_sp;
+    put($('ins-bio-kpis'),
+      kpi('总延迟',
+        num(base.total_s) + ' s',
+        (base.total_ms == null ? '' : (num(base.total_ms) + ' ms · '))
+          + 'batch ' + num(base.batch_ms) + ' ms'
+          + (sum.baseline_total_s == null ? '' : (' · 摘要 ' + num(sum.baseline_total_s) + ' s'))
+          + (r.target_latency_s == null ? '' : (' · SLA ≤ ' + num(r.target_latency_s) + ' s'))
+          + (base.sla_ok === false ? ' · 基线未过 SLA' : ''),
+        base.sla_ok === false ? 'warn' : ''),
+      kpi('计算 / 访存 / 通信',
+        bioPct(base.compute_share_pct) + ' / ' + bioPct(base.memory_share_pct)
+          + ' / ' + bioPct(base.comm_share_pct),
+        '计算 ' + num(base.compute_ms) + ' ms · 访存 ' + num(base.memory_ms) + ' ms'
+          + ' · 通信 ' + num(base.comm_ms) + ' ms'
+          + (base.arithmetic_intensity == null ? ''
+            : (' · 算术强度 ' + num(base.arithmetic_intensity)))
+          + (base.array_util == null ? '' : (' · 阵列利用率 ' + num(base.array_util)))
+          + (base.bound ? (' · ' + String(base.bound)) : '')
+          + (base.bound_kind ? (' · ' + bioKind(base.bound_kind)) : ''),
+        ''),
+      kpi('经验缩放指数',
+        bioExpText(emp),
+        (emp == null ? '长度扫描点不足' : '接近 2 为 O(L^2)，接近 3 为 O(L^3)')
+          + (base.seq_len == null ? '' : (' · 基线 L ' + bioIntText(base.seq_len))),
+        ''),
+      kpi('HBM',
+        num(base.hbm_need_gib) + ' GiB',
+        (base.hbm_cap_gib == null ? '' : ('容量 ' + num(base.hbm_cap_gib) + ' GiB · '))
+          + '利用率 ' + bioPct(base.hbm_util_pct)
+          + (base.fits_hbm ? ' · fits_hbm' : ' · OOM')
+          + (maxFit == null ? '' : (' · 最长 L ' + bioIntText(maxFit))),
+        base.fits_hbm === false ? 'warn' : 'good'),
+      kpi('吞吐',
+        bioThru(base),
+        (base.throughput == null ? '' : ('throughput ' + num(base.throughput)))
+          + (base.seq_per_s == null ? '' : (' · ' + num(base.seq_per_s) + ' seq/s'))
+          + (base.residues_per_s == null ? '' : (' · ' + num(base.residues_per_s) + ' residues/s'))
+          + (base.bp_per_s == null ? '' : (' · ' + num(base.bp_per_s) + ' bp/s'))
+          + (base.windows_per_s == null ? '' : (' · ' + num(base.windows_per_s) + ' windows/s'))
+          + (base.tokens_per_s == null ? '' : (' · ' + num(base.tokens_per_s) + ' tok/s'))
+          + ' · token ' + bioIntText(base.tokens)
+          + (base.unit ? (' · ' + String(base.unit)) : ''),
+        ''),
+      kpi('主导瓶颈',
+        bioWall(sum.first_wall),
+        (maxSla == null ? '未设延迟 SLA' : ('SLA 最长 L ' + bioIntText(maxSla)))
+          + (bestTp == null ? ' · 最佳 TP —' : (' · 最佳 TP ' + bioIntText(bestTp)))
+          + (bestSp == null ? ' · 最佳 SP —' : (' · 最佳 SP ' + bioIntText(bestSp)))
+          + (base.forward_ms == null ? '' : (' · 前向 ' + num(base.forward_ms) + ' ms'))
+          + (base.per_card == null ? '' : (' · 每卡 ' + num(base.per_card)))
+          + (base.tflop_per_request == null ? '' : (' · ' + num(base.tflop_per_request) + ' TFLOP'))
+          + (base.atoms == null ? '' : (' · 原子 ' + bioIntText(base.atoms)))
+          + (base.kmer == null ? '' : (' · ' + bioIntText(base.kmer) + '-mer'))
+          + (base.bp_per_window == null ? '' : (' · ' + bioIntText(base.bp_per_window) + ' bp/窗'))
+          + (base.new_bp_per_window == null ? '' : (' · 新 bp ' + bioIntText(base.new_bp_per_window)))
+          + (base.recycles == null ? '' : (' · recycles ' + bioIntText(base.recycles)))
+          + (base.diff_steps == null ? '' : (' · 扩散步 ' + bioIntText(base.diff_steps)))
+          + (base.msa == null ? '' : (' · MSA ' + bioIntText(base.msa)))
+          + (base.samples == null ? '' : (' · samples ' + bioIntText(base.samples)))
+          + (base.length == null ? '' : (' · length ' + bioIntText(base.length)))
+          + (base.batch == null ? '' : (' · batch ' + bioIntText(base.batch)))
+          + (base.tp == null ? '' : (' · TP ' + bioIntText(base.tp)))
+          + (base.sp == null ? '' : (' · SP ' + bioIntText(base.sp)))
+          + (base.error ? (' · ' + String(base.error)) : ''),
+        sum.first_wall && sum.first_wall !== 'compute' ? 'warn' : ''));
+    const lenRows = r.length_sweep || scale.length;
+    const tpRows = r.tp_sweep || scale.tp;
+    const spRows = r.sp_sweep || scale.sp;
+    const batRows = r.batch_sweep || scale.batch;
+    put($('ins-bio-chart'), bioLenChart(lenRows, r.seq_len, maxFit));
+    put($('ins-bio-tbl'), bioLenTable(lenRows, r.seq_len));
+    put($('ins-bio-tp-tbl'), bioScaleTable(tpRows, 'tp', r.tp, 'TP'));
+    put($('ins-bio-sp-tbl'), bioScaleTable(spRows, 'sp', r.sp, 'DAP / SP'));
+    put($('ins-bio-batch-tbl'), bioScaleTable(batRows, 'batch', r.batch, 'batch'));
+    put($('ins-bio-cmp'), bioCmpTable(r.model_comparison, r.model_id));
+    $('ins-bio-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (base.total_s == null ? '' : (' · 延迟 ' + num(base.total_s) + ' s'))
+      + (emp == null ? '' : (' · 指数 ' + num(emp)))
+      + (maxFit == null ? '' : (' · HBM 最长 ' + bioIntText(maxFit)))
+      + staleTag(v0);
+    $('ins-bio-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-bio-status').textContent = '错误：' + bioErrText(raw);
+    $('ins-bio-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -10666,6 +11369,7 @@ function paintPanel() {
   syncOmniInputs();
   syncGenInputs();
   syncChipInputs();
+  syncBioInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -10972,6 +11676,7 @@ async function init() {
   syncOmniInputs();
   syncGenInputs();
   syncChipInputs();
+  syncBioInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -11067,6 +11772,15 @@ async function init() {
   $('ins-chip-fleet').addEventListener('change', () => { $('ins-chip-fleet').dataset.touched = '1'; });
   $('ins-chip-ttft').addEventListener('input', () => { $('ins-chip-ttft').dataset.touched = '1'; });
   $('ins-chip-tpot').addEventListener('input', () => { $('ins-chip-tpot').dataset.touched = '1'; });
+  $('ins-bio-run').addEventListener('click', runInsightBio);   // 0.578
+  $('ins-bio-switch').addEventListener('click', bioSwitchDefault);
+  $('ins-bio-lengths').addEventListener('input', () => { $('ins-bio-lengths').dataset.touched = '1'; });
+  $('ins-bio-tp').addEventListener('input', () => { $('ins-bio-tp').dataset.touched = '1'; });
+  $('ins-bio-sp').addEventListener('input', () => { $('ins-bio-sp').dataset.touched = '1'; });
+  $('ins-bio-batches').addEventListener('input', () => { $('ins-bio-batches').dataset.touched = '1'; });
+  $('ins-bio-sla').addEventListener('input', () => { $('ins-bio-sla').dataset.touched = '1'; });
+  $('ins-bio-compare').addEventListener('change', () => { $('ins-bio-compare').dataset.touched = '1'; });
+  $('ins-bio-models').addEventListener('input', () => { $('ins-bio-models').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

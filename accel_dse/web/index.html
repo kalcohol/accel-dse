@@ -987,6 +987,34 @@
     <div class="scroll"><table class="tbl tight" id="ins-chip-pareto-lc"></table></div>
     <p class="small muted">相对对照芯片</p>
     <div class="scroll"><table class="tbl tight" id="ins-chip-ref"></table></div>
+    <h4 title="0.578: Bio-AI Protein Folding &amp; Genomics Sequence-Length Scaling. Current-scenario total latency, compute / memory / communication split, empirical length-scaling exponent, HBM footprint, fits_hbm, max HBM-fitting sequence length, throughput and bottleneck, plus length / TP / DAP / batch sweeps and optional protein / genomics comparison. Every latency, throughput, HBM byte count, fits_hbm flag and scaling exponent is a real evaluate() after replacing workload.seq_len, serving.batch, layout.tp or layout.sp.">生物科学（蛋白质折叠与基因组）序列长度缩放</h4>
+    <div class="note small" id="ins-bio-notice"></div>
+    <div class="row">
+      <label title="序列长度扫描点，逗号分隔。留空则蛋白质用 128、256、384、512、768、1024，基因组用 2048、4096、8192、16384、32768，并加入场景序列长度。须为 1 到 65536 的整数。">序列长度<input type="text" id="ins-bio-lengths" value="128, 256, 384, 512, 768, 1024" style="width:22em"></label>
+      <label title="TP 扫描点，逗号分隔。留空则用 1、2、4、8，并加入场景 TP。结构模型 pair stack 要求 TP = 1。须为 1 到 64 的整数。">TP 网格<input type="text" id="ins-bio-tp" value="1, 2, 4, 8" style="width:10em"></label>
+      <label title="DAP / SP 扫描点，逗号分隔。留空则用 1、2、4、8，并加入场景 SP。结构模型多卡走 DAP。须为 1 到 64 的整数。">DAP / SP 网格<input type="text" id="ins-bio-sp" value="1, 2, 4, 8" style="width:10em"></label>
+      <label title="batch 扫描点，逗号分隔。留空则用 1、2、4、8，并加入场景 batch。须为正整数。">batch 网格<input type="text" id="ins-bio-batches" value="1, 2, 4, 8" style="width:10em"></label>
+      <label title="可选折叠 / 窗口延迟 SLA，单位秒。留空则不设上限。须为正有限数。">延迟 SLA s<input type="number" id="ins-bio-sla" min="0" step="0.1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="蛋白质 / 基因组对比。不对比只扫当前模型；默认对比 alphafold2、boltz-1、protenix、esmfold、esm2-3b 与 carbon-a-1.2b；自定义则填写模型 id。">模型对比<select id="ins-bio-compare"><option value="" selected>不对比</option><option value="default">蛋白质 / 基因组（默认）</option><option value="custom">自定义模型</option></select></label>
+      <label title="自定义对比模型 id，逗号分隔，1 到 16 个。仅在模型对比选「自定义模型」时提交。">对比模型<input type="text" id="ins-bio-models" value="" placeholder="alphafold2, boltz-1, carbon-a-1.2b" style="width:28em"></label>
+      <button class="btn" id="ins-bio-run">运行生物科学序列长度缩放</button>
+      <button class="btn" id="ins-bio-switch">切换到 boltz-1</button>
+      <span class="small muted" id="ins-bio-status"></span>
+    </div>
+    <div class="kpis" id="ins-bio-kpis"></div>
+    <div class="note small" id="ins-bio-summary"></div>
+    <div class="note small" id="ins-bio-recs"></div>
+    <p class="small muted">序列长度扫描</p>
+    <div class="chart" id="ins-bio-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-bio-tbl"></table></div>
+    <p class="small muted">TP 扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-bio-tp-tbl"></table></div>
+    <p class="small muted">DAP / SP 扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-bio-sp-tbl"></table></div>
+    <p class="small muted">batch 扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-bio-batch-tbl"></table></div>
+    <p class="small muted">蛋白质 / 基因组对比</p>
+    <div class="scroll"><table class="tbl tight" id="ins-bio-cmp"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
