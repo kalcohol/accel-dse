@@ -6,6 +6,21 @@
 
 
 
+## [0.563.0] — 2026-12-19
+
+### 长上下文与注意力架构扩展洞察
+
+新增 `accel_dse/core/context_insight.py`。`compute_context_insight` 的每个上下文点、交叉点和 HBM 上限都来自真实 `evaluate()`：替换 `serving.prompt` 与 `serving.ctx` 后分别跑 prefill 与 decode。注意力时间取 prefill 最重 stage 的 `StageTime.t_arr_attn + t_vec_attn`，FFN/GEMM 时间取同一 stage 的 `t_array - t_arr_attn`。KV 字节取 decode 的 `MemPlan.kv_total`，KV / 权重流量取 `StageResult.dram`。交叉点与容量上限是这些引擎谓词的二分，不拟合，也不另写注意力或 KV 公式。
+
+- `baseline` 记录当前场景的 TTFT、TPOT、tok/s、注意力 / GEMM 份额、KV GiB、HBM 占用和引擎 bound。
+- `context_sweep` 默认扫 prompt 2048、4096、8192、16384、32768、65536、131072、262144，并始终加入基线 prompt。每个点给出 prefill TTFT、tok/s、注意力份额、FFN/GEMM 份额、`attn_dominant`、decode TPOT、tok/s、每 token KV 字节、总 KV GiB、KV 流量份额、`fits_hbm`、HBM 利用率和瓶颈区间。
+- `crossovers` 给出注意力时间超过 GEMM 的 `attn_crossover_tokens`、decode KV 流量超过权重读取的 `kv_crossover_tokens`、当前 batch 的 `max_fit_context_tokens`、最长扫描上下文上的最大可行 batch，以及可选 TTFT/TPOT SLA 下的 `max_sla_context_tokens`。
+- 可选 `compare_models`（或 `compare=true` 时的默认 `qwen3-8b` / `deepseek-v3` / `qwen3-next-80b-a3b`）在同一芯片和同一网格上比较 GQA、MLA 与混合线性注意力。
+- `summary` / `summary_zh` / `recommendations` 指出二次注意力、KV 带宽或 HBM 容量哪一面先成为墙，以及 KV 量化、context parallel、MLA / 线性注意力或更大 HBM 哪一项杠杆更高。
+- `POST /api/insight_context` 与 CLI `insight-context`。未知模型 / 芯片、非正 batch / prompt / gen_len / 上下文长度 / SLA 返回 HTTP 400，而不是 500。省略模型时用目录模型 `qwen3-8b`。静态构建把该接口放进慢车道，挨着 `/api/insight_power_tco`。已有 `/api/eval`、`/api/insight_power_tco`、`/api/insight_sram` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 37。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.562.0] — 2026-12-19
 
 ### MiniMax-M3 与 LongCat-Flash-Omni 审计：Omni BF16 与 Lite 两行入账 Phase C
