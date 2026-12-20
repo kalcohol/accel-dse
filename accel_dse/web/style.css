@@ -583,3 +583,14 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-rf-pre-st td .badge, #ins-rf-pre-op td .badge,
 #ins-rf-dec-st td .badge, #ins-rf-dec-op td .badge { margin: 0 4px 2px 0; }
 
+/* 0.582: batching, concurrency scaling and continuous-batching goodput */
+#ins-bt-kpis { margin: 8px 0; }
+#ins-bt-kpis .badge { margin-right: 4px; }
+#ins-bt-recs { margin: 8px 0; }
+#ins-bt-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-bt-notice { margin: 8px 0; }
+#ins-bt-curve tr.knee td, #ins-bt-curve tr.good td, #ins-bt-chunk tr.rec td { background: rgba(61, 156, 240, .10); }
+#ins-bt-curve tr.oom td, #ins-bt-chunk tr.oom td { color: var(--danger); }
+#ins-bt-curve tr.sla td, #ins-bt-chunk tr.sla td { color: var(--warn); }
+#ins-bt-curve td .badge, #ins-bt-chunk td .badge { margin: 0 4px 2px 0; }
+

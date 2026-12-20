@@ -1044,6 +1044,24 @@
     <div class="scroll"><table class="tbl tight" id="ins-rf-dec-st"></table></div>
     <p class="small muted">Decode 算子 Roofline</p>
     <div class="scroll"><table class="tbl tight" id="ins-rf-dec-op"></table></div>
+    <h4 title="0.582: Batching, Concurrency Scaling &amp; Continuous Batching Goodput. Current-scenario B_max, HBM OOM ceiling and driver, knee batch, SLA goodput, peak throughput and recommended chunk size, plus the batch-size scaling curve and chunked-prefill ITL trade-off. Every TTFT, TPOT, token rate, HBM byte count, fits_hbm flag and goodput is a real evaluate() after replacing serving.batch, serving.prompt, serving.ctx or serving.phase.">批处理并发扩展与 Continuous Batching Goodput</h4>
+    <div class="note small" id="ins-bt-notice"></div>
+    <div class="row">
+      <label title="batch 扫描点，逗号分隔。留空则用 1、2、4、8、16、32、64、128、256。须为 1 到 32 个正整数。">batch 网格<input type="text" id="ins-bt-batches" value="1, 2, 4, 8, 16, 32, 64, 128, 256" style="width:22em"></label>
+      <label title="TTFT SLA 上限，单位 ms。留空则用 2000。须为正有限数。">TTFT SLA ms<input type="number" id="ins-bt-ttft" min="0" step="1" value="2000" style="width:7em"></label>
+      <label title="TPOT SLA 上限，单位 ms。留空则用 50。须为正有限数。">TPOT SLA ms<input type="number" id="ins-bt-tpot" min="0" step="1" value="50" style="width:7em"></label>
+      <label title="chunked-prefill 扫描点，逗号分隔。留空则用 512、1024、2048、4096，且不超过 prompt。须为 1 到 32 个正整数。">chunk 网格<input type="text" id="ins-bt-chunks" value="512, 1024, 2048, 4096" style="width:16em"></label>
+      <button class="btn" id="ins-bt-run">运行批处理并发扩展</button>
+      <button class="btn" id="ins-bt-switch">切换到 qwen3-32b</button>
+      <span class="small muted" id="ins-bt-status"></span>
+    </div>
+    <div class="kpis" id="ins-bt-kpis"></div>
+    <div class="note small" id="ins-bt-summary"></div>
+    <div class="note small" id="ins-bt-recs"></div>
+    <p class="small muted">Batch-Size 缩放曲线</p>
+    <div class="scroll"><table class="tbl tight" id="ins-bt-curve"></table></div>
+    <p class="small muted">Chunked Prefill 权衡</p>
+    <div class="scroll"><table class="tbl tight" id="ins-bt-chunk"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
