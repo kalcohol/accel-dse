@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -592,6 +592,7 @@ function cardsNote() {
   syncMoeInputs();
   syncOmniInputs();
   syncGenInputs();
+  syncChipInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -750,7 +751,8 @@ function invalidate() {
   // 0.569: + the MoE expert-parallel / All-to-All panel (channel insight_moe is the req() cancel key)
   // 0.572: + the multimodal vision / audio tower panel (channel insight_omni is the req() cancel key)
   // 0.574: + the diffusion / DiT generation panel (channel insight_gen is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.576: + the cross-chip fleet / Pareto panel (channel insight_chip is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -9650,6 +9652,455 @@ async function runInsightGen() {
   }
 }
 
+/* 0.576: Cross-chip fleet benchmark and Pareto frontier (/api/insight_chip, core/chip_insight.py).
+   Text goes through h() / textContent. The insight_chip channel aborts the previous run. */
+const CH_SERVING_MAX = 16777216;
+const CH_TP_MAX = 64;
+const CH_LAT_MAX = 1e7;
+const CH_TPOT_MAX = 1e9;
+const CH_DEFAULT_MODEL = 'qwen3-32b';
+function chIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function chList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function chJoin(xs) {
+  const list = chList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function chPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function chNum(v, unit) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return unit ? (num(v) + ' ' + unit) : num(v);
+}
+function chBottleneck(kind) {
+  const key = String(kind || '');
+  if (key === 'compute') return '计算';
+  if (key === 'HBM-BW') return 'HBM 带宽';
+  if (key === 'comm') return '通信';
+  if (key === 'OOM') return 'OOM';
+  return key || '—';
+}
+function chSla(flag) {
+  if (flag === true) return 'SLA 通过';
+  if (flag === false) return 'SLA 未过';
+  return '未设 SLA';
+}
+function chIsLlm(m) {
+  if (!m) return false;
+  const d = String(m.domain || '');
+  if (d !== 'llm' && d !== 'vlm') return false;
+  if (m.kv_cache === false) return false;
+  return true;
+}
+function chErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0 || s.indexOf('chip insight needs') >= 0
+      || s.indexOf('domain') >= 0) {
+    return '芯片洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型，不要使用 gen / ASR / TTS / 蛋白质模型。';
+  }
+  if (s.indexOf('unknown chip') >= 0 || s.indexOf('chips') >= 0 || s.indexOf('fleet') >= 0
+      || s.indexOf('reference_chip') >= 0) {
+    return '芯片或舰队范围不合法。精选舰队用 default，全部舰队用 all；对照芯片须是已知芯片 id。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请提高 TP，降低 batch / 上下文，或换更大 HBM。';
+  }
+  if (s.indexOf('ttft_sla_s') >= 0 || s.indexOf('max_ttft_ms') >= 0) {
+    return 'TTFT SLA 须为正有限数。';
+  }
+  if (s.indexOf('tpot_sla_ms') >= 0 || s.indexOf('max_tpot_ms') >= 0) {
+    return 'TPOT SLA 须为正有限数。';
+  }
+  if (s.indexOf('tp') >= 0) {
+    return 'TP 须为 auto 或 1 到 64 的整数。';
+  }
+  if (s.indexOf('dtype') >= 0) {
+    return 'dtype 须为 bf16、fp16、fp8、int8、int4、nvfp4 或 mxfp4。';
+  }
+  if (s.indexOf('batch_size') >= 0 || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('prompt_len') >= 0 || s.indexOf('prompt') >= 0) {
+    return 'prompt 须为正整数。';
+  }
+  if (s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return '输出长度须为正整数。';
+  }
+  return s;
+}
+function chReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function chReadTp(modeEl, tpEl) {
+  const mode = modeEl ? String(modeEl.value || 'auto') : 'auto';
+  if (mode !== 'fixed') return 'auto';
+  if (!tpEl) return undefined;
+  const raw = String(tpEl.value == null ? '' : tpEl.value).trim();
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > CH_TP_MAX) return undefined;
+  return n;
+}
+function chNoticeText(m) {
+  if (chIsLlm(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  const dom = (m && m.domain) ? String(m.domain) : '非自回归';
+  return name + ' 是 ' + dom + ' 模型，不是自回归 LLM / VLM。芯片洞察需要带 KV cache 的 LLM / VLM。可一键切换到默认模型 '
+    + CH_DEFAULT_MODEL + '，或手动选择其他自回归模型后再运行。';
+}
+function syncChipInputs() {
+  const notice = $('ins-chip-notice');
+  const sw = $('ins-chip-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = chNoticeText(m);
+  if (sw) sw.hidden = chIsLlm(m);
+  const tpEl = $('ins-chip-tp');
+  if (tpEl && !tpEl.dataset.touched) {
+    let n = 1;
+    if (S.sc && S.sc.layout && Number.isInteger(S.sc.layout.tp) && S.sc.layout.tp >= 1
+        && S.sc.layout.tp <= CH_TP_MAX) {
+      n = S.sc.layout.tp;
+    }
+    tpEl.value = String(n);
+  }
+}
+function chSwitchDefault() {
+  if (!S.byId || !S.byId[CH_DEFAULT_MODEL]) {
+    $('ins-chip-status').textContent = '错误：目录中没有默认模型 ' + CH_DEFAULT_MODEL;
+    $('ins-chip-status').dataset.done = '1';
+    return;
+  }
+  setModel(CH_DEFAULT_MODEL);
+  syncChipInputs();
+  $('ins-chip-status').textContent = '已切换到 ' + CH_DEFAULT_MODEL + '，可运行跨芯片集群基准';
+  $('ins-chip-status').dataset.done = '1';
+}
+function chRowByChip(rows, name) {
+  const list = chList(rows);
+  if (!name) return null;
+  for (const row of list) {
+    if (row && row.chip === name) return row;
+  }
+  return null;
+}
+function chOnFront(name, front) {
+  return chList(front).indexOf(name) >= 0;
+}
+function chFleetClass(row, paretoLt, paretoLc, refName) {
+  const bits = [];
+  if (!row) return null;
+  if (row.feasible === false || row.oom || row.fits_hbm === false) bits.push('oom');
+  if (row.meets_sla === false) bits.push('sla');
+  if (chOnFront(row.chip, paretoLt) || chOnFront(row.chip, paretoLc)) bits.push('pareto');
+  if (refName && row.chip === refName) bits.push('home');
+  return bits.join(' ') || null;
+}
+function chFleetMarks(row, paretoLt, paretoLc, refName) {
+  const marks = [];
+  if (!row) return marks;
+  if (row.vendor) marks.push(String(row.vendor));
+  if (row.tp_used != null) marks.push('TP ' + chIntText(row.tp_used));
+  if (row.n_chips != null) marks.push(chIntText(row.n_chips) + ' 芯片');
+  if (row.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (row.oom) marks.push('OOM');
+  if (row.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (row.hbm_used_gib != null) marks.push('HBM 占用 ' + num(row.hbm_used_gib) + ' GiB');
+  if (row.hbm_need_gib != null) marks.push('HBM 需求 ' + num(row.hbm_need_gib) + ' GiB');
+  if (row.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(row.hbm_cap_gib) + ' GiB');
+  if (row.hbm_util_pct != null) marks.push('HBM ' + chPct(row.hbm_util_pct));
+  if (row.ttft_s != null) marks.push('TTFT ' + num(row.ttft_s) + ' s');
+  if (row.ttft_ms != null) marks.push('TTFT ' + num(row.ttft_ms) + ' ms');
+  if (row.tpot_ms != null) marks.push('TPOT ' + num(row.tpot_ms) + ' ms');
+  if (row.tok_per_s_total != null) marks.push('总吞吐 ' + num(row.tok_per_s_total));
+  if (row.tok_per_s_per_chip != null) marks.push(num(row.tok_per_s_per_chip) + ' tok/s/chip');
+  if (row.tdp_w != null) marks.push('TDP ' + num(row.tdp_w) + ' W');
+  if (row.tdp_w_fleet != null) marks.push('舰队 TDP ' + num(row.tdp_w_fleet) + ' W');
+  if (row.avg_W != null) marks.push('平均 ' + num(row.avg_W) + ' W');
+  if (row.tok_per_s_per_watt != null) marks.push(num(row.tok_per_s_per_watt) + ' tok/s/W');
+  if (row.cost_per_m_tok_usd != null) marks.push('$' + num(row.cost_per_m_tok_usd) + '/M-tok');
+  marks.push(chSla(row.meets_sla));
+  if (row.decode_bound) marks.push('decode ' + String(row.decode_bound));
+  if (row.prefill_bound) marks.push('prefill ' + String(row.prefill_bound));
+  if (row.dominant_bottleneck) marks.push(chBottleneck(row.dominant_bottleneck));
+  if (row.peak_bf16_tflops != null) marks.push(num(row.peak_bf16_tflops) + ' TFLOPS');
+  if (row.tdp_src) marks.push(String(row.tdp_src));
+  if (row.hbm_src) marks.push(String(row.hbm_src));
+  if (chOnFront(row.chip, paretoLt)) marks.push('Pareto 延迟/吞吐');
+  if (chOnFront(row.chip, paretoLc)) marks.push('Pareto 延迟/成本');
+  if (refName && row.chip === refName) marks.push('对照芯片');
+  if (row.error) marks.push(String(row.error));
+  const warns = chList(row.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function chFleetTable(rows, paretoLt, paretoLc, refName) {
+  const list = chList(rows);
+  const head = ['芯片', '厂商', 'TP', 'HBM', 'TTFT', 'TPOT', 'tok/s/chip', 'tok/s/W', '$/M-tok', '瓶颈', 'SLA', 'Pareto', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 12 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 13 }, '无舰队基准')))];
+  }
+  const body = list.map((row) => h('tr', { class: chFleetClass(row, paretoLt, paretoLc, refName) },
+    h('td', { class: 'l' }, row.chip || '—'),
+    h('td', {}, row.vendor || '—'),
+    h('td', {}, chIntText(row.tp_used)),
+    h('td', {}, chPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', {}, chNum(row.ttft_s, 's')),
+    h('td', {}, chNum(row.tpot_ms, 'ms')),
+    h('td', {}, chNum(row.tok_per_s_per_chip)),
+    h('td', {}, chNum(row.tok_per_s_per_watt)),
+    h('td', {}, row.cost_per_m_tok_usd == null ? '—' : ('$' + num(row.cost_per_m_tok_usd))),
+    h('td', {}, chBottleneck(row.dominant_bottleneck)),
+    h('td', {}, h('span', { class: 'badge' }, chSla(row.meets_sla))),
+    h('td', { class: 'l' },
+      (chOnFront(row.chip, paretoLt) ? [h('span', { class: 'badge' }, 'Pareto 延迟/吞吐')] : [])
+        .concat(chOnFront(row.chip, paretoLc) ? [h('span', { class: 'badge' }, 'Pareto 延迟/成本')] : [])
+        .concat((!chOnFront(row.chip, paretoLt) && !chOnFront(row.chip, paretoLc))
+          ? [h('span', { class: 'badge' }, '—')] : [])),
+    h('td', { class: 'l' }, chFleetMarks(row, paretoLt, paretoLc, refName)
+      .map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 12 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function chParetoTable(rows, front, kind) {
+  const names = chList(front);
+  const list = names.map((name) => chRowByChip(rows, name)).filter(Boolean);
+  const empty = kind === 'cost' ? '无延迟-成本 Pareto 前沿' : '无延迟-吞吐 Pareto 前沿';
+  const head = ['芯片', '厂商', 'TP', 'TPOT', 'tok/s/chip', 'tok/s/W', '$/M-tok', 'HBM', '瓶颈', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 9 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 10 }, empty)))];
+  }
+  const body = list.map((row) => h('tr', { class: 'pareto' },
+    h('td', { class: 'l' }, row.chip || '—'),
+    h('td', {}, row.vendor || '—'),
+    h('td', {}, chIntText(row.tp_used)),
+    h('td', {}, chNum(row.tpot_ms, 'ms')),
+    h('td', {}, chNum(row.tok_per_s_per_chip)),
+    h('td', {}, chNum(row.tok_per_s_per_watt)),
+    h('td', {}, row.cost_per_m_tok_usd == null ? '—' : ('$' + num(row.cost_per_m_tok_usd))),
+    h('td', {}, chPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', {}, chBottleneck(row.dominant_bottleneck)),
+    h('td', { class: 'l' }, [
+      h('span', { class: 'badge' }, kind === 'cost' ? 'Pareto 延迟/成本' : 'Pareto 延迟/吞吐'),
+      h('span', { class: 'badge' }, chSla(row.meets_sla)),
+    ])));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 9 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function chRefClass(cmp, refName) {
+  const bits = [];
+  if (refName && cmp.chip === refName) bits.push('home');
+  return bits.join(' ') || null;
+}
+function chRefMarks(cmp) {
+  const marks = [];
+  if (!cmp) return marks;
+  if (cmp.tpot_speedup != null) marks.push('TPOT 加速 ' + num(cmp.tpot_speedup) + 'x');
+  if (cmp.throughput_ratio != null) marks.push('吞吐比 ' + num(cmp.throughput_ratio));
+  if (cmp.tp_ratio != null) marks.push('TP 比 ' + num(cmp.tp_ratio));
+  if (cmp.energy_ratio != null) marks.push('能效比 ' + num(cmp.energy_ratio));
+  if (cmp.cost_ratio != null) marks.push('成本比 ' + num(cmp.cost_ratio));
+  return marks;
+}
+function chRefTable(ref, rows) {
+  const name = ref && ref.chip ? ref.chip : null;
+  const list = chList(ref && ref.comparisons);
+  const head = ['芯片', 'TPOT 加速', '吞吐比', 'TP 比', '能效比', '成本比', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '无对照芯片比较')))];
+  }
+  const body = list.map((cmp) => {
+    const row = chRowByChip(rows, cmp.chip);
+    return h('tr', { class: chRefClass(cmp, name) },
+      h('td', { class: 'l' }, cmp.chip || '—'),
+      h('td', {}, cmp.tpot_speedup == null ? '—' : (num(cmp.tpot_speedup) + 'x')),
+      h('td', {}, chNum(cmp.throughput_ratio)),
+      h('td', {}, chNum(cmp.tp_ratio)),
+      h('td', {}, chNum(cmp.energy_ratio)),
+      h('td', {}, chNum(cmp.cost_ratio)),
+      h('td', { class: 'l' }, chRefMarks(cmp)
+        .concat(row && row.fits_hbm === false ? ['HBM 放不下'] : [])
+        .map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function chRecs(rows) {
+  const list = chList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.chip ? (' · ' + String(rec.chip)) : '')
+      + (chList(rec.chips).length ? (' · ' + chJoin(rec.chips)) : ''))));
+}
+async function runInsightChip() {
+  const v0 = S.ver;
+  const modeEl = $('ins-chip-tp-mode');
+  const tpEl = $('ins-chip-tp');
+  const fleetEl = $('ins-chip-fleet');
+  const ttftEl = $('ins-chip-ttft');
+  const tpotEl = $('ins-chip-tpot');
+  const m = model();
+  syncChipInputs();
+  if (!chIsLlm(m)) {
+    $('ins-chip-status').textContent = '错误：' + chNoticeText(m);
+    $('ins-chip-status').dataset.done = '1';
+    return;
+  }
+  const tp = chReadTp(modeEl, tpEl);
+  const fleet = fleetEl ? String(fleetEl.value || 'default') : 'default';
+  const ttft = chReadOptFloat(ttftEl, 0, CH_LAT_MAX);
+  const tpot = chReadOptFloat(tpotEl, 0, CH_TPOT_MAX);
+  if (tp === undefined || (fleet !== 'default' && fleet !== 'all')
+      || ttft === undefined || tpot === undefined) {
+    $('ins-chip-status').textContent = '错误：TP、舰队范围和 SLA 须合法';
+    $('ins-chip-status').dataset.done = '1';
+    return;
+  }
+  const sv = (S.sc && S.sc.serving) ? S.sc.serving : {};
+  const batch = Number.isInteger(sv.batch) && sv.batch >= 1 && sv.batch <= CH_SERVING_MAX ? sv.batch : null;
+  const prompt = Number.isInteger(sv.prompt) && sv.prompt >= 1 ? sv.prompt
+    : (Number.isInteger(sv.ctx) && sv.ctx >= 1 ? sv.ctx : null);
+  const gen = Number.isInteger(sv.out_len) && sv.out_len >= 1 && sv.out_len <= CH_SERVING_MAX ? sv.out_len : null;
+  const dtype = S.wiW ? String(S.wiW) : null;
+  const refChip = S.preset ? String(S.preset) : null;
+  $('ins-chip-status').textContent = '计算中（跨芯片集群基准与 Pareto 前沿选型）…';
+  delete $('ins-chip-status').dataset.done;
+  try {
+    const r = await track(req('insight_chip', '/api/insight_chip', body({
+      fleet: fleet, tp: tp, dtype: dtype, batch: batch, prompt_len: prompt, gen_len: gen,
+      ttft_sla_s: ttft, tpot_sla_ms: tpot, reference_chip: refChip,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const rows = r.results || r.fleet_results || [];
+    const paretoLt = r.pareto_latency_vs_throughput || sum.pareto_latency_vs_throughput || [];
+    const paretoLc = r.pareto_latency_vs_cost || sum.pareto_latency_vs_cost || [];
+    const ref = r.reference_chip || {};
+    const fastest = r.fastest_tpot_chip || sum.fastest_tpot_chip;
+    const thru = r.highest_throughput_per_chip || sum.highest_throughput_per_chip;
+    const energy = r.most_energy_efficient_chip || sum.most_energy_efficient_chip;
+    const cost = r.lowest_cost_chip || sum.lowest_cost_chip;
+    const slaChip = r.best_sla_chip || sum.best_sla_chip;
+    const fastRow = chRowByChip(rows, fastest);
+    const thruRow = chRowByChip(rows, thru);
+    const energyRow = chRowByChip(rows, energy);
+    const costRow = chRowByChip(rows, cost);
+    const slaRow = chRowByChip(rows, slaChip);
+    const refRow = chRowByChip(rows, ref.chip) || ref.point || null;
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.fleet ? ' · 舰队' : ''),
+      (r.chip || '—') + ' · ' + chIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      'batch ' + chIntText(r.batch) + ' · prompt ' + chIntText(r.prompt_len)
+        + ' · gen ' + chIntText(r.gen_len)
+        + (r.output_len == null ? '' : (' · output_len ' + chIntText(r.output_len)))
+        + (r.out_len == null ? '' : (' · out_len ' + chIntText(r.out_len)))
+        + ' · ctx ' + chIntText(r.ctx)
+        + (r.dtype ? (' · ' + String(r.dtype)) : ''),
+      'TP ' + String(r.tp == null ? 'auto' : r.tp)
+        + ' · 舰队 ' + String(r.fleet_mode || 'default')
+        + ' · ' + chJoin(r.chips),
+      (r.ttft_sla_s == null ? 'TTFT SLA 不限' : ('TTFT SLA ' + num(r.ttft_sla_s) + ' s'))
+        + ' · ' + (r.tpot_sla_ms == null ? 'TPOT SLA 不限' : ('TPOT SLA ' + num(r.tpot_sla_ms) + ' ms')),
+      'HBM 放得下 ' + chIntText(sum.feasible_chips) + ' / ' + chIntText(sum.fleet_chips),
+      '最低 TPOT ' + (fastest || '—')
+        + ' · 最高吞吐 ' + (thru || '—')
+        + ' · 最高能效 ' + (energy || '—')
+        + ' · 最低成本 ' + (cost || '—')
+        + ' · 最佳 SLA ' + (slaChip || '—'),
+      'Pareto 延迟/吞吐 ' + chJoin(paretoLt) + ' · Pareto 延迟/成本 ' + chJoin(paretoLc),
+      ref.chip ? ('对照芯片 ' + ref.chip) : '无对照芯片',
+      r.catalog_chips && r.catalog_chips.length ? ('芯片目录 ' + r.catalog_chips.length) : '',
+      r.chips_available && r.chips_available.length ? ('可用芯片 ' + r.chips_available.length) : '',
+      r.basis || 'evaluate() after chip / mem_id / link / mapping / layout.tp replacement',
+      '评估 ' + chIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-chip-summary').textContent = bits.join(' · ');
+    put($('ins-chip-recs'), chRecs(recs));
+    put($('ins-chip-kpis'),
+      kpi('最低 TPOT',
+        fastest || '—',
+        (fastRow && fastRow.tpot_ms != null ? (num(fastRow.tpot_ms) + ' ms') : '—')
+          + (fastRow && fastRow.vendor ? (' · ' + String(fastRow.vendor)) : '')
+          + (fastRow && fastRow.tp_used != null ? (' · TP ' + chIntText(fastRow.tp_used)) : ''),
+        ''),
+      kpi('最高吞吐 / 芯片',
+        thru || '—',
+        (thruRow && thruRow.tok_per_s_per_chip != null
+          ? (num(thruRow.tok_per_s_per_chip) + ' tok/s/chip') : '—')
+          + (thruRow && thruRow.tok_per_s_total != null
+            ? (' · 总 ' + num(thruRow.tok_per_s_total)) : ''),
+        ''),
+      kpi('最高能效',
+        energy || '—',
+        (energyRow && energyRow.tok_per_s_per_watt != null
+          ? (num(energyRow.tok_per_s_per_watt) + ' tok/s/W') : '—')
+          + (energyRow && energyRow.tdp_w != null ? (' · TDP ' + num(energyRow.tdp_w) + ' W') : ''),
+        ''),
+      kpi('最低成本',
+        cost || '—',
+        (costRow && costRow.cost_per_m_tok_usd != null
+          ? ('$' + num(costRow.cost_per_m_tok_usd) + '/M-tok') : '无公开 TDP / 成本'),
+        cost ? '' : 'warn'),
+      kpi('最佳 SLA',
+        slaChip || '—',
+        (r.ttft_sla_s == null && r.tpot_sla_ms == null)
+          ? '未设 TTFT / TPOT SLA'
+          : ((slaRow && slaRow.tpot_ms != null ? (num(slaRow.tpot_ms) + ' ms') : '无芯片同时满足 SLA 与 HBM')
+            + (slaRow ? (' · ' + chSla(slaRow.meets_sla)) : '')),
+        slaChip ? 'good' : ((r.ttft_sla_s != null || r.tpot_sla_ms != null) ? 'warn' : '')),
+      kpi('对照芯片',
+        ref.chip || '—',
+        (refRow && refRow.tpot_ms != null ? ('TPOT ' + num(refRow.tpot_ms) + ' ms') : '—')
+          + (refRow && refRow.tok_per_s_per_chip != null
+            ? (' · ' + num(refRow.tok_per_s_per_chip) + ' tok/s/chip') : '')
+          + (refRow && refRow.tok_per_s_per_watt != null
+            ? (' · ' + num(refRow.tok_per_s_per_watt) + ' tok/s/W') : '')
+          + (refRow && refRow.cost_per_m_tok_usd != null
+            ? (' · $' + num(refRow.cost_per_m_tok_usd) + '/M-tok') : '')
+          + (ref.comparisons ? (' · 比较 ' + chList(ref.comparisons).length + ' 颗') : ''),
+        ''));
+    put($('ins-chip-tbl'), chFleetTable(rows, paretoLt, paretoLc, ref.chip));
+    put($('ins-chip-pareto-lt'), chParetoTable(rows, paretoLt, 'throughput'));
+    put($('ins-chip-pareto-lc'), chParetoTable(rows, paretoLc, 'cost'));
+    put($('ins-chip-ref'), chRefTable(ref, rows));
+    $('ins-chip-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (fastest ? (' · 最低 TPOT ' + fastest) : '')
+      + (thru ? (' · 最高吞吐 ' + thru) : '')
+      + staleTag(v0);
+    $('ins-chip-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-chip-status').textContent = '错误：' + chErrText(raw);
+    $('ins-chip-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -10214,6 +10665,7 @@ function paintPanel() {
   syncMoeInputs();
   syncOmniInputs();
   syncGenInputs();
+  syncChipInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -10519,6 +10971,7 @@ async function init() {
   syncMoeInputs();
   syncOmniInputs();
   syncGenInputs();
+  syncChipInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -10607,6 +11060,13 @@ async function init() {
   $('ins-gen-sla').addEventListener('input', () => { $('ins-gen-sla').dataset.touched = '1'; });
   $('ins-gen-compare').addEventListener('change', () => { $('ins-gen-compare').dataset.touched = '1'; });
   $('ins-gen-models').addEventListener('input', () => { $('ins-gen-models').dataset.touched = '1'; });
+  $('ins-chip-run').addEventListener('click', runInsightChip);   // 0.576
+  $('ins-chip-switch').addEventListener('click', chSwitchDefault);
+  $('ins-chip-tp-mode').addEventListener('change', () => { $('ins-chip-tp-mode').dataset.touched = '1'; });
+  $('ins-chip-tp').addEventListener('input', () => { $('ins-chip-tp').dataset.touched = '1'; });
+  $('ins-chip-fleet').addEventListener('change', () => { $('ins-chip-fleet').dataset.touched = '1'; });
+  $('ins-chip-ttft').addEventListener('input', () => { $('ins-chip-ttft').dataset.touched = '1'; });
+  $('ins-chip-tpot').addEventListener('input', () => { $('ins-chip-tpot').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

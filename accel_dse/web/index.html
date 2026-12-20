@@ -964,6 +964,29 @@
     <div class="scroll"><table class="tbl tight" id="ins-gen-res-tbl"></table></div>
     <p class="small muted">图像 / 视频 DiT 对比</p>
     <div class="scroll"><table class="tbl tight" id="ins-gen-cmp"></table></div>
+    <h4 title="0.576: Cross-Chip Fleet Benchmark &amp; Pareto Frontier. Current-scenario TTFT, TPOT, tok/s/chip, tok/s/W, $/M-tok, HBM footprint and fits_hbm across a curated or full chip fleet, with auto or fixed TP, optional TTFT / TPOT SLA, winner KPIs, Pareto fronts and a reference-chip comparison. Every TTFT, TPOT, token rate, HBM byte count and fits_hbm flag is a real evaluate() after replacing chip / mem_id / link / mapping / layout.tp.">跨芯片集群基准与 Pareto 前沿选型</h4>
+    <div class="note small" id="ins-chip-notice"></div>
+    <div class="row">
+      <label title="TP 模式。auto 取使 prefill 与 decode 都放得下的最小 2 的幂；固定 TP 则对舰队每颗芯片使用同一 TP。">TP 模式<select id="ins-chip-tp-mode"><option value="auto" selected>auto</option><option value="fixed">固定 TP</option></select></label>
+      <label title="固定 TP。仅在 TP 模式选「固定 TP」时提交。须为 1 到 64 的整数。">固定 TP<input type="number" id="ins-chip-tp" min="1" max="64" step="1" value="1" style="width:5em"></label>
+      <label title="舰队范围。精选舰队 default 扫默认 12 颗芯片；全部舰队 all 扫完整芯片目录。">舰队<select id="ins-chip-fleet"><option value="default" selected>精选舰队</option><option value="all">全部舰队</option></select></label>
+      <label title="可选 TTFT SLA，单位秒。留空则不设上限。须为正有限数。">TTFT SLA s<input type="number" id="ins-chip-ttft" min="0" step="0.01" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="可选 TPOT SLA，单位 ms。留空则不设上限。须为正有限数。">TPOT SLA ms<input type="number" id="ins-chip-tpot" min="0" step="1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <button class="btn" id="ins-chip-run">运行跨芯片集群基准</button>
+      <button class="btn" id="ins-chip-switch">切换到 qwen3-32b</button>
+      <span class="small muted" id="ins-chip-status"></span>
+    </div>
+    <div class="kpis" id="ins-chip-kpis"></div>
+    <div class="note small" id="ins-chip-summary"></div>
+    <div class="note small" id="ins-chip-recs"></div>
+    <p class="small muted">跨厂商舰队基准</p>
+    <div class="scroll"><table class="tbl tight" id="ins-chip-tbl"></table></div>
+    <p class="small muted">延迟-吞吐 Pareto 前沿</p>
+    <div class="scroll"><table class="tbl tight" id="ins-chip-pareto-lt"></table></div>
+    <p class="small muted">延迟-成本 Pareto 前沿</p>
+    <div class="scroll"><table class="tbl tight" id="ins-chip-pareto-lc"></table></div>
+    <p class="small muted">相对对照芯片</p>
+    <div class="scroll"><table class="tbl tight" id="ins-chip-ref"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
