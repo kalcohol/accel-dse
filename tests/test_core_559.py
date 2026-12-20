@@ -82,7 +82,7 @@ def _insight(scn: Scenario | None = None, **kw):
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.582.0"
+    assert __version__ == "0.583.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]

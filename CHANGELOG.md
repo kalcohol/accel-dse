@@ -6,6 +6,22 @@
 
 
 
+## [0.583.0] — 2026-12-20
+
+### Prefix Caching、KV-Cache 命中率与多轮会话复用洞察
+
+新增 `accel_dse/core/prefix_insight.py`。`analyze_prefix_caching` 的冷启动基线、命中率曲线和典型负载都来自真实 `evaluate()`：替换 `serving.prompt`、`serving.ctx`、`serving.phase` 与 `serving.batch`。冷启动 TTFT 取 prompt_len 上 prefill `Result.ttft`。每个命中率 `h` 把未命中后缀长度设为 `uncached_tokens`，再跑一次 prefill `evaluate()` 得到 `uncached_prefill_ms`；命中前缀的 KV 字节按芯片 HBM 带宽、Host DRAM / PCIe 与 NVMe 带宽做精确传输计时。`h = 0.0` 时 `uncached_tokens = prompt_len`，TTFT 与冷启动完全一致。未知模型、未知芯片和非正参数返回 `ValueError`（HTTP 400）。
+
+- 默认模型为目录 LLM `qwen3-32b`。省略芯片时沿用场景芯片；`chip` 接受设计预设与舰队名（含 `h100-sxm`、`b200`）。默认 prompt 4096、decode 256、batch 1、TP 1。默认命中率 0、0.25、0.5、0.75、0.9、0.95。默认 Host DRAM 512 GiB、PCIe Gen5 x16 64 GB/s、Gen5 NVMe 14 GB/s。
+- `baseline` 记录 `cold_ttft_ms`、`tpot_ms`、`cold_e2e_ms`、`fits_hbm`、HBM 容量 / 权重 / 活跃 KV / 剩余 HBM、每 token KV 字节，以及单请求前缀 KV。
+- `hit_rate_curve` 对每个命中率报告 `cached_tokens`、`uncached_tokens`、未命中 prefill、HBM / DRAM / NVMe 命中 TTFT 与加速比、`prefill_compute_saved_pct`、HBM 端到端延迟与加速比，以及重算是否快于 DRAM / NVMe 回刷。
+- `kv_pool_tiers` 汇总 HBM、Host DRAM、NVMe 三层：容量 tokens、prompt 前缀槽位、带宽、75% 命中回刷时间，以及 `beats_recompute`。`recompute_vs_dram_verdict` 与 `recompute_vs_nvme_verdict` 判断 75% 命中时回刷是否快于在芯片上重算 prefill。
+- `workloads` 评估四个典型负载：共享系统提示词对话（约 30%）、RAG 共享文档（约 75%）、编码 Agent 多轮（约 90%）、few-shot 评测模板（约 85%），报告命中 TTFT、加速比、节省的 prefill 计算比例与等效 prefill 容量倍率。
+- `summary` / `summary_zh` / `recommendations` 给出 HBM 前缀槽位、75% / 90% TTFT 加速、Host DRAM / NVMe 相对重算的裁决，以及 fp8 KV、仅在 `beats_recompute=True` 时卸载、多轮会话 prefix-aware sticky routing 等建议。
+- `POST /api/insight_prefix` 与 CLI `insight-prefix`。未知模型 / 芯片、非自回归模型、非正 `tp` / `batch` / `prompt_len` / `decode_len` / 带宽 / Host DRAM、空或越界 `hit_rates` 返回 HTTP 400，而不是 500。省略模型时用 `qwen3-32b`。静态构建把该接口放进慢车道，挨着 `/api/insight_batch`。已有 `/api/eval`、`/api/insight_batch`、`/api/insight_roofline` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.582.0] — 2026-12-20
 
 ### 批处理并发扩展与 Continuous Batching Goodput 面板

@@ -205,6 +205,10 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                                  "prompt_len", "decode_len", "gen_len", "output_len",
                                  "batch_sizes", "batches", "chunk_sizes",
                                  "max_ttft_ms", "max_tpot_ms", "model"},
+               "insight_prefix": {"chip", "dtype", "kv_dtype", "tp", "batch", "batch_size",
+                                  "prompt_len", "decode_len", "gen_len", "output_len",
+                                  "hit_rates", "host_dram_gb", "host_bw_gb_s",
+                                  "nvme_bw_gb_s", "model"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2636,6 +2640,71 @@ def api_insight_batch(body: dict) -> dict:
             batch_sizes=body.get("batch_sizes"), batches=body.get("batches"),
             max_ttft_ms=body.get("max_ttft_ms"), max_tpot_ms=body.get("max_tpot_ms"),
             chunk_sizes=body.get("chunk_sizes")),
+                "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_prefix(body: dict) -> dict:
+    """0.583: prefix caching, KV-cache hit-rate and multi-turn session reuse (core/prefix_insight.analyze_prefix_caching)."""
+    from .core.prefix_insight import DEFAULT_MODEL, analyze_prefix_caching
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_prefix")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    model = body.get("model")
+    if model is not None and (not isinstance(model, str) or not model):
+        raise ApiError("model must be a model id")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": model or DEFAULT_MODEL}}
+    elif model is not None and model != scn_in.get("model"):
+        raise ApiError("model and scenario.model must match when both are set")
+    scn = scenario_from_body(body)
+    chip = body.get("chip")
+    if chip is not None and (not isinstance(chip, str) or not chip):
+        raise ApiError("chip must be a chip id")
+    dtype = body.get("dtype")
+    if dtype is not None and not isinstance(dtype, str):
+        raise ApiError("dtype must be a format name")
+    kv_dtype = body.get("kv_dtype")
+    if kv_dtype is not None and not isinstance(kv_dtype, str):
+        raise ApiError("kv_dtype must be a format name")
+    tp = body.get("tp")
+    if tp is not None and (isinstance(tp, bool) or not isinstance(tp, int)):
+        raise ApiError("tp must be an integer")
+    if tp is not None and not 1 <= tp <= 64:
+        raise ApiError("tp must be an integer in [1, 64]")
+    for name, raw in (("batch", body.get("batch")), ("batch_size", body.get("batch_size")),
+                      ("prompt_len", body.get("prompt_len")),
+                      ("decode_len", body.get("decode_len")),
+                      ("gen_len", body.get("gen_len")),
+                      ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise ApiError(f"{name} must be an integer")
+        if raw is not None and not 1 <= raw <= SERVING_MAX:
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    rates = body.get("hit_rates")
+    if rates is not None and (not isinstance(rates, list) or not rates or len(rates) > 32
+                              or not all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                         for x in rates)):
+        raise ApiError("hit_rates must be a list of 1 to 32 numbers")
+    for name, raw in (("host_dram_gb", body.get("host_dram_gb")),
+                      ("host_bw_gb_s", body.get("host_bw_gb_s")),
+                      ("nvme_bw_gb_s", body.get("nvme_bw_gb_s"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, (int, float))):
+            raise ApiError(f"{name} must be a finite number")
+    try:
+        return {**analyze_prefix_caching(
+            scn, chip=chip, dtype=dtype, kv_dtype=kv_dtype, tp=tp,
+            batch=body.get("batch"), batch_size=body.get("batch_size"),
+            prompt_len=body.get("prompt_len"), decode_len=body.get("decode_len"),
+            gen_len=body.get("gen_len"), output_len=body.get("output_len"),
+            hit_rates=rates, host_dram_gb=body.get("host_dram_gb"),
+            host_bw_gb_s=body.get("host_bw_gb_s"),
+            nvme_bw_gb_s=body.get("nvme_bw_gb_s")),
                 "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None

@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio | insight-roofline | insight-batch."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio | insight-roofline | insight-batch | insight-prefix."""
 
 from __future__ import annotations
 
@@ -1595,6 +1595,61 @@ def cmd_insight_batch(a) -> dict:
     return {}
 
 
+def cmd_insight_prefix(a) -> dict:
+    """Prefix caching, KV-cache hit-rate and multi-turn session reuse (same numbers as /api/insight_prefix)."""
+    from .core.hardware import CHIPS
+    body = _body(a)
+    chip = getattr(a, "chip", None)
+    if chip and chip not in CHIPS:
+        body["chip"] = chip
+        body["chip_preset"] = "100T"
+    if getattr(a, "dtype", None):
+        body["dtype"] = a.dtype
+    if getattr(a, "kv_dtype", None):
+        body["kv_dtype"] = a.kv_dtype
+    if getattr(a, "prompt_len", None) is not None:
+        body["prompt_len"] = a.prompt_len
+    if getattr(a, "decode_len", None) is not None:
+        body["decode_len"] = a.decode_len
+    if getattr(a, "hit_rates", None):
+        try:
+            body["hit_rates"] = [float(x) for x in a.hit_rates.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--hit-rates: expected comma-separated numbers") from None
+    if getattr(a, "host_dram_gb", None) is not None:
+        body["host_dram_gb"] = a.host_dram_gb
+    if getattr(a, "host_bw_gb_s", None) is not None:
+        body["host_bw_gb_s"] = a.host_bw_gb_s
+    if getattr(a, "nvme_bw_gb_s", None) is not None:
+        body["nvme_bw_gb_s"] = a.nvme_bw_gb_s
+    if getattr(a, "tp", None) is not None:
+        body["tp"] = a.tp
+    if getattr(a, "batch", None) is not None:
+        body["batch"] = a.batch
+    out = api.api_insight_prefix(body)
+    if a.json:
+        return out
+    b, s, tiers = out["baseline"], out["summary"], out["kv_pool_tiers"]
+    print(f"{out['model_id']}  {out['chip']}  prompt {out['prompt_len']}  "
+          f"decode {out['decode_len']}  batch {out['batch']}  TP {out['tp']}  dtype {out['dtype']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"cold TTFT {None if b['cold_ttft_ms'] is None else round(b['cold_ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"fits {b['fits_hbm']}  HBM slots {tiers['hbm']['prefix_slots']}")
+    print(f"DRAM {out['recompute_vs_dram_verdict']}  NVMe {out['recompute_vs_nvme_verdict']}")
+    for row in out["hit_rate_curve"]:
+        print(f"  hit {row['hit_rate']:<5} cached {row['cached_tokens']:<5} "
+              f"TTFT_hbm {None if row['ttft_hbm_hit_ms'] is None else round(row['ttft_hbm_hit_ms'], 4)} ms  "
+              f"speedup {None if row['ttft_speedup_hbm'] is None else round(row['ttft_speedup_hbm'], 4)}  "
+              f"saved {None if row['prefill_compute_saved_pct'] is None else round(row['prefill_compute_saved_pct'], 4)}%")
+    for row in out["workloads"]:
+        print(f"  workload {row['id']}  hit {row['hit_rate']}  "
+              f"TTFT {None if row['cached_ttft_hbm_ms'] is None else round(row['cached_ttft_hbm_ms'], 4)} ms  "
+              f"speedup {None if row['ttft_speedup'] is None else round(row['ttft_speedup'], 4)}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -2270,6 +2325,25 @@ def main(argv: list[str] | None = None) -> int:
                         help="prefill TTFT SLA in milliseconds (default 2000)")
     ibatch.add_argument("--max-tpot-ms", dest="max_tpot_ms", type=float, default=None,
                         help="decode TPOT SLA in milliseconds (default 50)")
+    iprefix = sub.add_parser("insight-prefix", help="prefix caching, KV-cache hit-rate and multi-turn session reuse insight")
+    _scenario_args(iprefix)
+    iprefix.set_defaults(model="qwen3-32b")
+    iprefix.add_argument("--dtype", default=None,
+                         help="optional weight / activation / KV format (bf16, fp16, fp8, int8, int4, nvfp4, mxfp4)")
+    iprefix.add_argument("--kv-dtype", dest="kv_dtype", default=None,
+                         help="optional KV format (bf16, fp16, fp8, int8, int4)")
+    iprefix.add_argument("--prompt-len", dest="prompt_len", type=int, default=None,
+                         help="prompt length (default 4096)")
+    iprefix.add_argument("--decode-len", dest="decode_len", type=int, default=None,
+                         help="generated tokens (default 256)")
+    iprefix.add_argument("--hit-rates", dest="hit_rates", default=None,
+                         help="comma-separated prefix-cache hit rates in [0.0, 0.99] (default 0,0.25,0.5,0.75,0.9,0.95)")
+    iprefix.add_argument("--host-dram-gb", dest="host_dram_gb", type=float, default=None,
+                         help="host DRAM capacity in GiB (default 512)")
+    iprefix.add_argument("--host-bw-gb-s", dest="host_bw_gb_s", type=float, default=None,
+                         help="host DRAM / PCIe bandwidth in GB/s (default 64 for PCIe Gen5 x16)")
+    iprefix.add_argument("--nvme-bw-gb-s", dest="nvme_bw_gb_s", type=float, default=None,
+                         help="NVMe bandwidth in GB/s (default 14 for Gen5 NVMe)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -2298,7 +2372,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-chip": cmd_insight_chip,
           "insight-bio": cmd_insight_bio,
           "insight-roofline": cmd_insight_roofline,
-          "insight-batch": cmd_insight_batch}[a.cmd]
+          "insight-batch": cmd_insight_batch,
+          "insight-prefix": cmd_insight_prefix}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
