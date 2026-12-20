@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio | insight-roofline."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio | insight-roofline | insight-batch."""
 
 from __future__ import annotations
 
@@ -1532,6 +1532,69 @@ def cmd_insight_roofline(a) -> dict:
     return {}
 
 
+def cmd_insight_batch(a) -> dict:
+    """Batching, concurrency and continuous-batching goodput (same numbers as /api/insight_batch)."""
+    from .core.hardware import CHIPS
+    body = _body(a)
+    chip = getattr(a, "chip", None)
+    if chip and chip not in CHIPS:
+        body["chip"] = chip
+        body["chip_preset"] = "100T"
+    if getattr(a, "dtype", None):
+        body["dtype"] = a.dtype
+    if getattr(a, "kv_dtype", None):
+        body["kv_dtype"] = a.kv_dtype
+    if getattr(a, "prompt_len", None) is not None:
+        body["prompt_len"] = a.prompt_len
+    if getattr(a, "decode_len", None) is not None:
+        body["decode_len"] = a.decode_len
+    if getattr(a, "batch_sizes", None):
+        try:
+            body["batch_sizes"] = [int(x) for x in a.batch_sizes.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batch-sizes: expected comma-separated integers") from None
+    if getattr(a, "chunk_sizes", None):
+        try:
+            body["chunk_sizes"] = [int(x) for x in a.chunk_sizes.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--chunk-sizes: expected comma-separated integers") from None
+    if getattr(a, "max_ttft_ms", None) is not None:
+        body["max_ttft_ms"] = a.max_ttft_ms
+    if getattr(a, "max_tpot_ms", None) is not None:
+        body["max_tpot_ms"] = a.max_tpot_ms
+    if getattr(a, "tp", None) is not None:
+        body["tp"] = a.tp
+    out = api.api_insight_batch(body)
+    if a.json:
+        return out
+    ops, s, ch = out["operating_points"], out["summary"], out["chunked_prefill"]
+    print(f"{out['model_id']}  {out['chip']}  prompt {out['prompt_len']}  "
+          f"decode {out['decode_len']}  TP {out['tp']}  dtype {out['dtype']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    bmax = ops["b_max_feasible"]
+    bknee = ops["b_knee"]
+    bgp = ops["b_best_goodput"]
+    print(f"B_max {None if bmax is None else bmax['batch']}  "
+          f"ceiling {ops['b_oom_ceiling']}  driver {ops['oom_driver']}  "
+          f"knee {None if bknee is None else bknee['batch']}  "
+          f"best_goodput {None if bgp is None else bgp['batch']}")
+    for row in out["curve"]:
+        print(f"  B {row['batch']:<4} fits {row['fits_hbm']}  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['system_decode_tok_s'] is None else round(row['system_decode_tok_s'], 4)} tok/s  "
+              f"goodput {None if row['goodput_tok_s'] is None else round(row['goodput_tok_s'], 4)}  "
+              f"bound {row['decode_bottleneck']}")
+    print(f"chunked recommended {ch['recommended_chunk_size']}  "
+          f"full ITL {None if ch['full_prompt_itl_ms'] is None else round(ch['full_prompt_itl_ms'], 4)} ms")
+    for row in ch["points"]:
+        print(f"  chunk {row['chunk_size']:<5} ITL {None if row['worst_case_itl_ms'] is None else round(row['worst_case_itl_ms'], 4)} ms  "
+              f"stall {None if row['itl_stall_ratio'] is None else round(row['itl_stall_ratio'], 4)}  "
+              f"meets {row['meets_itl_budget']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -2188,6 +2251,25 @@ def main(argv: list[str] | None = None) -> int:
                        help="comma-separated hardware multipliers (default 0.5,1,1.5,2,4)")
     iroof.add_argument("--axes", default=None,
                        help="comma-separated axes (compute,hbm_bw,interconnect,vector,sram)")
+    ibatch = sub.add_parser("insight-batch", help="batching, concurrency and continuous-batching goodput insight")
+    _scenario_args(ibatch)
+    ibatch.set_defaults(model="qwen3-32b")
+    ibatch.add_argument("--dtype", default=None,
+                        help="optional weight / activation / KV format (bf16, fp16, fp8, int8, int4, nvfp4, mxfp4)")
+    ibatch.add_argument("--kv-dtype", dest="kv_dtype", default=None,
+                        help="optional KV format (bf16, fp16, fp8, int8, int4)")
+    ibatch.add_argument("--prompt-len", dest="prompt_len", type=int, default=None,
+                        help="prompt length (default 2048)")
+    ibatch.add_argument("--decode-len", dest="decode_len", type=int, default=None,
+                        help="generated tokens (default 512)")
+    ibatch.add_argument("--batch-sizes", dest="batch_sizes", default=None,
+                        help="comma-separated batch sizes (default 1,2,4,8,16,32,64,128,256)")
+    ibatch.add_argument("--chunk-sizes", dest="chunk_sizes", default=None,
+                        help="comma-separated prefill chunk sizes (default 512,1024,2048,4096)")
+    ibatch.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
+                        help="prefill TTFT SLA in milliseconds (default 2000)")
+    ibatch.add_argument("--max-tpot-ms", dest="max_tpot_ms", type=float, default=None,
+                        help="decode TPOT SLA in milliseconds (default 50)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -2215,7 +2297,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-gen": cmd_insight_gen,
           "insight-chip": cmd_insight_chip,
           "insight-bio": cmd_insight_bio,
-          "insight-roofline": cmd_insight_roofline}[a.cmd]
+          "insight-roofline": cmd_insight_roofline,
+          "insight-batch": cmd_insight_batch}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

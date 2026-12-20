@@ -145,7 +145,7 @@ def _walk_step3p5(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.580.0"
+    assert __version__ == "0.581.0"
     assert _WIDTH == 517632
     assert _TOPK * _DE == 10240
     assert len(_PRIOR) == 30

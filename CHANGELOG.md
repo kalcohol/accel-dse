@@ -6,6 +6,21 @@
 
 
 
+## [0.581.0] — 2026-12-20
+
+### Batching、并发与 Continuous Batching 良吞吐洞察
+
+新增 `accel_dse/core/batch_insight.py`。`analyze_batch_scaling` 的每个 batch 曲线点、HBM 上限和 chunked-prefill 行都来自真实 `evaluate()`：替换 `serving.batch`、`serving.prompt`、`serving.ctx` 与 `serving.phase`。Prefill TTFT 取 `Result.ttft`，decode TPOT 取 `Result.tpot`，系统 decode 吞吐取同一次 decode `evaluate()` 的 `throughput`。HBM 占用 / 容量 / 权重 / KV 取较紧 stage 的 `MemPlan`。HBM OOM 上限是 `evaluate()` fits 谓词的二分。Chunked-prefill 对每个 chunk 长度跑 prefill `evaluate()`，最坏 ITL 是该 chunk TTFT 加上同一 batch 的 decode TPOT。未知模型、未知芯片和非正参数返回 `ValueError`（HTTP 400）。
+
+- 默认模型为目录 LLM `qwen3-32b`。省略芯片时沿用场景芯片；`chip` 接受设计预设与舰队名（含 `h100-sxm`、`b200`）。默认 prompt 2048、decode 512、TTFT SLA 2000 ms、TPOT SLA 50 ms。
+- `curve` 默认扫 batch 1、2、4、8、16、32、64、128、256，报告 `fits_hbm`、TTFT、TPOT、单用户与系统 decode tok/s、prefill tok/s、HBM 占用与利用率、KV / 权重、计算与 HBM 带宽利用率、decode 瓶颈，以及是否满足 SLA 与 `goodput_tok_s`。
+- `operating_points` 给出曲线上最大可放下 batch `b_max_feasible`、二分 HBM 上限 `b_oom_ceiling`、OOM 主因 `weights` / `kv_cache`、拐点 `b_knee` 与 `knee_reason`、SLA 下最佳 goodput batch、不计 SLA 的峰值吞吐 batch，以及相对 B=1 的吞吐增益。
+- `chunked_prefill` 在推荐运行 batch 上评估 chunk 512、1024、2048、4096（不超过 prompt），报告每段 prefill 时间、最坏 ITL、stall 比，并选出推荐 chunk。
+- `summary` / `summary_zh` / `recommendations` 给出 B_max、拐点、最佳 goodput、OOM 主因与 chunked-prefill 的中文工程建议，包括 KV 量化、提高 TP 与启用 chunked prefill。
+- `POST /api/insight_batch` 与 CLI `insight-batch`。未知模型 / 芯片、非自回归模型、非正 `tp` / `prompt_len` / `decode_len` / SLA、空或非正 `batch_sizes` / `chunk_sizes` 返回 HTTP 400，而不是 500。省略模型时用 `qwen3-32b`。静态构建把该接口放进慢车道，挨着 `/api/insight_roofline`。已有 `/api/eval`、`/api/insight_roofline`、`/api/insight_bio` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.580.0] — 2026-12-20
 
 ### 微架构规格灵敏度与算子 Roofline 面板
