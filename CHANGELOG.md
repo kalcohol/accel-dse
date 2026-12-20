@@ -6,6 +6,21 @@
 
 
 
+## [0.575.0] — 2026-12-20
+
+### 跨加速器舰队基准与 Pareto 前沿洞察
+
+新增 `accel_dse/core/chip_insight.py`。`compute_chip_insight` 对舰队中每一颗芯片分别跑真实的 prefill 与 decode `evaluate()`：替换 `chip` / `mem_id` / `link` / `mapping` / `layout.tp`。TTFT 取 prefill 的 `Result.ttft`，TPOT 取 decode 的 `Result.tpot`，吞吐取同一次 decode `evaluate()` 的 `throughput` / `per_card`。HBM 占用取更紧阶段的 `MemPlan.dram_need` / `dram_cap`。自动 TP 是 `{1, 2, 4, 8, 16, 32, 64}` 中使 prefill 与 decode 都 `fits` 的最小 2 的幂。能效与每百万 token 成本复用 `energy_report()` 与 `eval_tco()`（与 `power_tco_insight` 相同的 `tpuv4i_7nm` / `accel_2026` / `n5_cowos_s` 约定）。公开 TDP 取厂商数据手册；未公布的 TDP 保持 `null`，不编造。未知模型、非自回归模型、未知芯片和非正参数返回 `ValueError`（HTTP 400）。
+
+- 默认模型为目录 LLM `qwen3-32b`。默认舰队覆盖设计预设 `100T` / `H100-like`，以及 NVIDIA Hopper / Blackwell / Rubin、AMD MI300X / MI325X / MI355X、Google TPU v6e、Ascend 910C、Trainium2。`fleet="all"` 扫完整舰队目录（含其余 REF_HW 与设计预设）。
+- 每颗芯片报告 `chip`、`vendor`、`tp_used`、`fits_hbm`、`hbm_used_gib` / `hbm_cap_gib` / `hbm_util_pct`、`ttft_s`、`tpot_ms`、`tok_per_s_total` / `tok_per_s_per_chip`、每芯片与舰队 `tdp_w`、`tok_per_s_per_watt`、`cost_per_m_tok_usd`（无公开 TDP 或无法计价时为 `null`）、可选 SLA 下的 `meets_sla`，以及主导瓶颈（compute / HBM-BW / comm / OOM）。
+- 在 HBM 放得下的芯片上计算 `pareto_latency_vs_throughput`（最小化 `tpot_ms`、最大化 `tok_per_s_per_chip`）与 `pareto_latency_vs_cost`（最小化 `tpot_ms`、最小化成本；无成本时改用能效）。并给出 `fastest_tpot_chip`、`highest_throughput_per_chip`、`most_energy_efficient_chip`、`lowest_cost_chip`、`best_sla_chip`。
+- `reference_chip` 给出相对对照芯片的 TPOT 加速、吞吐比、TP 比、能效比与成本比。
+- `summary` / `summary_zh` / `recommendations` 给出中文工程建议。
+- `POST /api/insight_chip` 与 CLI `insight-chip`。未知模型 / 芯片、非自回归模型、非正 `prompt_len` / `gen_len` / `batch` / SLA / TP 返回 HTTP 400，而不是 500。省略模型时用 `qwen3-32b`。静态构建把该接口放进慢车道，挨着 `/api/insight_gen`。已有 `/api/eval`、`/api/insight_gen`、`/api/insight_omni` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.574.0] — 2026-12-20
 
 ### 扩散 / DiT 图像与视频生成面板

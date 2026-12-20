@@ -74,7 +74,7 @@ def _nv(model, ph, shard):
 
 
 def test_version_is_459():
-    assert __version__ == "0.574.0"
+    assert __version__ == "0.575.0"
 
 
 def test_openfold_transition_output_multiply():
