@@ -226,7 +226,7 @@ def _width(m, phase):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     assert _WIDTH28 == 344064
     assert _WIDTH28 == _WIDTH21
     assert _WIDTH424 == 1548288
@@ -249,8 +249,11 @@ def test_version_catalog_and_tables():
     assert kinds["routed_plain_silu_product"] == 13
     assert vr.UNBOUND_PRODUCT_RULES["ernie-4.5-0.3b-pt"] == "dense_silu_product"
     assert "ernie-4.5-0.3b-base-pt" not in vr.UNBOUND_PRODUCT_RULES
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {
+        "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+        "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
+        }
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
     for mid, *_rest in _TEXT_21B:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES_21B

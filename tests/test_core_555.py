@@ -66,12 +66,12 @@ def _insight(scn: Scenario | None = None, **kw):
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
     assert DEFAULT_MODEL == "qwen3-8b"
     assert DEFAULT_SRAM_SCALES == (0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
     assert DEFAULT_BW_SCALES == (0.25, 0.5, 1.0, 2.0, 4.0)

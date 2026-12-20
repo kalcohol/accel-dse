@@ -6,6 +6,36 @@
 
 
 
+## [0.566.0] — 2026-12-20
+
+### Muse Spark 与 Ling-3.x / BailingMoeV3 审计：五条官方 VL / Ming 行入账 Phase C
+
+这一轮按 0.546、0.550、0.556、0.558、0.560、0.562、0.564 的 Phase C 规则，把目录和发布 JSON 里每一条 Muse Spark（`muse_spark` / `muse_spark_text` / `MuseSparkForConditionalGeneration`），以及 Ling-3.x / BailingMoeV3 / Ming-3.0 邻居（`bailing_moe_v3_vl`、`bailing_hybrid`、`bailing_moe_v3`、`ming_v3_asr`、`lingv3_tts`，架构 `BailingMoeV3VLForConditionalGeneration`、`BailingMoeV3ForCausalLM`）都对过 `hidden_act`、门控 SwiGLU、路由专家、共享专家、稠密前缀、`act_fmt`、量化、投机草稿，以及视觉塔和音频塔。`ling-flash-2.0` 是 0.544 已入账的 `BailingMoeV2ForCausalLM`，本轮只核对，不改账单。`lingbot-video-moe-dmd` 不是这一族。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40。`UNBOUND_MULTI_PRODUCT_RULES` 从 37 增到 42。
+
+语言栈对得上冻结三元组 `dense_silu_product`、`routed_gated_silu_product`、`shared_one_silu_product` 的官方行：稠密 MLP、路由专家和那一份共享专家都是 `down(silu(gate) * up)`。MoE 线性层是 `router`、`shared_gate_up`、`shared_down`，没有 `shared_expert_gate`。路由是分组限制（`n_group` 8、`topk_group` 4），所以路由规则是 `routed_gated_silu_product`。每一层主栈写入这三条规则。`vec_kind` 和 `product_rule` 保持空。MTP 不打标。视觉塔和音频塔不在 `ModelSpec.layers` 里。
+
+本轮新绑定的行，N 是 5：
+
+- `ling-3.0-flash-vl`（下标 172）：外层 `bailing_moe_v3_vl`。文本配置省略 `model_type`、`hidden_act`、`num_shared_experts` 和 `num_nextn_predict_layers`。`BailingMoeV3Config` 把缺省激活定为 `silu`，共享专家定为 1。几何与已入账的 `ling-3.0-flash` 相同：42 层，稠密前缀 2 层、宽度 6144，512 专家 top-8、宽度 768，一份共享专家宽度 768。宽度 `2 * 6144 + 40 * (8 + 1) * 768 = 288,768`。权重和激活是 bf16。没有 MTP。上下文 131072。视觉塔是 Qwen，MLP 激活 `gelu_pytorch_tanh`。
+- `ling-3.2-air`（374）：同样是 VL 包装，文本嵌套 `bailing_hybrid`，省略 `hidden_act`。FFN 几何是 flash 的克隆。官方 block-128 FP8，专家、稠密 MLP、共享专家、MTP 和 `act_fmt` 都是 fp8。忽略名单 87 项，视觉塔保持 bf16。MTP 1 层。宽度 288,768。
+- `ling-3.2-flash`（375）：VL 包装，FFN 几何是已入账 `ling-3.1-flash` 的克隆：72 层，稠密前缀 4 层、宽度 10240，512 专家 top-8、宽度 1280。官方 FP8，对齐同上。配置省略 `num_nextn_predict_layers`，builder 从权重推断 1 层 MTP。宽度 `4 * 10240 + 68 * (8 + 1) * 1280 = 824,320`。
+- `ming-3.0-asr-tiny`（219）：`ming_v3_asr`。文本写明 `hidden_act` `silu`、一份共享专家。几何与已入账的 `ling-3.0-tiny` 相同：24 层，稠密 1×4608，128 专家 top-8、宽度 512。宽度 `1 * 4608 + 23 * (8 + 1) * 512 = 110,592`。BF16。MTP 1 层。音频塔是 Whisper。`norm_topk_prob` 缺省。上下文 8192。
+- `ming-3.0-tts-tiny`（220）：外层 `lingv3_tts`，展平后是 `bailing_moe_v3` / `BailingMoeV3ForCausalLM`，`hidden_act` `silu`。同一套 tiny FFN。BF16。没有 MTP。上下文 4096。没有视觉塔。
+
+不进这张表的行：
+
+- Muse Spark 六行（下标 176–180、218）：已经在 `muse_swiglu` allow 行上。allow 行不能进入 `UNBOUND_MULTI_PRODUCT_RULES`。主栈是 62 层全稀疏潜空间 MoE，256 本地专家 top-8，潜宽 4096，专家宽 4096，`num_shared_experts` 0，`hidden_act` `silu`。若按 Phase C 计宽是 `62 * 8 * 4096 = 2,031,616`，但只对得上一条 `routed_latent_silu_product`。官方 BF16 是 `muse-spark-open`。AMD Quark FP8 / MXFP4 是合作方量化，专家激活仍记 bf16。Meta NVFP4 的专家 GEMM 是 nvfp4，`act_fmt` 仍是 bf16。DSpark 与 DFlash2 是投机草稿包装，MTP 是稠密草稿。视觉塔 `gelu`、音频塔 `gelu` 不是语言 FFN 位点。
+- `ling-3.0-tiny`（314）、`ling-3.0-flash`（315）、`ling-3.1-flash`（96）：0.530 已入账，本轮保持。
+- `ling-flash-2.0`（103）：0.544 已入账的 V2 行，本轮保持。
+- `ling-3.0-tiny-ubtree`（316）：官方 UBTree / dspark 草稿对。语言栈几何与 tiny 相同，但是投机草稿包装，保持不入账。
+- `ming-3.0-tts-0.5b`（221）、`ming-omni-tts-0.5b`（222）：稠密 Qwen2，`vec_kind` 是 `qwen2_text`，只对得上 `dense_silu_product`。Phase C 需要至少两条规则。`UNBOUND_PRODUCT_RULES` 冻结在 40，不能再加单规则行。
+
+扰动 `hidden_act`、专家数、top-k、稠密宽度、专家宽度、共享专家宽度、稠密层数或量化时，五条新入账行的匹配器拒绝账单。Muse 匹配器在激活、专家数、top-k、专家宽度、潜宽、共享专家或稠密 `mlp_layer_types` 被改时拒绝。把非 silu 写回 `from_release` 时，Muse 与稠密 Ming TTS 直接失败。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.565.0] — 2026-12-20
 
 ### 长上下文与注意力架构缩放面板

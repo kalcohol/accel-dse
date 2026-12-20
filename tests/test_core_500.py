@@ -47,7 +47,7 @@ def _drop_tv(cfg):
 
 
 def test_version():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
 
 
 def test_catalog_tail_and_unbound_invariants():

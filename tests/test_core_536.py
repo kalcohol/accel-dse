@@ -134,7 +134,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]
@@ -150,8 +150,11 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {
+        "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+        "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
+        }
     for mid, *_rest in _FRONT:
         assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
         assert mid not in vr.UNBOUND_PRODUCT_RULES
