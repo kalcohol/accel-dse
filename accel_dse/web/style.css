@@ -566,3 +566,20 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-bio-chart svg rect { cursor: pointer; }
 #ins-bio-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.580: hardware spec sensitivity and operator roofline */
+#ins-rf-kpis { margin: 8px 0; }
+#ins-rf-kpis .badge { margin-right: 4px; }
+#ins-rf-recs { margin: 8px 0; }
+#ins-rf-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-rf-notice { margin: 8px 0; }
+#ins-rf-rank-p tr.top td, #ins-rf-rank-d tr.top td, #ins-rf-rank-c tr.top td,
+#ins-rf-co tr.top td, #ins-rf-sens tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-rf-rank-p tr.sat td, #ins-rf-rank-d tr.sat td, #ins-rf-rank-c tr.sat td,
+#ins-rf-sens tr.sat td { color: var(--warn); }
+#ins-rf-sens tr.oom td, #ins-rf-pre-st tr.oom td, #ins-rf-pre-op tr.oom td,
+#ins-rf-dec-st tr.oom td, #ins-rf-dec-op tr.oom td { color: var(--danger); }
+#ins-rf-rank-p td .badge, #ins-rf-rank-d td .badge, #ins-rf-rank-c td .badge,
+#ins-rf-co td .badge, #ins-rf-sens td .badge,
+#ins-rf-pre-st td .badge, #ins-rf-pre-op td .badge,
+#ins-rf-dec-st td .badge, #ins-rf-dec-op td .badge { margin: 0 4px 2px 0; }
+

@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_roofline: '微架构规格灵敏度与算子 Roofline', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -594,6 +594,7 @@ function cardsNote() {
   syncGenInputs();
   syncChipInputs();
   syncBioInputs();
+  syncRooflineInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -754,7 +755,8 @@ function invalidate() {
   // 0.574: + the diffusion / DiT generation panel (channel insight_gen is the req() cancel key)
   // 0.576: + the cross-chip fleet / Pareto panel (channel insight_chip is the req() cancel key)
   // 0.578: + the Bio-AI protein / genomics length-scaling panel (channel insight_bio is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.580: + the hardware-spec sensitivity / operator roofline panel (channel insight_roofline is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-rf-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -10804,6 +10806,612 @@ async function runInsightBio() {
   }
 }
 
+/* 0.580: Hardware spec sensitivity and operator roofline (/api/insight_roofline, core/roofline_insight.py).
+   Text goes through h() / textContent. The insight_roofline channel aborts the previous run. */
+const RF_SERVING_MAX = 16777216;
+const RF_TP_MAX = 64;
+const RF_MULT_MAX = 16;
+const RF_LIST_MAX = 16;
+const RF_DEFAULT_MODEL = 'qwen3-32b';
+const RF_MULT_DEFAULT = [0.5, 1, 1.5, 2, 4];
+function rfIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function rfList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function rfJoin(xs) {
+  const list = rfList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function rfPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function rfNum(v, unit) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return unit ? (num(v) + ' ' + unit) : num(v);
+}
+function rfAxis(axis) {
+  const key = String(axis || '');
+  if (key === 'compute') return '算力';
+  if (key === 'hbm_bw') return 'HBM 带宽';
+  if (key === 'interconnect') return '互连';
+  if (key === 'vector') return '向量 / SFU';
+  if (key === 'sram') return '片上 SRAM';
+  return key || '—';
+}
+function rfBottleneck(kind) {
+  const key = String(kind || '');
+  if (key === 'compute') return '计算';
+  if (key === 'HBM-BW') return 'HBM 带宽';
+  if (key === 'vector') return '向量';
+  if (key === 'comm') return '通信';
+  if (key === 'overhead') return '开销';
+  if (key === 'OOM') return 'OOM';
+  return key || '—';
+}
+function rfRegime(regime) {
+  const key = String(regime || '');
+  if (key === 'compute') return '计算';
+  if (key === 'memory') return '访存';
+  if (key === 'vector') return '向量';
+  if (key === 'comm') return '通信';
+  if (key === 'overhead') return '开销';
+  return key || '—';
+}
+function rfSat(flag) {
+  if (flag === true) return '饱和';
+  if (flag === false) return '未饱和';
+  return '—';
+}
+function rfIsLlm(m) {
+  if (!m) return false;
+  const d = String(m.domain || '');
+  if (d !== 'llm' && d !== 'vlm') return false;
+  if (m.kv_cache === false) return false;
+  return true;
+}
+function rfErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0 || s.indexOf('roofline insight needs') >= 0
+      || s.indexOf('domain') >= 0) {
+    return 'Roofline 洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型，不要使用 gen / ASR / TTS / 蛋白质模型。';
+  }
+  if (s.indexOf('unknown chip') >= 0 || s.indexOf('chip must') >= 0) {
+    return '芯片须为已知芯片 id。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请提高 TP，降低 batch / 上下文，或换更大 HBM。';
+  }
+  if (s.indexOf('multipliers') >= 0 || s.indexOf('multiplier') >= 0) {
+    return '规格倍率须为 1 到 16 个正有限数，且不超过 16。';
+  }
+  if (s.indexOf('axes') >= 0 || s.indexOf('axis') >= 0) {
+    return '硬件轴须为 compute、hbm_bw、interconnect、vector 或 sram。';
+  }
+  if (s.indexOf('tp') >= 0) {
+    return 'TP 须为 1 到 64 的整数。';
+  }
+  if (s.indexOf('dtype') >= 0) {
+    return 'dtype 须为 bf16、fp16、fp8、int8、int4、nvfp4 或 mxfp4。';
+  }
+  if (s.indexOf('batch_size') >= 0 || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('prompt_len') >= 0 || s.indexOf('prompt') >= 0) {
+    return 'prompt 须为正整数。';
+  }
+  if (s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return '输出长度须为正整数。';
+  }
+  return s;
+}
+function rfReadMults(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > RF_LIST_MAX) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || !(n > 0) || n > RF_MULT_MAX) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function rfNoticeText(m) {
+  if (rfIsLlm(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  const dom = (m && m.domain) ? String(m.domain) : '非自回归';
+  return name + ' 是 ' + dom + ' 模型，不是自回归 LLM / VLM。Roofline 洞察需要带 KV cache 的 LLM / VLM。可一键切换到默认模型 '
+    + RF_DEFAULT_MODEL + '，或手动选择其他自回归模型后再运行。';
+}
+function syncRooflineInputs() {
+  const notice = $('ins-rf-notice');
+  const swEl = $('ins-rf-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = rfNoticeText(m);
+  if (swEl) swEl.hidden = rfIsLlm(m);
+  const multEl = $('ins-rf-mult');
+  if (multEl && !multEl.dataset.touched && !String(multEl.value || '').trim()) {
+    multEl.value = RF_MULT_DEFAULT.join(', ');
+  }
+}
+function rfSwitchDefault() {
+  if (!S.byId || !S.byId[RF_DEFAULT_MODEL]) {
+    $('ins-rf-status').textContent = '错误：目录中没有默认模型 ' + RF_DEFAULT_MODEL;
+    $('ins-rf-status').dataset.done = '1';
+    return;
+  }
+  setModel(RF_DEFAULT_MODEL);
+  syncRooflineInputs();
+  $('ins-rf-status').textContent = '已切换到 ' + RF_DEFAULT_MODEL + '，可运行微架构规格灵敏度与算子 Roofline';
+  $('ins-rf-status').dataset.done = '1';
+}
+function rfPhaseMarks(ph) {
+  const marks = [];
+  if (!ph) return marks;
+  if (ph.latency_s != null) marks.push('延迟 ' + num(ph.latency_s) + ' s');
+  if (ph.latency_ms != null) marks.push(num(ph.latency_ms) + ' ms');
+  if (ph.ttft_s != null) marks.push('TTFT ' + num(ph.ttft_s) + ' s');
+  if (ph.tpot_ms != null) marks.push('TPOT ' + num(ph.tpot_ms) + ' ms');
+  if (ph.tok_per_s != null) marks.push(num(ph.tok_per_s) + ' tok/s');
+  if (ph.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (ph.bound) marks.push(String(ph.bound));
+  if (ph.bound_regime) marks.push(rfRegime(ph.bound_regime));
+  if (ph.dominant_bottleneck) marks.push(rfBottleneck(ph.dominant_bottleneck));
+  if (ph.flops != null) marks.push(num(ph.flops) + ' FLOP');
+  if (ph.dram_bytes != null) marks.push(num(ph.dram_bytes) + ' B');
+  if (ph.arithmetic_intensity != null) marks.push('算术强度 ' + num(ph.arithmetic_intensity));
+  if (ph.achieved_tflops != null) marks.push(num(ph.achieved_tflops) + ' TFLOPs');
+  if (ph.hbm_bw_util_pct != null) marks.push('HBM BW ' + rfPct(ph.hbm_bw_util_pct));
+  if (ph.hbm_need_gib != null) marks.push('HBM 需求 ' + num(ph.hbm_need_gib) + ' GiB');
+  if (ph.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(ph.hbm_cap_gib) + ' GiB');
+  if (ph.error) marks.push(String(ph.error));
+  const warns = rfList(ph.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function rfHwMarks(hw) {
+  const marks = [];
+  if (!hw) return marks;
+  if (hw.chip) marks.push(String(hw.chip));
+  if (hw.freq_ghz != null) marks.push(num(hw.freq_ghz) + ' GHz');
+  if (hw.peak_bf16_tflops != null) marks.push('BF16 ' + num(hw.peak_bf16_tflops) + ' TFLOPs');
+  if (hw.peak_dtype_tflops != null) marks.push('dtype 峰值 ' + num(hw.peak_dtype_tflops) + ' TFLOPs');
+  if (hw.dtype) marks.push(String(hw.dtype));
+  if (hw.hbm_GBps != null) marks.push('HBM ' + num(hw.hbm_GBps) + ' GB/s');
+  if (hw.hbm_raw_GBps != null) marks.push('HBM 原始 ' + num(hw.hbm_raw_GBps) + ' GB/s');
+  if (hw.mem_id) marks.push(String(hw.mem_id));
+  if (hw.link_GBps != null) marks.push('互连 ' + num(hw.link_GBps) + ' GB/s');
+  if (hw.vector_lanes != null) marks.push('向量通道 ' + rfIntText(hw.vector_lanes));
+  if (hw.vector_gops != null) marks.push(num(hw.vector_gops) + ' GOPS');
+  if (hw.sfu_per_cycle != null) marks.push('SFU ' + num(hw.sfu_per_cycle) + '/cycle');
+  if (hw.sram_mib != null) marks.push('SRAM ' + num(hw.sram_mib) + ' MiB');
+  if (hw.sram_port_Bpc != null) marks.push('SRAM 端口 ' + num(hw.sram_port_Bpc) + ' B/cycle');
+  if (hw.sram_port_GBps != null) marks.push('SRAM ' + num(hw.sram_port_GBps) + ' GB/s');
+  if (hw.ridge_flop_per_byte != null) marks.push('ridge ' + num(hw.ridge_flop_per_byte) + ' FLOP/B');
+  return marks;
+}
+function rfRankClass(row) {
+  const bits = [];
+  if (!row) return null;
+  if (row.rank === 1) bits.push('top');
+  if (row.saturated) bits.push('sat');
+  return bits.join(' ') || null;
+}
+function rfRankMarks(row) {
+  const marks = [];
+  if (!row) return marks;
+  if (row.rank != null) marks.push('#' + rfIntText(row.rank));
+  if (row.axis) marks.push(rfAxis(row.axis));
+  if (row.speedup_at_2x != null) marks.push('2x ' + num(row.speedup_at_2x));
+  if (row.speedup_at_4x != null) marks.push('4x ' + num(row.speedup_at_4x));
+  if (row.elasticity != null) marks.push('弹性 ' + num(row.elasticity));
+  if (row.saturated === true) marks.push('饱和');
+  else if (row.saturated === false) marks.push('未饱和');
+  if (row.score != null) marks.push('得分 ' + num(row.score));
+  if (row.rank === 1) marks.push('Top-1');
+  return marks;
+}
+function rfRankTable(rows, title) {
+  const list = rfList(rows);
+  const head = ['排名', '硬件轴', '2x 加速', '4x 加速', '弹性', '饱和', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 1 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '无' + (title || '升级') + '排序')))];
+  }
+  const body = list.map((row) => h('tr', { class: rfRankClass(row) },
+    h('td', {}, rfIntText(row.rank)),
+    h('td', { class: 'l' }, rfAxis(row.axis)),
+    h('td', {}, num(row.speedup_at_2x)),
+    h('td', {}, num(row.speedup_at_4x)),
+    h('td', {}, num(row.elasticity)),
+    h('td', {}, rfSat(row.saturated)),
+    h('td', { class: 'l' }, rfRankMarks(row).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 1 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function rfCoMarks(syn) {
+  const marks = [];
+  if (!syn) return marks;
+  if (syn.axis_a) marks.push(rfAxis(syn.axis_a));
+  if (syn.axis_b) marks.push(rfAxis(syn.axis_b));
+  if (syn.speedup_a != null) marks.push('A ' + num(syn.speedup_a));
+  if (syn.speedup_b != null) marks.push('B ' + num(syn.speedup_b));
+  if (syn.speedup_both != null) marks.push('同时 ' + num(syn.speedup_both));
+  if (syn.additive_speedup != null) marks.push('可加 ' + num(syn.additive_speedup));
+  if (syn.synergy != null) marks.push('协同 ' + num(syn.synergy));
+  if (syn.super_additive) marks.push('超加性');
+  else if (syn.super_additive === false) marks.push('接近可加');
+  return marks;
+}
+function rfCoTable(co) {
+  const head = ['阶段', '轴 A 2x', '轴 B 2x', '同时 2x', '可加预期', '协同余量', '标记'];
+  if (!co) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '无协同放大结果')))];
+  }
+  const axes = rfList(co.axes);
+  const rows = [
+    ['Prefill', co.prefill],
+    ['Decode', co.decode],
+  ];
+  const body = rows.map((pair) => {
+    const syn = pair[1] || {};
+    return h('tr', { class: syn.super_additive ? 'top' : null },
+      h('td', { class: 'l' }, pair[0]
+        + (axes.length ? (' · ' + rfJoin(axes.map((a) => rfAxis(a)))) : '')
+        + (co.multiplier == null ? '' : (' · ' + num(co.multiplier) + 'x'))),
+      h('td', {}, num(syn.speedup_a)),
+      h('td', {}, num(syn.speedup_b)),
+      h('td', {}, num(syn.speedup_both)),
+      h('td', {}, num(syn.additive_speedup)),
+      h('td', {}, num(syn.synergy)),
+      h('td', { class: 'l' }, rfCoMarks(syn).map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  const alone = co.alone || {};
+  const both = co.both || {};
+  axes.forEach((axis) => {
+    const one = alone[axis] || {};
+    body.push(h('tr', {},
+      h('td', { class: 'l' }, '单独 ' + rfAxis(axis)),
+      h('td', {}, 'Prefill ' + num(one.prefill_speedup)),
+      h('td', {}, 'Decode ' + num(one.decode_speedup)),
+      h('td', {}, '—'),
+      h('td', {}, '—'),
+      h('td', {}, '—'),
+      h('td', { class: 'l' }, [
+        one.prefill_speedup == null ? null : h('span', { class: 'badge' }, 'Prefill ' + num(one.prefill_speedup)),
+        one.decode_speedup == null ? null : h('span', { class: 'badge' }, 'Decode ' + num(one.decode_speedup)),
+      ])));
+  });
+  body.push(h('tr', { class: 'top' },
+    h('td', { class: 'l' }, '同时放大'),
+    h('td', {}, 'Prefill ' + num(both.prefill_speedup)),
+    h('td', {}, 'Decode ' + num(both.decode_speedup)),
+    h('td', {}, '—'),
+    h('td', {}, '—'),
+    h('td', {}, '—'),
+    h('td', { class: 'l' }, [
+      both.prefill_speedup == null ? null : h('span', { class: 'badge' }, 'Prefill ' + num(both.prefill_speedup)),
+      both.decode_speedup == null ? null : h('span', { class: 'badge' }, 'Decode ' + num(both.decode_speedup)),
+    ])));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function rfSensClass(sw) {
+  const bits = [];
+  if (!sw) return null;
+  if (sw.saturated) bits.push('sat');
+  return bits.join(' ') || null;
+}
+function rfSensMarks(sw) {
+  const marks = [];
+  if (!sw) return marks;
+  if (sw.axis) marks.push(rfAxis(sw.axis));
+  if (sw.prefill_elasticity != null) marks.push('Prefill 弹性 ' + num(sw.prefill_elasticity));
+  if (sw.decode_elasticity != null) marks.push('Decode 弹性 ' + num(sw.decode_elasticity));
+  if (sw.elasticity_from != null) marks.push('从 ' + num(sw.elasticity_from) + 'x');
+  if (sw.elasticity_to != null) marks.push('到 ' + num(sw.elasticity_to) + 'x');
+  if (sw.prefill_speedup_at_2x != null) marks.push('Prefill 2x ' + num(sw.prefill_speedup_at_2x));
+  if (sw.decode_speedup_at_2x != null) marks.push('Decode 2x ' + num(sw.decode_speedup_at_2x));
+  if (sw.prefill_speedup_at_4x != null) marks.push('Prefill 4x ' + num(sw.prefill_speedup_at_4x));
+  if (sw.decode_speedup_at_4x != null) marks.push('Decode 4x ' + num(sw.decode_speedup_at_4x));
+  if (sw.speedup_at_2x != null) marks.push('综合 2x ' + num(sw.speedup_at_2x));
+  if (sw.speedup_at_4x != null) marks.push('综合 4x ' + num(sw.speedup_at_4x));
+  if (sw.prefill_saturated === true) marks.push('Prefill 饱和');
+  if (sw.decode_saturated === true) marks.push('Decode 饱和');
+  if (sw.saturated === true) marks.push('综合饱和');
+  const pts = rfList(sw.points);
+  if (pts.length) marks.push(pts.length + ' 个倍率点');
+  return marks;
+}
+function rfPointMarks(pt) {
+  const marks = [];
+  if (!pt) return marks;
+  if (pt.multiplier != null) marks.push(num(pt.multiplier) + 'x');
+  if (pt.prefill_s != null) marks.push('Prefill ' + num(pt.prefill_s) + ' s');
+  if (pt.decode_s != null) marks.push('Decode ' + num(pt.decode_s) + ' s');
+  if (pt.prefill_ms != null) marks.push('Prefill ' + num(pt.prefill_ms) + ' ms');
+  if (pt.decode_ms != null) marks.push('Decode ' + num(pt.decode_ms) + ' ms');
+  if (pt.prefill_speedup != null) marks.push('Prefill 加速 ' + num(pt.prefill_speedup));
+  if (pt.decode_speedup != null) marks.push('Decode 加速 ' + num(pt.decode_speedup));
+  if (pt.prefill_bound) marks.push('Prefill ' + String(pt.prefill_bound));
+  if (pt.decode_bound) marks.push('Decode ' + String(pt.decode_bound));
+  if (pt.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (pt.error) marks.push(String(pt.error));
+  return marks;
+}
+function rfSensTable(rows) {
+  const list = rfList(rows);
+  const head = ['硬件轴', 'Prefill 2x / 4x', 'Decode 2x / 4x', '弹性', '饱和', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 5 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 6 }, '无规格灵敏度扫描')))];
+  }
+  const body = [];
+  list.forEach((sw) => {
+    body.push(h('tr', { class: rfSensClass(sw) },
+      h('td', { class: 'l' }, rfAxis(sw.axis)),
+      h('td', {}, num(sw.prefill_speedup_at_2x) + ' / ' + num(sw.prefill_speedup_at_4x)),
+      h('td', {}, num(sw.decode_speedup_at_2x) + ' / ' + num(sw.decode_speedup_at_4x)),
+      h('td', {}, 'P ' + num(sw.prefill_elasticity) + ' · D ' + num(sw.decode_elasticity)),
+      h('td', {}, rfSat(sw.saturated)
+        + (sw.prefill_saturated === true ? ' · Prefill' : '')
+        + (sw.decode_saturated === true ? ' · Decode' : '')),
+      h('td', { class: 'l' }, rfSensMarks(sw).map((lab) => h('span', { class: 'badge' }, lab)))));
+    rfList(sw.points).forEach((pt) => {
+      body.push(h('tr', { class: pt.multiplier === 1 ? 'base' : (pt.fits_hbm === false ? 'oom' : null) },
+        h('td', { class: 'l' }, rfAxis(sw.axis) + ' · ' + num(pt.multiplier) + 'x'),
+        h('td', {}, num(pt.prefill_ms) + ' ms · ' + num(pt.prefill_speedup) + 'x'),
+        h('td', {}, num(pt.decode_ms) + ' ms · ' + num(pt.decode_speedup) + 'x'),
+        h('td', {}, (pt.prefill_bound || '—') + ' / ' + (pt.decode_bound || '—')),
+        h('td', {}, pt.fits_hbm ? 'fits_hbm' : 'OOM'),
+        h('td', { class: 'l' }, rfPointMarks(pt).map((lab) => h('span', { class: 'badge' }, lab)))));
+    });
+  });
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 5 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function rfStageTable(rows) {
+  const list = rfList(rows);
+  const head = ['Stage', '延迟', '份额', 'FLOPs', '字节', '算术强度', '约束域', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无 stage 拆分')))];
+  }
+  const body = list.map((st) => h('tr', {},
+    h('td', { class: 'l' }, 'S' + rfIntText(st.index)
+      + (rfList(st.layers).length ? (' · L' + rfJoin(st.layers)) : '')),
+    h('td', {}, num(st.latency_ms) + ' ms'),
+    h('td', {}, rfPct(st.share_pct)),
+    h('td', {}, num(st.flops)),
+    h('td', {}, num(st.bytes)),
+    h('td', {}, num(st.arithmetic_intensity)),
+    h('td', {}, (st.bound || '—') + (st.bound_regime ? (' · ' + rfRegime(st.bound_regime)) : '')),
+    h('td', { class: 'l' }, [
+      st.t_compute_ms == null ? null : h('span', { class: 'badge' }, '计算 ' + num(st.t_compute_ms) + ' ms'),
+      st.t_dram_ms == null ? null : h('span', { class: 'badge' }, 'DRAM ' + num(st.t_dram_ms) + ' ms'),
+      st.t_vector_ms == null ? null : h('span', { class: 'badge' }, '向量 ' + num(st.t_vector_ms) + ' ms'),
+      st.t_link_ms == null ? null : h('span', { class: 'badge' }, '互连 ' + num(st.t_link_ms) + ' ms'),
+      st.t_sync_ms == null ? null : h('span', { class: 'badge' }, '同步 ' + num(st.t_sync_ms) + ' ms'),
+    ])));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function rfOpTable(rows) {
+  const list = rfList(rows);
+  const head = ['算子', '延迟', '份额', 'FLOPs', '字节', '算术强度', '约束域', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无算子 Roofline 拆分')))];
+  }
+  const body = list.map((op) => h('tr', {},
+    h('td', { class: 'l' }, op.name || '—'),
+    h('td', {}, num(op.latency_ms) + ' ms'),
+    h('td', {}, rfPct(op.share_pct)),
+    h('td', {}, num(op.flops)),
+    h('td', {}, num(op.bytes)),
+    h('td', {}, num(op.arithmetic_intensity)),
+    h('td', {}, rfRegime(op.bound_regime)),
+    h('td', { class: 'l' }, [
+      op.kind ? h('span', { class: 'badge' }, String(op.kind)) : null,
+      op.count == null ? null : h('span', { class: 'badge' }, '×' + rfIntText(op.count)),
+    ])));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function rfRecs(rows) {
+  const list = rfList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.axis ? (' · ' + rfAxis(rec.axis)) : '')
+      + (rfList(rec.axes).length ? (' · ' + rfJoin(rfList(rec.axes).map((a) => rfAxis(a)))) : ''))));
+}
+async function runInsightRoofline() {
+  const v0 = S.ver;
+  const multEl = $('ins-rf-mult');
+  const m = model();
+  syncRooflineInputs();
+  if (!rfIsLlm(m)) {
+    $('ins-rf-status').textContent = '错误：' + rfNoticeText(m);
+    $('ins-rf-status').dataset.done = '1';
+    return;
+  }
+  const multipliers = rfReadMults(multEl);
+  if (multipliers === undefined) {
+    $('ins-rf-status').textContent = '错误：规格倍率须为 1 到 16 个正有限数，且不超过 16';
+    $('ins-rf-status').dataset.done = '1';
+    return;
+  }
+  const sv = (S.sc && S.sc.serving) ? S.sc.serving : {};
+  const layNow = (S.sc && S.sc.layout) ? S.sc.layout : {};
+  const batch = Number.isInteger(sv.batch) && sv.batch >= 1 && sv.batch <= RF_SERVING_MAX ? sv.batch : null;
+  const prompt = Number.isInteger(sv.prompt) && sv.prompt >= 1 ? sv.prompt
+    : (Number.isInteger(sv.ctx) && sv.ctx >= 1 ? sv.ctx : null);
+  const gen = Number.isInteger(sv.out_len) && sv.out_len >= 1 && sv.out_len <= RF_SERVING_MAX ? sv.out_len : null;
+  const tpNow = Number.isInteger(layNow.tp) && layNow.tp >= 1 && layNow.tp <= RF_TP_MAX ? layNow.tp : null;
+  const dtype = S.wiW ? String(S.wiW) : null;
+  const chip = S.preset ? String(S.preset) : null;
+  $('ins-rf-status').textContent = '计算中（微架构规格灵敏度与算子 Roofline）…';
+  delete $('ins-rf-status').dataset.done;
+  try {
+    const r = await track(req('insight_roofline', '/api/insight_roofline', body({
+      multipliers: multipliers, chip: chip, dtype: dtype, tp: tpNow,
+      batch: batch, prompt_len: prompt, gen_len: gen,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const hw = base.hardware || {};
+    const lay = r.layout || {};
+    const rank = r.upgrade_ranking || {};
+    const co = r.co_scaling || null;
+    const ops = r.operators || {};
+    const pre = base.prefill || {};
+    const dec = base.decode || {};
+    const opPre = ops.prefill || {};
+    const opDec = ops.decode || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const topP = sum.top_prefill_axis || ((rank.prefill && rank.prefill[0]) ? rank.prefill[0].axis : null);
+    const topD = sum.top_decode_axis || ((rank.decode && rank.decode[0]) ? rank.decode[0].axis : null);
+    const topC = sum.top_combined_axis || ((rank.combined && rank.combined[0]) ? rank.combined[0].axis : null);
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.roofline ? ' · Roofline' : ''),
+      (r.chip || '—') + ' · ' + rfIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + rfIntText(lay.tp) + ' PP' + rfIntText(lay.pp) + ' EP' + rfIntText(lay.ep)
+        + ' DP' + rfIntText(lay.dp),
+      'batch ' + rfIntText(r.batch) + ' · prompt ' + rfIntText(r.prompt_len)
+        + (r.prompt == null ? '' : (' · prompt ' + rfIntText(r.prompt)))
+        + ' · gen ' + rfIntText(r.gen_len)
+        + (r.output_len == null ? '' : (' · output_len ' + rfIntText(r.output_len)))
+        + (r.out_len == null ? '' : (' · out_len ' + rfIntText(r.out_len)))
+        + ' · ctx ' + rfIntText(r.ctx)
+        + (r.dtype ? (' · ' + String(r.dtype)) : '')
+        + ' · TP ' + rfIntText(r.tp),
+      '倍率 ' + rfJoin(r.multipliers) + ' · 轴 ' + rfJoin(r.axes),
+      'ridge ' + num(base.ridge_flop_per_byte) + ' FLOP/B'
+        + (base.peak_dtype_tflops == null ? '' : (' · 峰值 ' + num(base.peak_dtype_tflops) + ' TFLOPs')),
+      'Prefill TTFT ' + num(base.ttft_s) + ' s'
+        + (base.ttft_ms == null ? '' : (' · ' + num(base.ttft_ms) + ' ms'))
+        + ' · ' + rfBottleneck(base.prefill_bottleneck)
+        + (base.prefill_bound ? (' · ' + String(base.prefill_bound)) : ''),
+      'Decode TPOT ' + num(base.tpot_ms) + ' ms'
+        + (base.tpot_s == null ? '' : (' · ' + num(base.tpot_s) + ' s'))
+        + ' · ' + rfBottleneck(base.decode_bottleneck)
+        + (base.decode_bound ? (' · ' + String(base.decode_bound)) : ''),
+      '达到 Prefill ' + num(base.prefill_achieved_tflops) + ' TFLOPs · Decode '
+        + num(base.decode_achieved_tflops) + ' TFLOPs'
+        + ' · HBM BW Prefill ' + rfPct(base.prefill_hbm_bw_util_pct)
+        + ' · Decode ' + rfPct(base.decode_hbm_bw_util_pct),
+      '算术强度 Prefill ' + num(base.prefill_arithmetic_intensity)
+        + ' · Decode ' + num(base.decode_arithmetic_intensity),
+      (base.fits_hbm ? 'fits_hbm' : 'HBM 放不下')
+        + ' · HBM ' + num(base.hbm_need_gib) + ' / ' + num(base.hbm_cap_gib) + ' GiB'
+        + ' · ' + num(base.tok_per_s) + ' tok/s'
+        + (base.tok_per_s_per_chip == null ? '' : (' · ' + num(base.tok_per_s_per_chip) + ' tok/s/chip')),
+      'Top-1 Prefill ' + rfAxis(topP) + ' · Decode ' + rfAxis(topD) + ' · 综合 ' + rfAxis(topC),
+      rank.question ? String(rank.question) : '',
+      (hw.chip ? ('硬件 ' + String(hw.chip)) : '')
+        + (hw.hbm_GBps == null ? '' : (' · HBM ' + num(hw.hbm_GBps) + ' GB/s'))
+        + (hw.peak_dtype_tflops == null ? '' : (' · 峰值 ' + num(hw.peak_dtype_tflops) + ' TFLOPs')),
+      'Prefill ' + rfBottleneck(pre.dominant_bottleneck)
+        + (pre.bound ? (' · ' + String(pre.bound)) : '')
+        + (pre.arithmetic_intensity == null ? '' : (' · 强度 ' + num(pre.arithmetic_intensity))),
+      'Decode ' + rfBottleneck(dec.dominant_bottleneck)
+        + (dec.bound ? (' · ' + String(dec.bound)) : '')
+        + (dec.arithmetic_intensity == null ? '' : (' · 强度 ' + num(dec.arithmetic_intensity))),
+      opPre.bound ? ('Prefill 算子 bound ' + String(opPre.bound)
+        + (opPre.bound_regime ? (' · ' + rfRegime(opPre.bound_regime)) : '')) : '',
+      opDec.bound ? ('Decode 算子 bound ' + String(opDec.bound)
+        + (opDec.bound_regime ? (' · ' + rfRegime(opDec.bound_regime)) : '')) : '',
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after hardware-axis replacement',
+      '评估 ' + rfIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-rf-summary').textContent = bits.join(' · ');
+    put($('ins-rf-recs'), rfRecs(recs));
+    put($('ins-rf-kpis'),
+      kpi('芯片 ridge 点',
+        num(base.ridge_flop_per_byte) + ' FLOP/B',
+        (hw.peak_dtype_tflops == null ? '' : (num(hw.peak_dtype_tflops) + ' TFLOPs · '))
+          + (hw.hbm_GBps == null ? '' : ('HBM ' + num(hw.hbm_GBps) + ' GB/s'))
+          + (hw.dtype ? (' · ' + String(hw.dtype)) : '')
+          + (sum.ridge_flop_per_byte == null ? '' : (' · 摘要 ' + num(sum.ridge_flop_per_byte))),
+        ''),
+      kpi('Prefill TTFT',
+        num(base.ttft_ms) + ' ms',
+        (base.ttft_s == null ? '' : (num(base.ttft_s) + ' s · '))
+          + rfBottleneck(base.prefill_bottleneck || sum.prefill_bottleneck)
+          + (pre.arithmetic_intensity == null ? '' : (' · 强度 ' + num(pre.arithmetic_intensity)))
+          + (pre.tok_per_s == null ? '' : (' · ' + num(pre.tok_per_s) + ' tok/s')),
+        ''),
+      kpi('Decode TPOT',
+        num(base.tpot_ms) + ' ms',
+        rfBottleneck(base.decode_bottleneck || sum.decode_bottleneck)
+          + (dec.arithmetic_intensity == null ? '' : (' · 强度 ' + num(dec.arithmetic_intensity)))
+          + (base.tok_per_s == null ? '' : (' · ' + num(base.tok_per_s) + ' tok/s')),
+        ''),
+      kpi('达到算力 / HBM BW',
+        num(base.prefill_achieved_tflops) + ' / ' + num(base.decode_achieved_tflops) + ' TFLOPs',
+        'Prefill BW ' + rfPct(base.prefill_hbm_bw_util_pct)
+          + ' · Decode BW ' + rfPct(base.decode_hbm_bw_util_pct)
+          + (pre.achieved_tflops == null ? '' : (' · Prefill ' + num(pre.achieved_tflops)))
+          + (dec.hbm_bw_util_pct == null ? '' : (' · Decode ' + rfPct(dec.hbm_bw_util_pct))),
+        ''),
+      kpi('HBM',
+        base.fits_hbm ? 'fits_hbm' : 'OOM',
+        num(base.hbm_need_gib) + ' / ' + num(base.hbm_cap_gib) + ' GiB'
+          + (pre.fits_hbm === false || dec.fits_hbm === false ? ' · 阶段放不下' : ''),
+        base.fits_hbm === false ? 'warn' : 'good'),
+      kpi('Top-1 升级',
+        rfAxis(topC),
+        'Prefill ' + rfAxis(topP) + ' · Decode ' + rfAxis(topD)
+          + (co && co.axes ? (' · 协同 ' + rfJoin(rfList(co.axes).map((a) => rfAxis(a)))) : ''),
+        ''));
+    put($('ins-rf-rank-p'), rfRankTable(rank.prefill, 'Prefill'));
+    put($('ins-rf-rank-d'), rfRankTable(rank.decode, 'Decode'));
+    put($('ins-rf-rank-c'), rfRankTable(rank.combined, '综合'));
+    put($('ins-rf-co'), rfCoTable(co));
+    put($('ins-rf-sens'), rfSensTable(r.sensitivity));
+    put($('ins-rf-pre-st'), rfStageTable(opPre.stages || pre.stages));
+    put($('ins-rf-pre-op'), rfOpTable(opPre.operators || pre.operators));
+    put($('ins-rf-dec-st'), rfStageTable(opDec.stages || dec.stages));
+    put($('ins-rf-dec-op'), rfOpTable(opDec.operators || dec.operators));
+    $('ins-rf-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (base.ttft_ms == null ? '' : (' · TTFT ' + num(base.ttft_ms) + ' ms'))
+      + (base.tpot_ms == null ? '' : (' · TPOT ' + num(base.tpot_ms) + ' ms'))
+      + (topC ? (' · Top-1 ' + rfAxis(topC)) : '')
+      + staleTag(v0);
+    $('ins-rf-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-rf-status').textContent = '错误：' + rfErrText(raw);
+    $('ins-rf-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -11370,6 +11978,7 @@ function paintPanel() {
   syncGenInputs();
   syncChipInputs();
   syncBioInputs();
+  syncRooflineInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -11677,6 +12286,7 @@ async function init() {
   syncGenInputs();
   syncChipInputs();
   syncBioInputs();
+  syncRooflineInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -11781,6 +12391,9 @@ async function init() {
   $('ins-bio-sla').addEventListener('input', () => { $('ins-bio-sla').dataset.touched = '1'; });
   $('ins-bio-compare').addEventListener('change', () => { $('ins-bio-compare').dataset.touched = '1'; });
   $('ins-bio-models').addEventListener('input', () => { $('ins-bio-models').dataset.touched = '1'; });
+  $('ins-rf-run').addEventListener('click', runInsightRoofline);   // 0.580
+  $('ins-rf-switch').addEventListener('click', rfSwitchDefault);
+  $('ins-rf-mult').addEventListener('input', () => { $('ins-rf-mult').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

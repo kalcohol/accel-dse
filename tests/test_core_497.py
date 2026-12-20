@@ -44,7 +44,7 @@ def _mtp(m):
 
 
 def test_version():
-    assert __version__ == "0.579.0"
+    assert __version__ == "0.580.0"
 
 
 def test_ling32_reuses_bailing_vl():
