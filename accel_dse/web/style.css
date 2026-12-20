@@ -496,3 +496,19 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-moe-chart svg rect, #ins-moe-batch-chart svg rect { cursor: pointer; }
 #ins-moe-chart svg rect:hover, #ins-moe-batch-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.572: multimodal vision / audio tower and Omni pipeline */
+#ins-omni-kpis { margin: 8px 0; }
+#ins-omni-kpis .badge { margin-right: 4px; }
+#ins-omni-recs { margin: 8px 0; }
+#ins-omni-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-omni-notice { margin: 8px 0; }
+#ins-omni-tbl tr.base td, #ins-omni-res-tbl tr.base td, #ins-omni-audio-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-omni-tbl tr.oom td, #ins-omni-res-tbl tr.oom td, #ins-omni-audio-tbl tr.oom td,
+#ins-omni-tbl tr.sla td, #ins-omni-res-tbl tr.sla td, #ins-omni-audio-tbl tr.sla td { color: var(--danger); }
+#ins-omni-tbl td .badge, #ins-omni-res-tbl td .badge, #ins-omni-audio-tbl td .badge,
+#ins-omni-cmp td .badge { margin: 0 4px 2px 0; }
+#ins-omni-cmp tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-omni-cmp tr.oom td { color: var(--danger); }
+#ins-omni-chart svg rect { cursor: pointer; }
+#ins-omni-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+

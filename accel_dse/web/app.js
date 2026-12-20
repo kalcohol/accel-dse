@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -590,6 +590,7 @@ function cardsNote() {
   syncPowerTcoInputs();
   syncContextInputs();
   syncMoeInputs();
+  syncOmniInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -746,7 +747,8 @@ function invalidate() {
   // 0.561: + the power / energy / TCO panel (channel insight_power_tco is the req() cancel key)
   // 0.565: + the long-context / attention-architecture panel (channel insight_context is the req() cancel key)
   // 0.569: + the MoE expert-parallel / All-to-All panel (channel insight_moe is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.572: + the multimodal vision / audio tower panel (channel insight_omni is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -8234,6 +8236,713 @@ async function runInsightMoe() {
   }
 }
 
+/* 0.572: Multimodal vision / audio tower and Omni pipeline (/api/insight_omni, core/omni_insight.py).
+   Text goes through h() / textContent. The insight_omni channel aborts the previous run. */
+const OM_SERVING_MAX = 16777216;
+const OM_SLA_MAX = 1e9;
+const OM_IMAGE_MAX = 64;
+const OM_SIDE_MAX = 16384;
+const OM_AUDIO_MAX = 36000;
+const OM_DEFAULT_MODEL = 'qwen3-vl-8b';
+const OM_IMAGE_DEFAULT = [0, 1, 2, 4, 8, 16, 32];
+const OM_RES_DEFAULT = [448, 768, 1024, 1280];
+const OM_AUDIO_DEFAULT = [0, 1, 5, 10, 30];
+function omIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function omList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function omJoin(xs) {
+  const list = omList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function omPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function omWall(wall) {
+  const key = String(wall || '');
+  if (key === 'vision_encoder') return '视觉编码器';
+  if (key === 'audio_encoder') return '音频编码器';
+  if (key === 'visual_token_prefill') return '视觉 token LLM prefill';
+  if (key === 'hbm_capacity') return 'HBM 容量';
+  if (key === 'llm_prefill') return '文本 LLM prefill';
+  if (key === 'none') return '尚未碰到墙';
+  return key || '—';
+}
+function omKind(kind) {
+  const key = String(kind || '');
+  if (key === 'vision_tower') return '视觉塔';
+  if (key === 'visual_token_prefill') return '视觉 token LLM prefill';
+  return key || '—';
+}
+function omSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function omCross(x, y, color) {
+  const d = 4.5;
+  return omSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function omHasVision(m) {
+  if (!m || !m.vision) return false;
+  return m.domain !== 'asr';
+}
+function omHasAudio(m) {
+  if (!m) return false;
+  const d = String(m.domain || '');
+  return d === 'omni' || d === 'asr';
+}
+function omIsMultimodal(m) {
+  return omHasVision(m) || omHasAudio(m);
+}
+function omErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('vision or audio tower') >= 0 || s.indexOf('multimodal') >= 0) {
+    return '多模态洞察需要带视觉塔或音频编码器的 VLM / Omni 模型。请切换到 qwen3-vl-8b 等目录多模态模型，不要使用纯文本模型。';
+  }
+  if (s.indexOf('autoregressive') >= 0) {
+    return '多模态洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型。';
+  }
+  if (s.indexOf('audio encoder') >= 0 || s.indexOf('audio_seconds') >= 0 || s.indexOf('audio_s') >= 0) {
+    return '音频秒扫描需要带音频编码器的 Omni / ASR 模型。视觉-only 模型请留空音频秒，或切换到 Omni 模型。';
+  }
+  if (s.indexOf('vision tower') >= 0 || s.indexOf('image_counts') >= 0 || s.indexOf('resolutions') >= 0
+      || s.indexOf('serving.images') >= 0 || s.indexOf('serving.videos') >= 0) {
+    return '图像数 / 分辨率扫描需要视觉塔。请切换到 VLM / Omni 模型。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请减少图像数 / 分辨率，降低 batch，或换更大显存。';
+  }
+  if (s.indexOf('image_counts') >= 0 || s.indexOf('n_images') >= 0 || s.indexOf('images') >= 0) {
+    return '图像数须为 0 到 64 的整数。';
+  }
+  if (s.indexOf('resolutions') >= 0 || s.indexOf('image_w') >= 0 || s.indexOf('image_h') >= 0) {
+    return '分辨率须为正整数边长或宽x高。';
+  }
+  if (s.indexOf('batch_size') >= 0 || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('prompt_len') >= 0 || s.indexOf('prompt') >= 0) {
+    return 'prompt 须为正整数。';
+  }
+  if (s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return '输出长度须为正整数。';
+  }
+  if (s.indexOf('max_tpot_ms') >= 0 || s.indexOf('max_ttft_ms') >= 0) {
+    return 'TPOT / TTFT SLA 须为正有限数。';
+  }
+  if (s.indexOf('compare_models') >= 0 || s.indexOf('compare') >= 0) {
+    return '对比模型须为 1 到 16 个已知多模态模型 id。';
+  }
+  return s;
+}
+function omReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function omReadFloats(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function omReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function omReadModels(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 16) return undefined;
+  for (const part of parts) {
+    if (!part) return undefined;
+  }
+  return parts;
+}
+function omReadRes(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const bits = part.split(/[xX×:]/).map((s) => s.trim()).filter(Boolean);
+    if (bits.length === 1) {
+      const n = Number(bits[0]);
+      if (!Number.isInteger(n) || n < 1 || n > OM_SIDE_MAX) return undefined;
+      out.push(n);
+    } else if (bits.length === 2) {
+      const w = Number(bits[0]);
+      const hgt = Number(bits[1]);
+      if (!Number.isInteger(w) || !Number.isInteger(hgt) || w < 1 || hgt < 1
+          || w > OM_SIDE_MAX || hgt > OM_SIDE_MAX) return undefined;
+      out.push([w, hgt]);
+    } else {
+      return undefined;
+    }
+  }
+  return out;
+}
+function omResText(item) {
+  if (item == null) return '—';
+  if (typeof item === 'number') return omIntText(item);
+  if (Array.isArray(item) && item.length === 2) return omIntText(item[0]) + 'x' + omIntText(item[1]);
+  if (item.w != null && item.h != null) return omIntText(item.w) + 'x' + omIntText(item.h);
+  return String(item);
+}
+function omNoticeText(m) {
+  if (omIsMultimodal(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  return name + ' 是纯文本或非多模态模型。多模态洞察需要视觉塔或音频编码器。可一键切换到默认 VLM '
+    + OM_DEFAULT_MODEL + '，或手动选择 Omni 模型后再运行。';
+}
+function syncOmniInputs() {
+  const notice = $('ins-omni-notice');
+  const sw = $('ins-omni-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = omNoticeText(m);
+  if (sw) sw.hidden = omIsMultimodal(m);
+  const imgEl = $('ins-omni-images');
+  if (imgEl && !imgEl.dataset.touched) {
+    const vals = OM_IMAGE_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.images) && S.sc.serving.images >= 0
+        && S.sc.serving.images <= OM_IMAGE_MAX && vals.indexOf(S.sc.serving.images) < 0) {
+      vals.push(S.sc.serving.images);
+    }
+    vals.sort((a, b) => a - b);
+    imgEl.value = vals.join(', ');
+  }
+  const resEl = $('ins-omni-res');
+  if (resEl && !resEl.dataset.touched) {
+    resEl.value = OM_RES_DEFAULT.join(', ');
+  }
+  const audEl = $('ins-omni-audio');
+  if (audEl && !audEl.dataset.touched) {
+    const vals = OM_AUDIO_DEFAULT.slice();
+    if (S.sc && S.sc.serving && isFinite(S.sc.serving.audio_s) && S.sc.serving.audio_s >= 0
+        && S.sc.serving.audio_s <= OM_AUDIO_MAX && vals.indexOf(S.sc.serving.audio_s) < 0) {
+      vals.push(S.sc.serving.audio_s);
+    }
+    vals.sort((a, b) => a - b);
+    audEl.value = vals.join(', ');
+  }
+}
+function omSwitchDefault() {
+  if (!S.byId || !S.byId[OM_DEFAULT_MODEL]) {
+    $('ins-omni-status').textContent = '错误：目录中没有默认 VLM ' + OM_DEFAULT_MODEL;
+    $('ins-omni-status').dataset.done = '1';
+    return;
+  }
+  setModel(OM_DEFAULT_MODEL);
+  if (S.sc && S.sc.serving && (!S.sc.serving.images || S.sc.serving.images < 1)) {
+    S.sc.serving.images = 1;
+    if ($('s-images') && $('s-images')._sync) $('s-images')._sync();
+  }
+  syncOmniInputs();
+  $('ins-omni-status').textContent = '已切换到 ' + OM_DEFAULT_MODEL + '，可运行多模态 / Omni 流水线';
+  $('ins-omni-status').dataset.done = '1';
+}
+function omPointMarks(pt) {
+  const marks = [];
+  if (!pt) return marks;
+  if (pt.images != null) marks.push('图像 ' + omIntText(pt.images));
+  if (pt.image_w != null && pt.image_h != null) {
+    marks.push(omIntText(pt.image_w) + 'x' + omIntText(pt.image_h));
+  }
+  if (pt.videos != null) marks.push('视频 ' + omIntText(pt.videos));
+  if (pt.video_frames != null) marks.push('帧 ' + omIntText(pt.video_frames));
+  if (pt.audio_s != null) marks.push('音频 ' + num(pt.audio_s) + ' s');
+  if (pt.batch != null) marks.push('batch ' + omIntText(pt.batch));
+  if (pt.prompt_len != null) marks.push('prompt ' + omIntText(pt.prompt_len));
+  if (pt.text_prompt != null) marks.push('文本 prompt ' + omIntText(pt.text_prompt));
+  if (pt.expanded_prompt != null) marks.push('展开 prompt ' + omIntText(pt.expanded_prompt));
+  if (pt.out_len != null) marks.push('输出 ' + omIntText(pt.out_len));
+  if (pt.gen_len != null) marks.push('gen_len ' + omIntText(pt.gen_len));
+  if (pt.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (pt.sla_ok) marks.push('SLA 通过');
+  else if (pt.sla_ok === false) marks.push('SLA 未过');
+  if (pt.ttft_ms != null) marks.push('TTFT ' + num(pt.ttft_ms) + ' ms');
+  if (pt.tpot_ms != null) marks.push('TPOT ' + num(pt.tpot_ms) + ' ms');
+  if (pt.prefill_tok_s != null) marks.push('prefill ' + num(pt.prefill_tok_s) + ' tok/s');
+  if (pt.decode_tok_s != null) marks.push(num(pt.decode_tok_s) + ' tok/s');
+  if (pt.vision_tower_ms != null) marks.push('视觉塔 ' + num(pt.vision_tower_ms) + ' ms');
+  if (pt.audio_encoder_ms != null) marks.push('音频编码器 ' + num(pt.audio_encoder_ms) + ' ms');
+  if (pt.tower_ms != null) marks.push('塔合计 ' + num(pt.tower_ms) + ' ms');
+  if (pt.llm_prefill_ms != null) marks.push('LLM prefill ' + num(pt.llm_prefill_ms) + ' ms');
+  if (pt.vision_share_pct != null) marks.push('视觉份额 ' + omPct(pt.vision_share_pct));
+  if (pt.audio_share_pct != null) marks.push('音频份额 ' + omPct(pt.audio_share_pct));
+  if (pt.tower_share_pct != null) marks.push('塔份额 ' + omPct(pt.tower_share_pct));
+  if (pt.llm_prefill_share_pct != null) marks.push('LLM 份额 ' + omPct(pt.llm_prefill_share_pct));
+  if (pt.image_tokens != null) marks.push('视觉 token ' + omIntText(pt.image_tokens));
+  if (pt.audio_tokens != null) marks.push('音频 token ' + omIntText(pt.audio_tokens));
+  if (pt.tokens_per_image != null) marks.push('每图 token ' + omIntText(pt.tokens_per_image));
+  if (pt.visual_tokens != null) marks.push('visual_tokens ' + omIntText(pt.visual_tokens));
+  if (pt.kv_gib != null) marks.push('KV ' + num(pt.kv_gib) + ' GiB');
+  if (pt.kv_bytes != null) marks.push('KV ' + num(pt.kv_bytes) + ' B');
+  if (pt.hbm_need_gib != null) marks.push('HBM 需求 ' + num(pt.hbm_need_gib) + ' GiB');
+  if (pt.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(pt.hbm_cap_gib) + ' GiB');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + omPct(pt.hbm_util_pct));
+  if (pt.rtf != null) marks.push('RTF ' + num(pt.rtf));
+  if (pt.rtf_ttft != null) marks.push('TTFT/音频 ' + num(pt.rtf_ttft));
+  if (pt.asr_encoder_s != null) marks.push('ASR 编码器 ' + num(pt.asr_encoder_s) + ' s');
+  if (pt.asr_first_token_s != null) marks.push('ASR 首 token ' + num(pt.asr_first_token_s) + ' s');
+  if (pt.prefill_bound) marks.push('P ' + String(pt.prefill_bound));
+  if (pt.decode_bound) marks.push('D ' + String(pt.decode_bound));
+  if (pt.error) marks.push(String(pt.error));
+  const warns = omList(pt.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function omSweepClass(row, homeKey, homeVal) {
+  const bits = [];
+  if (row.feasible === false || row.oom || row.fits_hbm === false) bits.push('oom');
+  if (row.sla_ok === false) bits.push('sla');
+  if (homeKey && homeVal != null && row[homeKey] === homeVal) bits.push('base');
+  return bits.join(' ') || null;
+}
+function omSweepMarks(row, homeKey, homeVal) {
+  const marks = omPointMarks(row);
+  if (homeKey && homeVal != null && row[homeKey] === homeVal) marks.push('场景基线');
+  return marks;
+}
+function omVisionTable(rows, homeImages) {
+  const list = omList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['图像数', '视觉 token', '视觉塔', '塔份额', 'LLM prefill', '总 TTFT', 'TPOT', 'KV GiB', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 9 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 10 }, '该模型没有视觉塔，无图像数扫描')))];
+  }
+  const body = list.map((row) => h('tr', { class: omSweepClass(row, 'images', homeImages) },
+    h('td', { class: 'l' }, omIntText(row.images)),
+    h('td', {}, omIntText(row.visual_tokens != null ? row.visual_tokens : row.image_tokens)),
+    h('td', {}, num(row.vision_tower_ms) + ' ms'),
+    h('td', {}, omPct(row.vision_share_pct != null ? row.vision_share_pct : row.tower_share_pct)),
+    h('td', {}, num(row.llm_prefill_ms) + ' ms'),
+    h('td', {}, num(row.ttft_ms) + ' ms'),
+    h('td', {}, num(row.tpot_ms) + ' ms'),
+    h('td', {}, num(row.kv_gib)),
+    h('td', {}, omPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', { class: 'l' }, omSweepMarks(row, 'images', homeImages)
+      .map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['图像数', '视觉 token', '视觉塔', '塔份额', 'LLM prefill', '总 TTFT', 'TPOT', 'KV GiB', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 9 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function omVisionChart(rows, homeImages, crossN, fitN) {
+  const pts = omList(rows).filter((row) => row && isFinite(row.images));
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const vals = pts.map((row) => row.ttft_ms).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, vals.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = omSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(omSvg('title', {}, '图像数扫描：总 TTFT、视觉塔份额与 HBM 边界'));
+  svg.append(omSvg('text', { x: P.l, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(omSvg('text', { x: P.l + 96, y: 16, fill: '#f87171', 'font-size': 11 }, '红 OOM'));
+  svg.append(omSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(omSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(omSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isBase = homeImages != null && row.images === homeImages;
+    const j = isFinite(row.ttft_ms) ? row.ttft_ms : 0;
+    const y = Y(j);
+    const fill = (row.feasible === false || row.fits_hbm === false) ? '#7f1d1d'
+      : (isBase ? '#3d9cf0' : '#67e8f9');
+    const rect = omSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isBase ? '#93c5fd' : '#1f2b3b',
+      'stroke-width': isBase ? 2 : 1,
+    });
+    const tip = '图像 ' + omIntText(row.images)
+      + ' · 视觉 token ' + omIntText(row.visual_tokens != null ? row.visual_tokens : row.image_tokens)
+      + ' · 视觉塔 ' + num(row.vision_tower_ms) + ' ms'
+      + ' · 份额 ' + omPct(row.vision_share_pct)
+      + ' · LLM prefill ' + num(row.llm_prefill_ms) + ' ms'
+      + ' · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms'
+      + ' · KV ' + num(row.kv_gib) + ' GiB'
+      + ' · HBM ' + omPct(row.hbm_util_pct)
+      + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')
+      + (isBase ? ' · 场景基线' : '');
+    rect.append(omSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false || row.fits_hbm === false) {
+      svg.append(omCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    }
+    svg.append(omSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isBase ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, omIntText(row.images)));
+  });
+  svg.append(omSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '图像数（柱高为总 TTFT ms'
+    + (crossN == null ? '' : (' · 交叉 ' + omIntText(crossN)))
+    + (fitN == null ? '' : (' · HBM 上限 ' + omIntText(fitN)))
+    + '）'));
+  return svg;
+}
+function omResTable(rows, homeW, homeH) {
+  const list = omList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['分辨率', '视觉 token', '视觉塔', '塔份额', '总 TTFT', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '该模型没有视觉塔，无分辨率扫描')))];
+  }
+  const body = list.map((row) => {
+    const isBase = homeW != null && homeH != null && row.image_w === homeW && row.image_h === homeH;
+    const cls = [];
+    if (row.feasible === false || row.oom || row.fits_hbm === false) cls.push('oom');
+    if (row.sla_ok === false) cls.push('sla');
+    if (isBase) cls.push('base');
+    const marks = omPointMarks(row);
+    if (isBase) marks.push('场景基线');
+    return h('tr', { class: cls.join(' ') || null },
+      h('td', { class: 'l' }, omIntText(row.image_w) + 'x' + omIntText(row.image_h)),
+      h('td', {}, omIntText(row.visual_tokens != null ? row.visual_tokens : row.image_tokens)),
+      h('td', {}, num(row.vision_tower_ms) + ' ms'),
+      h('td', {}, omPct(row.vision_share_pct != null ? row.vision_share_pct : row.tower_share_pct)),
+      h('td', {}, num(row.ttft_ms) + ' ms'),
+      h('td', {}, omPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+      h('td', { class: 'l' }, marks.map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['分辨率', '视觉 token', '视觉塔', '塔份额', '总 TTFT', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function omAudioTable(rows, homeAudio) {
+  if (rows == null) {
+    return [h('thead', {}, h('tr', {},
+      ['音频秒', '音频 token', '音频编码器', '塔份额', 'LLM prefill', '总 TTFT', 'RTF', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 9 }, '该模型没有音频编码器，audio_sweep 为空')))];
+  }
+  const list = omList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['音频秒', '音频 token', '音频编码器', '塔份额', 'LLM prefill', '总 TTFT', 'RTF', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 9 }, '无音频扫描数据')))];
+  }
+  const body = list.map((aud) => h('tr', { class: omSweepClass(aud, 'audio_s', homeAudio) },
+    h('td', { class: 'l' }, num(aud.audio_s) + ' s'),
+    h('td', {}, omIntText(aud.audio_tokens)),
+    h('td', {}, num(aud.audio_encoder_ms) + ' ms'),
+    h('td', {}, omPct(aud.audio_share_pct != null ? aud.audio_share_pct : aud.tower_share_pct)),
+    h('td', {}, num(aud.llm_prefill_ms) + ' ms'),
+    h('td', {}, num(aud.ttft_ms) + ' ms'),
+    h('td', {}, aud.rtf == null ? '—' : num(aud.rtf)),
+    h('td', {}, omPct(aud.hbm_util_pct) + (aud.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', { class: 'l' }, omSweepMarks(aud, 'audio_s', homeAudio)
+      .map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['音频秒', '音频 token', '音频编码器', '塔份额', 'LLM prefill', '总 TTFT', 'RTF', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function omCmpClass(cmp, homeModel) {
+  const bits = [];
+  if (cmp.fits_hbm === false) bits.push('oom');
+  if (homeModel && cmp.model_id === homeModel) bits.push('home');
+  return bits.join(' ') || null;
+}
+function omCmpMarks(cmp) {
+  const marks = [];
+  if (cmp.has_vision) marks.push('视觉塔');
+  if (cmp.has_audio) marks.push('音频编码器');
+  if (cmp.vision_label) marks.push(String(cmp.vision_label));
+  if (cmp.audio_kind) marks.push(String(cmp.audio_kind));
+  if (cmp.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  const pt = cmp.point || {};
+  if (pt.feasible) marks.push('可行');
+  else if (pt.feasible === false) marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + omPct(pt.hbm_util_pct));
+  return marks;
+}
+function omCmpTable(rows, homeModel) {
+  const list = omList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['模型', '视觉塔', '音频编码器', '塔份额', 'LLM prefill', 'TTFT', 'TPOT', '视觉/音频 token', 'KV GiB', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 10 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 11 }, '未启用 VLM / Omni 对比')))];
+  }
+  const body = list.map((cmp) => h('tr', { class: omCmpClass(cmp, homeModel) },
+    h('td', { class: 'l' }, cmp.model_id || '—'),
+    h('td', {}, num(cmp.vision_tower_ms) + ' ms'),
+    h('td', {}, num(cmp.audio_encoder_ms) + ' ms'),
+    h('td', {}, omPct(cmp.tower_share_pct)),
+    h('td', {}, num(cmp.llm_prefill_ms) + ' ms'),
+    h('td', {}, num(cmp.ttft_ms) + ' ms'),
+    h('td', {}, num(cmp.tpot_ms) + ' ms'),
+    h('td', {}, omIntText(cmp.image_tokens) + ' / ' + omIntText(cmp.audio_tokens)),
+    h('td', {}, num(cmp.kv_gib)),
+    h('td', {}, cmp.fits_hbm ? 'fits_hbm' : 'OOM'),
+    h('td', { class: 'l' }, omCmpMarks(cmp).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['模型', '视觉塔', '音频编码器', '塔份额', 'LLM prefill', 'TTFT', 'TPOT', '视觉/音频 token', 'KV GiB', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 10 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function omRecs(rows) {
+  const list = omList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.wall ? (' · ' + omWall(rec.wall)) : '')
+      + (rec.images == null ? '' : (' · ' + omIntText(rec.images) + ' 张')))));
+}
+async function runInsightOmni() {
+  const v0 = S.ver;
+  const imagesEl = $('ins-omni-images');
+  const resEl = $('ins-omni-res');
+  const audioEl = $('ins-omni-audio');
+  const tpotEl = $('ins-omni-tpot');
+  const ttftEl = $('ins-omni-ttft');
+  const cmpEl = $('ins-omni-compare');
+  const modelsEl = $('ins-omni-models');
+  const m = model();
+  syncOmniInputs();
+  if (!omIsMultimodal(m)) {
+    $('ins-omni-status').textContent = '错误：' + omNoticeText(m);
+    $('ins-omni-status').dataset.done = '1';
+    return;
+  }
+  const counts = omHasVision(m) ? omReadInts(imagesEl, 0, OM_IMAGE_MAX, 64) : null;
+  const ress = omHasVision(m) ? omReadRes(resEl) : null;
+  const audios = omHasAudio(m) ? omReadFloats(audioEl, 0, OM_AUDIO_MAX, 64) : null;
+  const tpot = omReadOptFloat(tpotEl, 0, OM_SLA_MAX);
+  const ttft = omReadOptFloat(ttftEl, 0, OM_SLA_MAX);
+  const mode = cmpEl ? String(cmpEl.value || '') : '';
+  let compare = null;
+  let models = null;
+  if (mode === 'default') compare = true;
+  if (mode === 'custom') {
+    models = omReadModels(modelsEl);
+    if (models === undefined || models === null) {
+      $('ins-omni-status').textContent = '错误：自定义对比须填写 1 到 16 个模型 id';
+      $('ins-omni-status').dataset.done = '1';
+      return;
+    }
+  }
+  if (counts === undefined || ress === undefined || audios === undefined
+      || tpot === undefined || ttft === undefined) {
+    $('ins-omni-status').textContent = '错误：图像数、分辨率、音频秒和 SLA 须合法';
+    $('ins-omni-status').dataset.done = '1';
+    return;
+  }
+  $('ins-omni-status').textContent = '计算中（多模态视觉/音频塔与 Omni 流水线）…';
+  delete $('ins-omni-status').dataset.done;
+  try {
+    const r = await track(req('insight_omni', '/api/insight_omni', body({
+      image_counts: counts, resolutions: ress, audio_seconds: audios,
+      max_tpot_ms: tpot, max_ttft_ms: ttft,
+      compare_models: models, compare: compare,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const tower = r.tower || {};
+    const lay = r.layout || {};
+    const xo = r.crossovers || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—')
+        + (r.multimodal ? ' · 多模态' : '')
+        + (r.has_vision ? ' · 视觉塔' : '')
+        + (r.has_audio ? ' · 音频编码器' : ''),
+      (r.chip || '—') + ' · ' + omIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + omIntText(lay.tp) + ' PP' + omIntText(lay.pp) + ' EP' + omIntText(lay.ep)
+        + ' DP' + omIntText(lay.dp),
+      'batch ' + omIntText(r.batch) + ' · ctx ' + omIntText(r.ctx)
+        + ' · prompt ' + omIntText(r.prompt)
+        + (r.prompt_len == null ? '' : (' · prompt_len ' + omIntText(r.prompt_len)))
+        + ' · 输出 ' + omIntText(r.output_len != null ? r.output_len : r.out_len)
+        + (r.gen_len == null ? '' : (' · gen_len ' + omIntText(r.gen_len))),
+      '图像 ' + omIntText(r.images) + ' · ' + omIntText(r.image_w) + 'x' + omIntText(r.image_h)
+        + ' · 视频 ' + omIntText(r.videos) + ' × ' + omIntText(r.video_frames)
+        + ' · 音频 ' + num(r.audio_s) + ' s',
+      (r.max_tpot_ms == null ? 'TPOT SLA 不限' : ('TPOT SLA ' + num(r.max_tpot_ms) + ' ms'))
+        + ' · ' + (r.max_ttft_ms == null ? 'TTFT SLA 不限' : ('TTFT SLA ' + num(r.max_ttft_ms) + ' ms')),
+      '图像网格 ' + omJoin(r.image_counts)
+        + ' · 分辨率 ' + omList(r.resolutions).map((item) => omResText(item)).join(', ')
+        + ' · 音频网格 ' + omJoin(r.audio_seconds),
+      r.compare_models == null ? '未对比模型' : ('对比 ' + omJoin(r.compare_models)),
+      tower.has_vision
+        ? ('视觉塔 ' + (tower.vision_label || tower.vision_family || '—')
+          + ' · depth ' + omIntText(tower.vision_depth)
+          + ' · hidden ' + omIntText(tower.vision_hidden)
+          + (tower.vision_params == null ? '' : (' · params ' + omIntText(tower.vision_params)))
+          + (tower.vision_params_B == null ? '' : (' · ' + num(tower.vision_params_B) + ' B'))
+          + (tower.vision_w_Bpp == null ? '' : (' · w_Bpp ' + num(tower.vision_w_Bpp)))
+          + (tower.vision_dtype ? (' · ' + String(tower.vision_dtype)) : ''))
+        : '无视觉塔',
+      tower.has_audio
+        ? ('音频编码器 ' + (tower.audio_kind || '—')
+          + (tower.audio_params == null ? '' : (' · params ' + omIntText(tower.audio_params)))
+          + (tower.audio_params_M == null ? '' : (' · ' + num(tower.audio_params_M) + ' M'))
+          + (tower.audio_dtype ? (' · ' + String(tower.audio_dtype)) : '')
+          + (tower.audio_rate == null ? '' : (' · ' + omIntText(tower.audio_rate) + ' Hz')))
+        : '无音频编码器',
+      '基线 TTFT ' + num(base.ttft_ms) + ' ms · TPOT ' + num(base.tpot_ms) + ' ms'
+        + (base.feasible ? ' · 可行' : ' · 不可行')
+        + (base.oom ? ' · OOM' : '')
+        + (base.fits_hbm ? ' · fits_hbm' : ' · HBM 放不下'),
+      '首先碰到 ' + omWall(sum.first_wall),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after serving.images / image_w / image_h / audio_s replacement',
+      '评估 ' + omIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-omni-summary').textContent = bits.join(' · ');
+    put($('ins-omni-recs'), omRecs(recs));
+    const towerX = r.vision_tower_crossover_images != null ? r.vision_tower_crossover_images
+      : (sum.vision_tower_crossover_images != null ? sum.vision_tower_crossover_images
+        : xo.vision_tower_crossover_images);
+    const visX = r.visual_token_crossover_images != null ? r.visual_token_crossover_images
+      : (sum.visual_token_crossover_images != null ? sum.visual_token_crossover_images
+        : xo.visual_token_crossover_images);
+    const crossN = r.vision_vs_llm_crossover_images != null ? r.vision_vs_llm_crossover_images
+      : (sum.vision_vs_llm_crossover_images != null ? sum.vision_vs_llm_crossover_images
+        : xo.vision_vs_llm_crossover_images);
+    const crossKind = sum.vision_vs_llm_crossover_kind != null ? sum.vision_vs_llm_crossover_kind
+      : xo.vision_vs_llm_crossover_kind;
+    const fitN = r.max_fit_images != null ? r.max_fit_images
+      : (sum.max_fit_images != null ? sum.max_fit_images : xo.max_fit_images);
+    const slaN = r.max_sla_images != null ? r.max_sla_images
+      : (sum.max_sla_images != null ? sum.max_sla_images : xo.max_sla_images);
+    put($('ins-omni-kpis'),
+      kpi('视觉/音频塔时间',
+        num(base.tower_ms) + ' ms',
+        '视觉塔 ' + num(base.vision_tower_ms) + ' ms · 份额 ' + omPct(base.vision_share_pct)
+          + ' · 音频编码器 ' + num(base.audio_encoder_ms) + ' ms · 份额 ' + omPct(base.audio_share_pct)
+          + ' · 塔合计份额 ' + omPct(base.tower_share_pct)
+          + (sum.baseline_vision_share_pct == null ? ''
+            : (' · 摘要视觉份额 ' + omPct(sum.baseline_vision_share_pct))),
+        (base.tower_share_pct != null && base.tower_share_pct >= 50) ? 'warn' : ''),
+      kpi('LLM Prefill',
+        num(base.llm_prefill_ms) + ' ms',
+        '份额 ' + omPct(base.llm_prefill_share_pct)
+          + (sum.baseline_llm_prefill_share_pct == null ? ''
+            : (' · 摘要 ' + omPct(sum.baseline_llm_prefill_share_pct)))
+          + (base.prefill_tok_s == null ? '' : (' · prefill ' + num(base.prefill_tok_s) + ' tok/s'))
+          + (base.prefill_bound ? (' · P ' + String(base.prefill_bound)) : ''),
+        ''),
+      kpi('总 TTFT',
+        num(base.ttft_ms) + ' ms',
+        '图像 ' + omIntText(base.images) + ' · ' + omIntText(base.image_w) + 'x' + omIntText(base.image_h)
+          + ' · 音频 ' + num(base.audio_s) + ' s'
+          + (r.max_ttft_ms == null ? '' : (' · SLA ≤ ' + num(r.max_ttft_ms) + ' ms'))
+          + (base.sla_ok === false ? ' · 基线未过 SLA' : ''),
+        base.sla_ok === false ? 'warn' : ''),
+      kpi('Decode TPOT',
+        num(base.tpot_ms) + ' ms',
+        (base.decode_tok_s == null ? '' : (num(base.decode_tok_s) + ' tok/s'))
+          + (base.decode_bound ? (' · D ' + String(base.decode_bound)) : '')
+          + (r.max_tpot_ms == null ? '' : (' · SLA ≤ ' + num(r.max_tpot_ms) + ' ms')),
+        ''),
+      kpi('视觉/音频 token',
+        omIntText(base.visual_tokens != null ? base.visual_tokens : base.image_tokens)
+          + ' / ' + omIntText(base.audio_tokens),
+        '每图 ' + omIntText(base.tokens_per_image)
+          + ' · 文本 prompt ' + omIntText(base.text_prompt)
+          + ' · 展开 prompt ' + omIntText(base.expanded_prompt),
+        ''),
+      kpi('KV / HBM',
+        num(base.kv_gib) + ' GiB',
+        (sum.baseline_kv_gib == null ? '' : ('摘要 KV ' + num(sum.baseline_kv_gib) + ' GiB · '))
+          + (base.kv_bytes == null ? '' : (num(base.kv_bytes) + ' B · '))
+          + 'HBM ' + omPct(base.hbm_util_pct)
+          + (base.hbm_need_gib == null ? '' : (' · 需求 ' + num(base.hbm_need_gib) + ' GiB'))
+          + (base.hbm_cap_gib == null ? '' : (' / ' + num(base.hbm_cap_gib) + ' GiB'))
+          + (base.fits_hbm ? ' · fits_hbm' : ' · OOM'),
+        base.fits_hbm === false ? 'warn' : 'good'),
+      kpi('主导瓶颈与交叉点',
+        omWall(sum.first_wall),
+        (crossN == null ? '扫描范围内尚未交叉' : ('视觉 vs LLM 交叉 ' + omIntText(crossN) + ' 张'))
+          + (crossKind ? (' · ' + omKind(crossKind)) : '')
+          + (towerX == null ? '' : (' · 视觉塔交叉 ' + omIntText(towerX) + ' 张'))
+          + (visX == null ? '' : (' · 视觉 token 交叉 ' + omIntText(visX) + ' 张'))
+          + (fitN == null ? ' · HBM 上限 —' : (' · HBM 最多 ' + omIntText(fitN) + ' 张'))
+          + (slaN == null ? '' : (' · SLA 最多 ' + omIntText(slaN) + ' 张'))
+          + (xo.search_hi_images == null ? '' : (' · 搜索上界 ' + omIntText(xo.search_hi_images))),
+        sum.first_wall && sum.first_wall !== 'llm_prefill' ? 'warn' : ''));
+    put($('ins-omni-chart'), omVisionChart(r.vision_sweep, r.images, crossN, fitN));
+    put($('ins-omni-tbl'), omVisionTable(r.vision_sweep, r.images));
+    put($('ins-omni-res-tbl'), omResTable(r.resolution_sweep, r.image_w, r.image_h));
+    put($('ins-omni-audio-tbl'), omAudioTable(r.audio_sweep, r.audio_s));
+    put($('ins-omni-cmp'), omCmpTable(r.model_comparison, r.model_id));
+    $('ins-omni-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (base.ttft_ms == null ? '' : (' · TTFT ' + num(base.ttft_ms) + ' ms'))
+      + (crossN == null ? '' : (' · 交叉 ' + omIntText(crossN) + ' 张'))
+      + (fitN == null ? '' : (' · HBM 上限 ' + omIntText(fitN) + ' 张'))
+      + staleTag(v0);
+    $('ins-omni-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-omni-status').textContent = '错误：' + omErrText(raw);
+    $('ins-omni-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -8796,6 +9505,7 @@ function paintPanel() {
   syncPowerTcoInputs();
   syncContextInputs();
   syncMoeInputs();
+  syncOmniInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -9099,6 +9809,7 @@ async function init() {
   syncPowerTcoInputs();
   syncContextInputs();
   syncMoeInputs();
+  syncOmniInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -9168,6 +9879,15 @@ async function init() {
   $('ins-moe-batches').addEventListener('input', () => { $('ins-moe-batches').dataset.touched = '1'; });
   $('ins-moe-bw').addEventListener('input', () => { $('ins-moe-bw').dataset.touched = '1'; });
   $('ins-moe-skews').addEventListener('input', () => { $('ins-moe-skews').dataset.touched = '1'; });
+  $('ins-omni-run').addEventListener('click', runInsightOmni);   // 0.572
+  $('ins-omni-switch').addEventListener('click', omSwitchDefault);
+  $('ins-omni-images').addEventListener('input', () => { $('ins-omni-images').dataset.touched = '1'; });
+  $('ins-omni-res').addEventListener('input', () => { $('ins-omni-res').dataset.touched = '1'; });
+  $('ins-omni-audio').addEventListener('input', () => { $('ins-omni-audio').dataset.touched = '1'; });
+  $('ins-omni-tpot').addEventListener('input', () => { $('ins-omni-tpot').dataset.touched = '1'; });
+  $('ins-omni-ttft').addEventListener('input', () => { $('ins-omni-ttft').dataset.touched = '1'; });
+  $('ins-omni-compare').addEventListener('change', () => { $('ins-omni-compare').dataset.touched = '1'; });
+  $('ins-omni-models').addEventListener('input', () => { $('ins-omni-models').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

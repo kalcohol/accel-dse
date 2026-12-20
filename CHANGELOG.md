@@ -6,6 +6,24 @@
 
 
 
+## [0.572.0] — 2026-12-20
+
+### 多模态视觉/音频塔与 Omni 流水线面板
+
+Insight 页新增「多模态视觉/音频塔与 Omni 流水线」（Multimodal Vision / Audio Tower & Omni Pipeline）。按钮「运行多模态 / Omni 流水线」调用 0.571 的 `POST /api/insight_omni`，提交当前场景，以及图像数网格 `image_counts`（默认 0、1、2、4、8、16、32；未改过该框时加入并跟随场景图像数）、分辨率网格 `resolutions`（默认 448、768、1024、1280）、音频秒网格 `audio_seconds`（默认 0、1、5、10、30；仅带音频编码器的 Omni / ASR 模型提交）、可选 TPOT / TTFT SLA `max_tpot_ms` / `max_ttft_ms`，以及可选模型对比：选择器「不对比」、默认 `compare=true`（`qwen3-vl-8b`、`qwen2.5-omni-7b`、`qwen3-omni-30b-a3b`），或自定义 `compare_models`。芯片、TP、dtype、batch、prompt 与 decode 上下文沿用当前场景。
+
+- 基线 KPI：视觉 / 音频塔时间与 TTFT 份额、LLM prefill 时间、总 TTFT、decode TPOT、视觉 / 音频 token、KV GiB 与 HBM 利用率（`fits_hbm`），以及主导瓶颈与视觉相对 LLM 的交叉点。
+- `vision_sweep` 表与柱状图：图像数、视觉 token、塔延迟与份额、LLM prefill、总 TTFT、TPOT、KV GiB、HBM 是否放得下。
+- `resolution_sweep` 表：分辨率、视觉 token、塔延迟与份额、总 TTFT、HBM 是否放得下。
+- `audio_sweep` 表：仅当返回非 `null`（Omni / 带音频编码器的模型）时渲染音频秒、音频 token、编码器时间与份额、LLM prefill、总 TTFT、RTF 与 HBM。
+- 启用对比时，`model_comparison` 在同一芯片与多模态负载上比较目录 VLM / Omni 模型。
+- 中文摘要 `summary_zh` 与工程建议 `recommendations`。
+- 当前模型是纯文本或非多模态时，面板给出中文提示和一键切换到默认 VLM `qwen3-vl-8b`；`/api/insight_omni` 的 HTTP 400（纯文本、未知模型、非正扫描等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.571 已把 `/api/insight_omni` 放进慢车道。已有 `insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.571.0] — 2026-12-20
 
 ### 多模态视觉 / 音频塔与 Omni 流水线洞察
