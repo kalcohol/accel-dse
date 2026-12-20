@@ -186,7 +186,7 @@ def _bucket(mid, m):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.576.0"
+    assert __version__ == "0.577.0"
     assert len(_PRIOR) == 42
     assert len(_TAIL) == 5
     assert len(_EXCLUSIONS) == 34

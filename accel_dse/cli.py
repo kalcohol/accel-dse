@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio."""
 
 from __future__ import annotations
 
@@ -1419,6 +1419,72 @@ def cmd_insight_gen(a) -> dict:
     return {}
 
 
+def cmd_insight_bio(a) -> dict:
+    """Bio-AI protein folding and genomics sequence-length scaling (same numbers as /api/insight_bio)."""
+    body = _body(a)
+    if getattr(a, "lengths", None):
+        try:
+            body["lengths"] = [int(x) for x in a.lengths.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--lengths: expected comma-separated integers") from None
+    if getattr(a, "tp_grid", None):
+        try:
+            body["tp_grid"] = [int(x) for x in a.tp_grid.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--tp-grid: expected comma-separated integers") from None
+    if getattr(a, "sp_grid", None):
+        try:
+            body["sp_grid"] = [int(x) for x in a.sp_grid.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--sp-grid: expected comma-separated integers") from None
+    if getattr(a, "batches", None):
+        try:
+            body["batches"] = [int(x) for x in a.batches.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batches: expected comma-separated integers") from None
+    if getattr(a, "compare_models", None):
+        body["compare_models"] = [x.strip() for x in a.compare_models.split(",") if x.strip()]
+    if getattr(a, "compare", False):
+        body["compare"] = True
+    if getattr(a, "target_latency_s", None) is not None:
+        body["target_latency_s"] = a.target_latency_s
+    if getattr(a, "dtype", None):
+        body["dtype"] = a.dtype
+    out = api.api_insight_bio(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  {out['regime']}  "
+          f"L {out['seq_len']}  batch {out['batch']}  TP {out['tp']}  SP {out['sp']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    rate = b["bp_per_s"] if b.get("bp_per_s") is not None else b.get("residues_per_s")
+    unit = "bp/s" if b.get("bp_per_s") is not None else "residues/s"
+    print(f"baseline latency {None if b['total_s'] is None else round(b['total_s'], 4)} s  "
+          f"{None if rate is None else round(rate, 4)} {unit}  "
+          f"fits {b['fits_hbm']}")
+    print(f"max_fit_seq_len {out['max_fit_seq_len']}  best_tp {out['best_tp']}  best_sp {out['best_sp']}")
+    for row in out["length_sweep"]:
+        print(f"  L {row['seq_len']:<6} feasible {row['feasible']}  "
+              f"latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"exp {None if row['scaling_exponent'] is None else round(row['scaling_exponent'], 4)}  "
+              f"fits {row['fits_hbm']}")
+    for row in out["tp_sweep"]:
+        print(f"  tp {row['tp']:<4} latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"eff {None if row['scaling_efficiency_pct'] is None else round(row['scaling_efficiency_pct'], 4)}%  "
+              f"comm {None if row['comm_share_pct'] is None else round(row['comm_share_pct'], 4)}%  "
+              f"fits {row['fits_hbm']}")
+    for row in out["sp_sweep"]:
+        print(f"  sp {row['sp']:<4} latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"eff {None if row['scaling_efficiency_pct'] is None else round(row['scaling_efficiency_pct'], 4)}%  "
+              f"fits {row['fits_hbm']}")
+    for row in out["model_comparison"]:
+        print(f"  compare {row['model_id']}  {row['regime']}  "
+              f"latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"fits {row['fits_hbm']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -2043,6 +2109,25 @@ def main(argv: list[str] | None = None) -> int:
                        help="optional decode TPOT SLA in milliseconds")
     ichip.add_argument("--reference-chip", dest="reference_chip", default=None,
                        help="chip id used as the relative comparison baseline")
+    ibio = sub.add_parser("insight-bio", help="Bio-AI protein folding and genomics sequence-length scaling")
+    _scenario_args(ibio)
+    ibio.set_defaults(model="boltz-1")
+    ibio.add_argument("--lengths", default=None,
+                      help="comma-separated sequence / residue / window lengths (protein default 128..1024, genomics 2048..32768)")
+    ibio.add_argument("--tp-grid", dest="tp_grid", default=None,
+                      help="comma-separated TP degrees (default 1,2,4,8 plus the scenario TP)")
+    ibio.add_argument("--sp-grid", dest="sp_grid", default=None,
+                      help="comma-separated DAP / SP degrees (default 1,2,4,8 plus the scenario SP)")
+    ibio.add_argument("--batches", default=None,
+                      help="comma-separated batch sizes (default 1,2,4,8 plus the scenario batch)")
+    ibio.add_argument("--compare-models", dest="compare_models", default=None,
+                      help="comma-separated catalog protein / genomics model ids")
+    ibio.add_argument("--compare", action="store_true",
+                      help="compare default catalog Bio-AI models on the same chip and config")
+    ibio.add_argument("--target-latency-s", dest="target_latency_s", type=float, default=None,
+                      help="optional fold / window latency SLA in seconds for the length ceiling")
+    ibio.add_argument("--dtype", default=None,
+                      help="optional weight / activation format (bf16, fp16, fp8, int8, int4, nvfp4, mxfp4)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -2068,7 +2153,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-moe": cmd_insight_moe,
           "insight-omni": cmd_insight_omni,
           "insight-gen": cmd_insight_gen,
-          "insight-chip": cmd_insight_chip}[a.cmd]
+          "insight-chip": cmd_insight_chip,
+          "insight-bio": cmd_insight_bio}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

@@ -6,6 +6,22 @@
 
 
 
+## [0.577.0] — 2026-12-20
+
+### Bio-AI 蛋白质折叠与基因组序列长度缩放洞察
+
+新增 `accel_dse/core/bio_insight.py`。`compute_bio_insight` 的每个基线、序列长度、TP / DAP、batch 点都来自真实 `evaluate()`：替换 `workload.seq_len`、`serving.batch`、`layout.tp` / `layout.sp`，以及结构模型的 `recycles` / 扩散步。总延迟取 `Result.latency`。计算 / 访存 / 通信时间取最重 stage 的 `StageTime.t_compute`、`max(t_dram, t_slc)` 与 `t_link`。算术强度取该 stage 的 `flops / dram_bytes`。残基 / 窗口几何取 `Result.workload.info`。吞吐、residues/s 或 bp/s 与 HBM 占用取同一次 `evaluate()` 的 `throughput`、`domain_summary` 与 `MemPlan`。相邻长度点的经验缩放指数是这些 `evaluate()` 延迟比与长度比的对数商，用来对照 $O(L^2)$ 与 $O(L^3)$ 增长。HBM 最长可放下序列与可选 SLA 长度上限是这些引擎谓词的二分，不拟合，也不另写折叠或基因组公式。非 protein / genomics 模型、未知模型和非正参数返回 `ValueError`（HTTP 400）。结构模型的 pair stack 不做 TP，引擎要求 `tp = 1`，多卡走 DAP（`sp`）。
+
+- 默认模型为目录折叠模型 `boltz-1`。目录 Bio-AI 行为 protein 七行（`esm2-3b`、`esm2-650m`、`esmfold`、`openfold`、`alphafold2`、`boltz-1`、`protenix`）与 genomics 一行（`carbon-a-1.2b`）。
+- `baseline` 记录当前场景的总延迟、计算 / 访存 / 通信拆分、算术强度与阵列利用率、HBM 占用与 `fits_hbm`、seq/s 与 residues/s 或 bp/s，以及 domain、regime（pairformer / evoformer / protein_lm / genomics_lm）、params、dtype、TP、SP、序列长度、recycles / 扩散步等元数据。
+- `length_sweep` 蛋白质默认扫 128、256、384、512、768、1024，基因组默认扫 2048、4096、8192、16384、32768，报告延迟、HBM 与 `fits_hbm`、相邻点经验缩放指数、吞吐、可选 SLA 是否通过，以及 HBM OOM 前的最长序列 `max_fit_seq_len`。
+- `tp_sweep` 默认扫 TP 1、2、4、8；`sp_sweep` 扫 DAP / SP 1、2、4、8；`batch_sweep` 扫 batch 1、2、4、8。每点报告延迟、加速、扩展效率、通信份额、吞吐与 `fits_hbm`。结构模型上 TP > 1 的点由引擎拒绝并记为不可行。
+- `compare=true` 或 `compare_models` 在同一芯片与配置上比较目录 Bio-AI 模型；未改序列长度时各模型保留自己的发布长度。
+- `summary` / `summary_zh` / `recommendations` 给出主导瓶颈、经验长度缩放指数、HBM 最长序列、最佳 TP 或 DAP，以及三角注意力 chunking、长复合体 / 基因组窗口的 Flash / Ring attention、BF16 / FP8、长多聚体折叠的多卡 DAP 等中文工程建议。
+- `POST /api/insight_bio` 与 CLI `insight-bio`。未知模型 / 芯片、非 Bio 模型（纯 LLM、VLM、DiT、ASR / TTS）、非正长度 / TP / batch / SLA 返回 HTTP 400，而不是 500。省略模型时用 `boltz-1`。静态构建把该接口放进慢车道，挨着 `/api/insight_chip`。已有 `/api/eval`、`/api/insight_chip`、`/api/insight_gen` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.576.0] — 2026-12-20
 
 ### 跨芯片集群基准与 Pareto 前沿选型面板

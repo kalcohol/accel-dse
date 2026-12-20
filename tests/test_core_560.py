@@ -214,7 +214,7 @@ def _unbound(m):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.576.0"
+    assert __version__ == "0.577.0"
     assert _WIDTH26 == 232320
     assert _TOPK26 * _DE26 == 5632
     assert _TOPK26 * _DE26 + _INNER26 == 7744
