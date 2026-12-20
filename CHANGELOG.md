@@ -6,6 +6,23 @@
 
 
 
+## [0.579.0] — 2026-12-20
+
+### 硬件规格敏感度与算子 Roofline 洞察
+
+新增 `accel_dse/core/roofline_insight.py`。`compute_roofline_insight` 的每个基线、算子拆分和规格倍率点都来自真实 `evaluate()`：按轴替换 `chip.freq_ghz`（Tensor TFLOPs）、`mem_id` pin 速率（HBM 带宽）、`link.GBps`（互连）、`chip.vector_lanes` / `sfu_per_cycle`（向量 / SFU），以及 `chip.sram_mib` + `sram_port_Bpc`（片上 SRAM 容量与端口）。全局芯片登记表实例不被改写，一律 `dataclasses.replace` 克隆。Prefill TTFT 取 `Result.ttft`，decode TPOT 取 `Result.tpot`，吞吐取同一次 decode `evaluate()` 的 `throughput`。算子行用 `stage_ops()` 重建最重 stage，再用引擎自己的 `_op_seconds()` / `collective_seconds()` 计时。Ridge 点是当前 dtype 峰值 FLOP/s 除以 `System.dram_GBps`。未知模型、未知芯片和非正参数返回 `ValueError`（HTTP 400）。
+
+- 默认模型为目录 LLM `qwen3-32b`。省略芯片时沿用场景芯片；`chip` 接受设计预设与舰队名（含 `h100-sxm`、`b200`）。
+- `baseline` 记录真实 prefill / decode 的 `ttft_s`、`tpot_ms`、`tok_per_s`、`fits_hbm`、当前 dtype 的 ridge 点、达到的 TFLOPs 与 HBM 带宽利用率、prefill / decode 主导瓶颈，以及硬件规格快照。
+- `operators` 给出 prefill 与 decode 的 stage / 算子拆分：延迟 ms、份额、FLOPs、字节、算术强度，以及 compute / memory / vector / comm / overhead 约束域。
+- `sensitivity` 默认扫倍率 0.5、1、1.5、2、4，对 compute、hbm_bw、interconnect、vector、sram 分别跑真实 prefill 与 decode `evaluate()`，报告加速比、1.0x→1.5x 弹性、`speedup_at_2x` / `speedup_at_4x`，以及 2x→4x 额外加速不足 10% 的饱和标记。
+- `upgrade_ranking` 按 2x 加速分别给出 prefill、decode 与综合排序，回答该负载上下一代加速器优先升级哪一项规格。
+- `co_scaling` 把综合排名前两轴同时 2x，对照各自单独 2x，量化两道墙一起抬升时的超加性协同。
+- `summary` / `summary_zh` / `recommendations` 给出 ridge 余量、主导墙和协同升级的中文工程建议。
+- `POST /api/insight_roofline` 与 CLI `insight-roofline`。未知模型 / 芯片、非自回归模型、非正 `tp` / `batch` / `prompt_len` / `gen_len`、空或非正 `multipliers` 返回 HTTP 400，而不是 500。省略模型时用 `qwen3-32b`。静态构建把该接口放进慢车道，挨着 `/api/insight_bio`。已有 `/api/eval`、`/api/insight_bio`、`/api/insight_chip` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.578.0] — 2026-12-20
 
 ### 生物科学（蛋白质折叠与基因组）序列长度缩放面板

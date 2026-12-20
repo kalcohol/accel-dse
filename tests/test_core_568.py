@@ -218,7 +218,7 @@ def _unbound(built):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.578.0"
+    assert __version__ == "0.579.0"
     assert _STEP5_WIDTH == 1271808
     assert 1 * 16384 + 47 * 8 * 2048 == 786432
     assert 1 * 16384 + 69 * 8 * 2048 == 1146880
