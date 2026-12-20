@@ -346,6 +346,9 @@ QWEN35_IDS = frozenset({
     # matches the billed 35B-A3B rows (qwen3_5_moe_text, silu, L=40,
     # d_expert=512, top_k=8, d_shared=512). The 27B rows stay off.
     "qwen3.6-35b-a3b", "qwen3.6-35b-a3b-fp8",
+    # 0.564 re-audited every qwen3_5_moe_text / Qwen3_5Moe /
+    # MiniCPMV4_7 catalog row. All 17 official rows stay on this
+    # allowlist. Allow-row ids cannot enter UNBOUND_MULTI_PRODUCT_RULES.
 })
 MUSE_IDS = frozenset({
     "muse-spark-open",
@@ -1027,6 +1030,24 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # LongCat Chat, Thinking, and the three LongcatCausalLM rows keep
     # their earlier tuples. Chat-FP8 and Thinking-FP8 stay off because
     # ignored expert and dense blocks stay bf16 while act_fmt is fp8.
+    # 0.564 audited every qwen3_5_moe_text catalog row and every
+    # Qwen3_5MoeForConditionalGeneration / MiniCPMV4_7ForConditionalGeneration
+    # release. Seventeen official rows already bill through qwen35_moe:
+    # routed_gated_silu_product and shared_positive_silu_product.
+    # hidden_act is silu. Every main layer is MoE with one shared
+    # SwiGLU. There is no dense prefix. Allow-row ids cannot enter
+    # this table. qwen3.8-2.4t (index 6) and qwen3.5-397b-a17b
+    # (index 25) also sit inside the front 60. Official Ornith FP8
+    # twins keep expert and shared GEMMs on fp8 with act_fmt fp8.
+    # Qwen3.6-35B-A3B-FP8 is block-128 FP8 with the same alignment.
+    # Vision towers are gelu_pytorch_tanh and are not catalog layers.
+    # drama-3 is FishOmniModel. The published text type is
+    # fish_omni_text. The builder remaps that stack to
+    # qwen3_5_moe_text, then appends 13 dense codebook layers.
+    # Routed experts are fp8 while the shared expert and act_fmt
+    # stay bf16. That mixed wrapper stays off this table.
+    # Dense qwen3_5_text rows are not this family.
+    # qwen4-35b-a3b stays on the 0.517 tuple.
 }
 
 

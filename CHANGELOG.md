@@ -6,6 +6,43 @@
 
 
 
+## [0.564.0] — 2026-12-20
+
+### Qwen3.5-MoE / MiniCPM-V-4.7 审计：没有新的 Phase C 入账行
+
+这一轮按 0.546、0.550、0.556、0.558、0.560、0.562 的 Phase C 规则，把目录和发布 JSON 里每一条 `qwen3_5_moe_text`，以及架构为 `Qwen3_5MoeForConditionalGeneration`、`Qwen3_5MoeForCausalLM`、`MiniCPMV4_7ForConditionalGeneration` 的行，都对过 `hidden_act`、门控 SwiGLU、路由专家、共享专家、稠密层布局、`act_fmt`、量化和视觉塔。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。发布目录里一共十七份这一族 JSON，没有第十八份。这十七行全部已经在 `qwen35_moe` allow 行上。allow 行不能进入 `UNBOUND_MULTI_PRODUCT_RULES`。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 37。
+
+官方十七行的文本激活都是 `silu`。实现是门控 SwiGLU。每一层主栈都是 MoE，一份共享专家，`n_shared` 是 1，没有稠密前缀，没有 `mlp_only_layers`。MoE 线性层是 `router`、`shared_gate_up`、`shared_down`、`shared_expert_gate`。几何对得上 `routed_gated_silu_product` 加 `shared_positive_silu_product`。`routed_plain_silu_product` 在 `n_shared` 为 1 时失败。当前账单走 `vec_kind` `qwen35_moe`，层上的 `product_rule` 和 `product_rules` 是空的。MTP 不打标。
+
+几何分成四档，主栈相乘宽度按已经在走的两条规则计：
+
+- `qwen3.8-2.4t`（下标 6）：`Qwen3_5MoeForCausalLM`，没有视觉塔。隐藏宽 8192，92 层，512 专家 top-10，专家和共享专家宽度 2048。宽度 `92 * (10 + 1) * 2048 = 2,072,576`。权重和激活是 bf16。这一行在前 60 行里。
+- `qwen3.5-397b-a17b`（25）、`intern-s2-397b`（99）、`ornith-1.5-397b`（284）、`ornith-1.5-397b-fp8`（282）、`ornith-1.0-397b`（287）、`ornith-1.0-397b-fp8`（288）：隐藏宽 4096，60 层，512 专家 top-10，宽度 1024。宽度 `60 * (10 + 1) * 1024 = 675,840`。`qwen3.5-397b-a17b` 在前 60 行里。
+- `ornith-1.5-122b`（280）、`ornith-1.5-122b-fp8`（281）：隐藏宽 3072，48 层，256 专家 top-8，宽度 1024。宽度 `48 * (8 + 1) * 1024 = 442,368`。
+- 35B-A3B 八行：`minicpm-v-4.7-35b-a3b`（100）、`startlux-decision-v1-35b-a3b`（190）、`ornith-1.5-35b-a3b`（285）、`ornith-1.5-35b-a3b-fp8`（283）、`ornith-1.0-35b`（289）、`ornith-1.0-35b-fp8`（290）、`qwen3.6-35b-a3b`（379）、`qwen3.6-35b-a3b-fp8`（380）。隐藏宽 2048，40 层，256 专家 top-8，宽度 512。宽度 `40 * (8 + 1) * 512 = 184,320`。MiniCPM-V-4.7 的架构是 `MiniCPMV4_7ForConditionalGeneration`，文本仍是 `qwen3_5_moe_text`。配置写了 `mtp_num_hidden_layers` 1，发布 JSON 的 `bytes_mtp` 是 0，builder 没有 MTP 层。Ornith-1.0 四行同样没有 MTP 层。
+
+量化：BF16 行的专家、共享专家和 `act_fmt` 都是 bf16。Ornith 的 compressed-tensors FP8 忽略 `lm_head`、embedding、router、`shared_expert_gate`、线性注意力、视觉塔和 MTP，专家和共享专家 GEMM 是 fp8，`act_fmt` 是 fp8，注意力保持 bf16。`mlp_mul` 跟 `act_fmt`。Qwen3.6-35B-A3B-FP8 是 block-128 FP8，专家、共享专家、注意力和 `act_fmt` 都是 fp8。这些官方 FP8 孪生已经在 allow 行上，本轮不改。
+
+视觉塔不在 `ModelSpec.layers` 里。Qwen / Ornith / Intern-S2 / StartLux 的塔是 `gelu_pytorch_tanh`。MiniCPM-V-4.7 的塔是 SigLIP，MLP 激活也是 `gelu_pytorch_tanh`。`qwen3.8-2.4t` 没有视觉塔。塔不是语言 FFN 位点。
+
+本轮新绑定的行：无。N 是 0。
+
+不进这张表的行：
+
+- 上述十七行：已经在 `qwen35_moe`。allow 行不能再进 Phase C 表。前 60 行里的 `qwen3.8-2.4t` 和 `qwen3.5-397b-a17b` 若改账单，会动四个指纹。
+- `drama-3`（275）：`FishOmniModel`，发布文本类型是 `fish_omni_text`。builder 把主干改写成 `qwen3_5_moe_text` 形状，再接 13 层稠密码本塔，主栈一共 53 层。量化方法是 `bsgemm-moe`。路由专家是 fp8，共享专家和稠密码本是 bf16，`act_fmt` 是 bf16。混合精度，也不是官方 Qwen / MiniCPM 发布。当前不打 `mlp_mul`。不入账。
+
+不是这一族、因此不进这张表的行：
+
+- 稠密 `qwen3_5_text`：`qwen3.5-9b`（184）、`ornith-1.5-9b`（286）、`ornith-1.0-9b`（291）、`qwen3.8-27b`（7）、`qwen3.8-27b-fp8`（325）、`qwen3.6-27b`（381）、`qwen3.6-27b-fp8`（382）、`microsoft-decision-1`（387）
+- `qwen4-35b-a3b`（377）、`qwen4-35b-a3b-fp8`（378）是 `qwen4_moe_text`，0.517 已入账
+
+扰动 `hidden_act`、专家数、top-k、专家宽度或共享专家宽度时，`qwen35_moe` 匹配器拒绝。把同一扰动写回 `from_release` 时，激活不是 silu 的配置直接失败。`drama-3` 的扰动即使建成，也不写入 `product_rules`。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.563.0] — 2026-12-19
 
 ### 长上下文与注意力架构扩展洞察
