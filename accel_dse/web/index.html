@@ -907,6 +907,32 @@
     <div class="scroll"><table class="tbl tight" id="ins-moe-imb-tbl"></table></div>
     <p class="small muted">EP 与每卡专家权重</p>
     <div class="scroll"><table class="tbl tight" id="ins-moe-hbm-tbl"></table></div>
+    <h4 title="0.572: Multimodal Vision / Audio Tower &amp; Omni Pipeline. Current-scenario vision / audio tower time, LLM prefill split, image-count / resolution / audio-second sweeps and optional VLM / Omni comparison. Every TTFT, TPOT, tower time, visual / audio token count, KV GiB and fits_hbm flag is a real evaluate() after replacing serving.images, image resolution or serving.audio_s.">多模态视觉/音频塔与 Omni 流水线</h4>
+    <div class="note small" id="ins-omni-notice"></div>
+    <div class="row">
+      <label title="图像数扫描点，逗号分隔。留空则用 0、1、2、4、8、16、32，并加入场景图像数。须为 0 到 64 的整数。仅视觉塔模型提交。">图像数<input type="text" id="ins-omni-images" value="0, 1, 2, 4, 8, 16, 32" style="width:16em"></label>
+      <label title="分辨率扫描点，逗号分隔。边长或 宽x高。留空则用 448、768、1024、1280，并加入场景分辨率。须为正整数。仅视觉塔模型提交。">分辨率<input type="text" id="ins-omni-res" value="448, 768, 1024, 1280" style="width:16em"></label>
+      <label title="音频秒扫描点，逗号分隔。留空则用 0、1、5、10、30，并加入场景音频秒。须为不小于 0 的有限数。仅带音频编码器的 Omni / ASR 模型提交。">音频秒<input type="text" id="ins-omni-audio" value="0, 1, 5, 10, 30" style="width:14em"></label>
+      <label title="可选 TPOT SLA，单位 ms。留空则不设上限。须为正有限数。">TPOT SLA ms<input type="number" id="ins-omni-tpot" min="0" step="1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="可选 TTFT SLA，单位 ms。留空则不设上限。须为正有限数。">TTFT SLA ms<input type="number" id="ins-omni-ttft" min="0" step="1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="VLM / Omni 对比。不对比只扫当前模型；默认对比 qwen3-vl-8b、qwen2.5-omni-7b 与 qwen3-omni-30b-a3b；自定义则填写模型 id。">模型对比<select id="ins-omni-compare"><option value="" selected>不对比</option><option value="default">VLM / Omni（默认）</option><option value="custom">自定义模型</option></select></label>
+      <label title="自定义对比模型 id，逗号分隔，1 到 16 个。仅在模型对比选「自定义模型」时提交。">对比模型<input type="text" id="ins-omni-models" value="" placeholder="qwen3-vl-8b, qwen2.5-omni-7b, qwen3-omni-30b-a3b" style="width:28em"></label>
+      <button class="btn" id="ins-omni-run">运行多模态 / Omni 流水线</button>
+      <button class="btn" id="ins-omni-switch">切换到 qwen3-vl-8b</button>
+      <span class="small muted" id="ins-omni-status"></span>
+    </div>
+    <div class="kpis" id="ins-omni-kpis"></div>
+    <div class="note small" id="ins-omni-summary"></div>
+    <div class="note small" id="ins-omni-recs"></div>
+    <p class="small muted">图像数扫描</p>
+    <div class="chart" id="ins-omni-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-omni-tbl"></table></div>
+    <p class="small muted">分辨率扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-omni-res-tbl"></table></div>
+    <p class="small muted">音频秒扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-omni-audio-tbl"></table></div>
+    <p class="small muted">VLM / Omni 对比</p>
+    <div class="scroll"><table class="tbl tight" id="ins-omni-cmp"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
