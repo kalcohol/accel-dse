@@ -189,6 +189,10 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                                "batches", "batch_sizes", "resolutions", "steps", "num_steps",
                                "cfg", "batch_size", "tp", "frames", "height", "width",
                                "target_latency_s", "clip_slo_s", "compare_models", "compare"},
+               "insight_chip": {"chips", "fleet", "tp", "dtype", "batch", "batch_size",
+                                "prompt_len", "gen_len", "output_len",
+                                "ttft_sla_s", "tpot_sla_ms", "max_ttft_ms", "max_tpot_ms",
+                                "reference_chip"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2379,6 +2383,64 @@ def api_insight_gen(body: dict) -> dict:
             frames=body.get("frames"), height=body.get("height"), width=body.get("width"),
             target_latency_s=body.get("target_latency_s"), clip_slo_s=body.get("clip_slo_s"),
             compare_models=models, compare=compare),
+                "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_chip(body: dict) -> dict:
+    """0.575: cross-accelerator fleet benchmark and Pareto frontier (core/chip_insight.compute_chip_insight)."""
+    from .core.chip_insight import DEFAULT_MODEL, compute_chip_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_chip")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    chips = body.get("chips")
+    if chips is not None and (not isinstance(chips, list) or not chips or len(chips) > 64
+                              or not all(isinstance(x, str) and x for x in chips)):
+        raise ApiError("chips must be a list of 1 to 64 chip ids")
+    fleet = body.get("fleet")
+    if fleet is not None and fleet not in ("all", "default"):
+        raise ApiError("fleet must be 'all' or 'default'")
+    tp = body.get("tp")
+    if tp is not None and tp != "auto" and (isinstance(tp, bool) or not isinstance(tp, int)):
+        raise ApiError("tp must be 'auto' or an integer")
+    dtype = body.get("dtype")
+    if dtype is not None and not isinstance(dtype, str):
+        raise ApiError("dtype must be a format name")
+    for name, raw in (("batch", body.get("batch")), ("batch_size", body.get("batch_size")),
+                      ("prompt_len", body.get("prompt_len")), ("gen_len", body.get("gen_len")),
+                      ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise ApiError(f"{name} must be an integer")
+        if raw is not None and not 1 <= raw <= SERVING_MAX:
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    if tp is not None and tp != "auto" and not 1 <= tp <= 64:
+        raise ApiError("tp must be 'auto' or an integer in [1, 64]")
+    for name, raw in (("ttft_sla_s", body.get("ttft_sla_s")),
+                      ("tpot_sla_ms", body.get("tpot_sla_ms")),
+                      ("max_ttft_ms", body.get("max_ttft_ms")),
+                      ("max_tpot_ms", body.get("max_tpot_ms"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, (int, float))):
+            raise ApiError(f"{name} must be a finite number")
+    ref = body.get("reference_chip")
+    if ref is not None and not isinstance(ref, str):
+        raise ApiError("reference_chip must be a chip id")
+    try:
+        return {**compute_chip_insight(
+            scn, chips=chips, fleet=fleet, tp=tp, dtype=dtype,
+            batch=body.get("batch"), batch_size=body.get("batch_size"),
+            prompt_len=body.get("prompt_len"), gen_len=body.get("gen_len"),
+            output_len=body.get("output_len"),
+            ttft_sla_s=body.get("ttft_sla_s"), tpot_sla_ms=body.get("tpot_sla_ms"),
+            max_ttft_ms=body.get("max_ttft_ms"), max_tpot_ms=body.get("max_tpot_ms"),
+            reference_chip=ref),
                 "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None

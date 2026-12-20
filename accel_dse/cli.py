@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip."""
 
 from __future__ import annotations
 
@@ -1289,6 +1289,57 @@ def cmd_insight_omni(a) -> dict:
     return {}
 
 
+def cmd_insight_chip(a) -> dict:
+    """Cross-accelerator fleet benchmark and Pareto frontier (same numbers as /api/insight_chip)."""
+    body = _body(a, layout=False)
+    if getattr(a, "chips", None):
+        body["chips"] = [x.strip() for x in a.chips.split(",") if x.strip()]
+    if getattr(a, "fleet", None):
+        body["fleet"] = a.fleet
+    if getattr(a, "tp_fleet", None) is not None:
+        raw = a.tp_fleet
+        if raw == "auto":
+            body["tp"] = "auto"
+        else:
+            try:
+                body["tp"] = int(raw)
+            except ValueError:
+                raise SystemExit("--tp: expected auto or an integer") from None
+    if getattr(a, "dtype", None):
+        body["dtype"] = a.dtype
+    if getattr(a, "prompt_len", None) is not None:
+        body["prompt_len"] = a.prompt_len
+    if getattr(a, "gen_len", None) is not None:
+        body["gen_len"] = a.gen_len
+    if getattr(a, "ttft_sla_s", None) is not None:
+        body["ttft_sla_s"] = a.ttft_sla_s
+    if getattr(a, "tpot_sla_ms", None) is not None:
+        body["tpot_sla_ms"] = a.tpot_sla_ms
+    if getattr(a, "reference_chip", None):
+        body["reference_chip"] = a.reference_chip
+    out = api.api_insight_chip(body)
+    if a.json:
+        return out
+    s = out["summary"]
+    print(f"{out['model_id']}  batch {out['batch']}  prompt {out['prompt_len']}  "
+          f"gen {out['gen_len']}  tp {out['tp']}  fleet {len(out['results'])}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"fastest_tpot {out['fastest_tpot_chip']}  "
+          f"highest_throughput {out['highest_throughput_per_chip']}  "
+          f"energy {out['most_energy_efficient_chip']}  "
+          f"cost {out['lowest_cost_chip']}  sla {out['best_sla_chip']}")
+    print(f"pareto latency/throughput {', '.join(out['pareto_latency_vs_throughput']) or 'n/a'}")
+    print(f"pareto latency/cost {', '.join(out['pareto_latency_vs_cost']) or 'n/a'}")
+    for row in out["results"]:
+        print(f"  {row['chip']}  TP {row['tp_used']}  fits {row['fits_hbm']}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"TTFT {None if row['ttft_s'] is None else round(row['ttft_s'], 4)} s  "
+              f"{None if row['tok_per_s_per_chip'] is None else round(row['tok_per_s_per_chip'], 4)} tok/s/chip  "
+              f"{row['dominant_bottleneck']}")
+    return {}
+
+
 def cmd_insight_gen(a) -> dict:
     """Diffusion / DiT image and video generation insight (same numbers as /api/insight_gen)."""
     body = _body(a)
@@ -1971,6 +2022,27 @@ def main(argv: list[str] | None = None) -> int:
                       help="compare default catalog image and video DiT models on the same chip and config")
     igen.add_argument("--target-latency-s", dest="target_latency_s", type=float, default=None,
                       help="optional generation latency SLA in seconds for the step ceiling")
+    ichip = sub.add_parser("insight-chip", help="cross-accelerator fleet benchmark and Pareto frontier")
+    _scenario_args(ichip, layout=False)
+    ichip.set_defaults(model="qwen3-32b")
+    ichip.add_argument("--chips", default=None,
+                       help="comma-separated fleet chip ids (default curated cross-vendor fleet)")
+    ichip.add_argument("--fleet", default=None, choices=["all", "default"],
+                       help="all = every catalog fleet chip; default = curated fleet")
+    ichip.add_argument("--tp", dest="tp_fleet", default="auto",
+                       help="auto (minimum HBM-fitting power-of-two) or a fixed integer TP")
+    ichip.add_argument("--dtype", default=None,
+                       help="optional weight / activation / KV format (bf16, fp16, fp8, int8, int4, nvfp4, mxfp4)")
+    ichip.add_argument("--prompt-len", dest="prompt_len", type=int, default=None,
+                       help="prompt length (default: scenario prompt / ctx)")
+    ichip.add_argument("--gen-len", dest="gen_len", type=int, default=None,
+                       help="generated tokens (default: scenario out_len)")
+    ichip.add_argument("--ttft-sla-s", dest="ttft_sla_s", type=float, default=None,
+                       help="optional prefill TTFT SLA in seconds")
+    ichip.add_argument("--tpot-sla-ms", dest="tpot_sla_ms", type=float, default=None,
+                       help="optional decode TPOT SLA in milliseconds")
+    ichip.add_argument("--reference-chip", dest="reference_chip", default=None,
+                       help="chip id used as the relative comparison baseline")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1995,7 +2067,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-context": cmd_insight_context,
           "insight-moe": cmd_insight_moe,
           "insight-omni": cmd_insight_omni,
-          "insight-gen": cmd_insight_gen}[a.cmd]
+          "insight-gen": cmd_insight_gen,
+          "insight-chip": cmd_insight_chip}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
