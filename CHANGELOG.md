@@ -6,6 +6,23 @@
 
 
 
+## [0.580.0] — 2026-12-20
+
+### 微架构规格灵敏度与算子 Roofline 面板
+
+Insight 页新增「微架构规格灵敏度与算子 Roofline」（Hardware Spec Sensitivity & Operator Roofline）。按钮「运行微架构规格灵敏度」调用 0.579 的 `POST /api/insight_roofline`，提交当前场景，以及可选规格倍率 `multipliers`（默认 0.5、1、1.5、2、4）。芯片、TP、dtype、batch、prompt 与 decode 沿用当前场景。
+
+- 基线 KPI：芯片 ridge 点（FLOP/B）、Prefill TTFT 与主导瓶颈、Decode TPOT 与主导瓶颈、达到的 TFLOPs 与 HBM 带宽利用率、`fits_hbm`，以及 Prefill / Decode 的 Top-1 升级轴。
+- `upgrade_ranking` 与 `co_scaling`：按 2x 加速给出 Prefill / Decode / 综合硬件轴排序，并对照双瓶颈同时 2x 与单轴 2x 的协同余量。
+- `sensitivity` 表覆盖 compute、hbm_bw、interconnect、vector、sram 五轴，报告 2x / 4x 加速、边际弹性，以及收益递减饱和徽标。
+- `operators` 给出 Prefill 与 Decode 的 stage / 算子拆分：延迟、份额、FLOPs、字节、算术强度与约束域。
+- 中文摘要 `summary_zh` 与硬件架构建议 `recommendations`。
+- 当前模型不是自回归 LLM / VLM（gen / ASR / TTS / 蛋白质等）时，面板给出中文提示和一键切换到默认模型 `qwen3-32b`；`/api/insight_roofline` 的 HTTP 400（非自回归、未知模型 / 芯片、非正倍率等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.579 已把 `/api/insight_roofline` 放进慢车道。已有 `insight_bio`、`insight_chip`、`insight_gen`、`insight_omni`、`insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.579.0] — 2026-12-20
 
 ### 硬件规格敏感度与算子 Roofline 洞察

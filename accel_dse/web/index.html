@@ -1015,6 +1015,35 @@
     <div class="scroll"><table class="tbl tight" id="ins-bio-batch-tbl"></table></div>
     <p class="small muted">蛋白质 / 基因组对比</p>
     <div class="scroll"><table class="tbl tight" id="ins-bio-cmp"></table></div>
+    <h4 title="0.580: Hardware Spec Sensitivity &amp; Operator Roofline. Current-scenario chip ridge point, prefill TTFT and decode TPOT with dominant bottlenecks, achieved TFLOPs and HBM bandwidth utilization, fits_hbm, and top-1 upgrade axes, plus upgrade ranking, dual-axis 2x co-scaling, five-axis sensitivity and prefill / decode operator Roofline tables. Every TTFT, TPOT, token rate, FLOP count, DRAM byte count, arithmetic intensity, bound and speedup is a real evaluate() after replacing chip.freq_ghz, mem_id pin rate, link.GBps, chip.vector_lanes / sfu_per_cycle, or chip.sram_mib + sram_port_Bpc.">微架构规格灵敏度与算子 Roofline</h4>
+    <div class="note small" id="ins-rf-notice"></div>
+    <div class="row">
+      <label title="硬件规格倍率，逗号分隔。留空则用 0.5、1、1.5、2、4。须为 1 到 16 个正有限数，且不超过 16。">规格倍率<input type="text" id="ins-rf-mult" value="0.5, 1, 1.5, 2, 4" style="width:16em"></label>
+      <button class="btn" id="ins-rf-run">运行微架构规格灵敏度</button>
+      <button class="btn" id="ins-rf-switch">切换到 qwen3-32b</button>
+      <span class="small muted" id="ins-rf-status"></span>
+    </div>
+    <div class="kpis" id="ins-rf-kpis"></div>
+    <div class="note small" id="ins-rf-summary"></div>
+    <div class="note small" id="ins-rf-recs"></div>
+    <p class="small muted">Prefill 升级排序</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-rank-p"></table></div>
+    <p class="small muted">Decode 升级排序</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-rank-d"></table></div>
+    <p class="small muted">综合升级排序</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-rank-c"></table></div>
+    <p class="small muted">双瓶颈 2x 协同放大</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-co"></table></div>
+    <p class="small muted">五轴规格灵敏度</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-sens"></table></div>
+    <p class="small muted">Prefill stage Roofline</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-pre-st"></table></div>
+    <p class="small muted">Prefill 算子 Roofline</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-pre-op"></table></div>
+    <p class="small muted">Decode stage Roofline</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-dec-st"></table></div>
+    <p class="small muted">Decode 算子 Roofline</p>
+    <div class="scroll"><table class="tbl tight" id="ins-rf-dec-op"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
