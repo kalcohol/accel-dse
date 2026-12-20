@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe."""
 
 from __future__ import annotations
 
@@ -1145,6 +1145,73 @@ def cmd_insight_context(a) -> dict:
     return {}
 
 
+def cmd_insight_moe(a) -> dict:
+    """MoE expert parallelism, All-to-All and load imbalance (same numbers as /api/insight_moe)."""
+    body = _body(a)
+    if getattr(a, "n_chips", None) is not None:
+        body["n_chips"] = a.n_chips
+    if getattr(a, "max_chips", None) is not None:
+        body["max_chips"] = a.max_chips
+    if getattr(a, "tp_ep_grid", None):
+        try:
+            pairs = []
+            for item in a.tp_ep_grid.split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                tp_s, ep_s = item.split(":")
+                pairs.append([int(tp_s), int(ep_s)])
+            body["tp_ep_grid"] = pairs
+        except ValueError:
+            raise SystemExit("--tp-ep-grid: expected comma-separated tp:ep pairs") from None
+    if getattr(a, "batches", None):
+        try:
+            body["batches"] = [int(x) for x in a.batches.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batches: expected comma-separated integers") from None
+    if getattr(a, "bw_scales", None):
+        try:
+            body["bw_scales"] = [float(x) for x in a.bw_scales.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--bw-scales: expected comma-separated numbers") from None
+    if getattr(a, "skews", None):
+        try:
+            body["skews"] = [float(x) for x in a.skews.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--skews: expected comma-separated numbers") from None
+    out = api.api_insight_moe(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  "
+          f"prompt {out['prompt']}  gen {out['gen_len']}  experts {out['n_experts']} top-{out['top_k']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TP{b['tp']} EP{b['ep']}  TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"a2a {None if b['a2a_ms'] is None else round(b['a2a_ms'], 4)} ms  "
+          f"fits {b['fits_hbm']}")
+    xo = out["ep_vs_tp_crossover"]
+    print(f"best_throughput {out['optimal_tp_ep_throughput']}  best_ttft {out['optimal_tp_ep_ttft']}  "
+          f"ep_vs_tp {None if xo['speedup_vs_pure_tp'] is None else round(xo['speedup_vs_pure_tp'], 4)}x  "
+          f"min_hbm_fitting_ep {out['min_hbm_fitting_ep']}")
+    for row in out["ep_tp_sweep"]:
+        print(f"  TP{row['tp']} EP{row['ep']}  feasible {row['feasible']}  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s  "
+              f"a2a {None if row['a2a_share_pct'] is None else round(row['a2a_share_pct'], 4)}%  "
+              f"wt {None if row['weight_gib'] is None else round(row['weight_gib'], 4)} GiB  "
+              f"fits {row['fits_hbm']}  bound {row['decode_bound']}")
+    for row in out["batch_sweep"]:
+        print(f"  batch {row['batch']:<5} tok/expert {None if row['tokens_per_expert'] is None else round(row['tokens_per_expert'], 4)}  "
+              f"AI {None if row['arithmetic_intensity'] is None else round(row['arithmetic_intensity'], 4)}  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"{None if row['decode_tok_s'] is None else round(row['decode_tok_s'], 4)} tok/s")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1697,6 +1764,21 @@ def main(argv: list[str] | None = None) -> int:
                      help="optional decode TPOT SLA in ms for the context ceiling")
     icx.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
                      help="optional prefill TTFT SLA in ms for the context ceiling")
+    imoe = sub.add_parser("insight-moe", help="MoE expert parallelism, All-to-All communication and load imbalance")
+    _scenario_args(imoe)
+    imoe.set_defaults(model="qwen3-30b-a3b")
+    imoe.add_argument("--n-chips", dest="n_chips", type=int, default=None,
+                      help="chips in the (tp, ep) sweep (default: scenario cards, or 8)")
+    imoe.add_argument("--max-chips", dest="max_chips", type=int, default=None,
+                      help="cap on n_chips (default 16)")
+    imoe.add_argument("--tp-ep-grid", dest="tp_ep_grid", default=None,
+                      help="comma-separated tp:ep pairs (default: every factorization of n-chips)")
+    imoe.add_argument("--batches", default=None,
+                      help="comma-separated decode batch sizes (default 1,4,16,32,64,128,256)")
+    imoe.add_argument("--bw-scales", dest="bw_scales", default=None,
+                      help="comma-separated link.GBps multipliers (default 0.25,0.5,1,2,4)")
+    imoe.add_argument("--skews", default=None,
+                      help="comma-separated serving.moe_skew levels (default 1,1.25,1.5,2,4)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1718,7 +1800,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-quant": cmd_insight_quant, "insight-spec": cmd_insight_spec,
           "insight-pd": cmd_insight_pd, "insight-sram": cmd_insight_sram,
           "insight-power-tco": cmd_insight_power_tco,
-          "insight-context": cmd_insight_context}[a.cmd]
+          "insight-context": cmd_insight_context,
+          "insight-moe": cmd_insight_moe}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
