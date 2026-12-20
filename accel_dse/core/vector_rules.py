@@ -369,6 +369,11 @@ JAIS3_IDS = frozenset({
     "jais-3-32b",
     "jais-3-32b-fp8",
 })
+# 0.568 re-audited every k2_horizon / K2HorizonForCausalLM catalog row.
+# The 32B rows are dense SwiGLU on all 64 layers and already bill through
+# jais3_swiglu. Phase C needs two rule ids, and allow-row ids cannot
+# enter UNBOUND_MULTI_PRODUCT_RULES. 7B / 3.7B / 0.9B stay on
+# UNBOUND_PRODUCT_RULES. 375B and MoVA keep the 0.524 tuple.
 # 0.558 re-audited every ernie4_5_moe_vl row. The 424B rows stay on
 # this allowlist. Allow-row ids cannot enter UNBOUND_MULTI_PRODUCT_RULES.
 # The 28B rows have a second expert pool and one shared expert, so
@@ -413,6 +418,8 @@ GLM5_FP8_IDS = frozenset({
 # bill through glm5_swiglu. Allow-row ids cannot enter
 # UNBOUND_MULTI_PRODUCT_RULES. glm-5, glm-5.2, and glm-5.3 also sit
 # inside the front 60. glm-5.3-flash is glm5_next with a vision tower.
+# 0.568 re-audited glm-5.1 and glm-5.1-fp8 beside the atria-dawn
+# neighbors. Both 5.1 rows stay on this allowlist.
 GLM5_IDS = GLM5_BF16_IDS | GLM5_FP8_IDS
 
 # Catalog ids whose layers stay unbound. ``product_rule`` names an existing
@@ -1078,6 +1085,36 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     "ling-3.2-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     "ming-3.0-asr-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     "ming-3.0-tts-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    # 0.568 audited every remaining frontier unbound MoE family named
+    # below and bound none of them. N is 0.
+    # Step-5 (Step5ForConditionalGeneration, model_type step5_vl):
+    # text omits hidden_act. Geometry is 92 layers, dense 0/1/2 and 91,
+    # 88 MoE layers, 352 experts, top-8, expert and shared width 1536.
+    # Hypothetical width is 4 * 13824 + 88 * (8 + 1) * 1536 = 1,271,808
+    # on dense_silu_product, routed_shared_one_silu_product, and
+    # shared_one_silu_product. Official FP8 leaves dense MLP, shared
+    # expert, attention, and layers 88-90 expert weights in bf16 while
+    # act_fmt is fp8. NVFP4 keeps expert GEMMs at nvfp4 while dense,
+    # shared, and act_fmt stay bf16. Mixed precision stays off.
+    # Vision is perception_encoder quick_gelu and is not a catalog layer.
+    # step-3.5-flash keeps the 0.542 binding.
+    # MiMo-V2.6 (MiMoV2ForCausalLM): hidden_act is silu, no shared
+    # expert, n_group 1. Flash matches the 0.546 Flash geometry
+    # 1 * 16384 + 47 * 8 * 2048 = 786,432. Pro is 70 layers, 384
+    # experts, width 1 * 16384 + 69 * 8 * 2048 = 1,146,880. Both keep
+    # mxfp4 expert weights (store_dtype mxfp4) while act_fmt is fp8.
+    # Vision and audio towers stay off the main stack. mimo-v2-flash
+    # keeps the 0.546 binding.
+    # Jais-3-32B stays on jais3_swiglu: 64 dense layers, width
+    # 64 * 26624 = 1,703,936, one rule. Allow-row ids cannot enter
+    # this table. Other K2Horizon rows keep their earlier tables.
+    # GLM-5.1 stays on glm5_swiglu with the atria-dawn neighbors.
+    # Allow-row ids cannot enter this table.
+    # Kimi-K3.1 (KimiK31ForConditionalGeneration): text hidden_act is
+    # situ. SituAndMul is not silu(gate)*up. The stack is latent MoE
+    # with two shared experts, mxfp4 expert weights, and act_fmt bf16.
+    # kimi-k3 stays on kimi_situ. This row stays off that allowlist
+    # and off this table. UNBOUND_PRODUCT_RULES stays 40.
 }
 
 
