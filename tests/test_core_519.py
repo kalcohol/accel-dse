@@ -88,7 +88,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.583.0"
+    assert __version__ == "0.584.0"
     assert WIDTH == 270_336
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
