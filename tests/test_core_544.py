@@ -13,8 +13,9 @@ UNBOUND_MULTI_PRODUCT_RULES grows from 31 to 32.
 
 The catalog has one official bailing_moe row. There is no FP8 twin, no
 mixed-dtype row, and no speculative draft. Nearby bailing_hybrid rows
-keep their 0.530 binding. bailing_moe_v3_vl, bailing_moe_v3, the
-UBTree draft pair, and Ming rows stay unbound.
+keep their 0.530 binding. 0.566 bills the official VL wrappers and
+Ming BailingMoeV3 rows. The UBTree draft pair and the dense Ming TTS
+rows stay unbound.
 """
 from __future__ import annotations
 
@@ -151,7 +152,7 @@ def _walk_bailing_moe(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     assert _WIDTH == 294912
     assert _TOPK * _DE == 8192
     assert (_TOPK + 1) * _DE == _INNER
@@ -174,8 +175,8 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID, "mimo-v2-flash", "flint", "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8"}
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {_MID, "mimo-v2-flash", "flint", "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8", "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash", "ming-3.0-asr-tiny", "ming-3.0-tts-tiny"}
     assert vr.UNBOUND_MULTI_PRODUCT_RULES[_MID] == _RULES
     assert _MID not in vr.UNBOUND_PRODUCT_RULES
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
@@ -529,14 +530,23 @@ def test_excluded_bailing_moe_rows_stay_unbound():
     assert "ling-3.0-tiny-ubtree" not in vr.UNBOUND_PRODUCT_RULES
     assert all(layer.product_rules == () and layer.product_rule == ""
                and layer.vec_kind == "" for layer in ub.layers)
+    bound_wrap = {
+        "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+        "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
+    }
     for mid, idx, model_type, arch in _NEAR:
         assert ids.index(mid) == idx
         rel = load_release(get_model(mid).hf_id)
         assert rel["config"]["model_type"] == model_type
         if arch is not None:
             assert rel["config"]["architectures"] == [arch]
-        assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
         m = get_model(mid)
+        if mid in bound_wrap:
+            assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _HYBRID_RULES
+            assert all(layer.product_rules == _HYBRID_RULES for layer in m.layers)
+            assert all(layer.product_rules == () for layer in m.mtp_layers)
+            continue
+        assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
         assert all(layer.product_rules == () for layer in m.layers)
         assert all(layer.product_rules == () for layer in m.mtp_layers)
     tts = load_release(get_model("ming-3.0-tts-tiny").hf_id)

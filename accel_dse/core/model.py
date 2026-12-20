@@ -13850,6 +13850,19 @@ _LING_31 = "ling-3.1-flash"
 _BAILING_HYBRID_IDS = frozenset({_LING_TINY, _LING_FLASH, _LING_31})
 _BAILING_HYBRID_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED, _RULE_SHARED_ONE)
 
+# 0.566: official Ling-3.x VL wrappers and Ming-3.0 BailingMoeV3 neighbors.
+# Same three-rule tuple as 0.530. Vision and audio towers stay off the
+# main stack. The UBTree draft pair stays unbound.
+_LING_FLASH_VL = "ling-3.0-flash-vl"
+_LING_32_AIR = "ling-3.2-air"
+_LING_32_FLASH = "ling-3.2-flash"
+_MING_ASR_TINY = "ming-3.0-asr-tiny"
+_MING_TTS_TINY = "ming-3.0-tts-tiny"
+_BAILING_WRAP_IDS = frozenset({
+    _LING_FLASH_VL, _LING_32_AIR, _LING_32_FLASH, _MING_ASR_TINY, _MING_TTS_TINY,
+})
+_BAILING_WRAP_RULES = (_RULE_DENSE, _RULE_ROUTED_GATED, _RULE_SHARED_ONE)
+
 # 0.532: official Baidu ERNIE-4.5 21B text MoE. vec_kind stays carbon_llama
 # from 0.458. Every main layer stores dense_silu_product and the two
 # shared-one MoE rules. moe_num_shared_experts 2 is one shared SwiGLU of
@@ -14184,6 +14197,11 @@ def _apply_unbound_multi_product_rules(spec: ModelSpec, c: dict) -> ModelSpec:
             raise RuntimeError(
                 "bailing hybrid multi product rules are not dense routed gated and shared silu")
         return _bill_bailing_hybrid_product(spec, c)
+    if spec.id in _BAILING_WRAP_IDS:
+        if rules != _BAILING_WRAP_RULES:
+            raise RuntimeError(
+                "bailing wrap multi product rules are not dense routed gated and shared silu")
+        return _bill_bailing_wrap_product(spec, c)
     if spec.id in _ERNIE21_IDS:
         if rules != _ERNIE21_RULES:
             raise RuntimeError(
@@ -16171,7 +16189,415 @@ def _bill_bailing_hybrid_product(spec: ModelSpec, c: dict) -> ModelSpec:
         + mtp_note
         + "expert_swiglu_limit_list and share_expert_swiglu_limit_list stay unbilled. "
         "The row stays outside the front 60. "
-        "bailing_moe_v3_vl, the UBTree draft pair, ling-flash-2.0, and Ming rows stay unbound."
+        "The UBTree draft pair stays unbound. ling-flash-2.0 keeps its 0.544 binding."
+    )
+    return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
+
+
+_BAILING_WRAP_VL_ARCH = ["BailingMoeV3VLForConditionalGeneration"]
+_BAILING_WRAP_ASR_ARCH = ["MingV3ASRForConditionalGeneration"]
+_BAILING_WRAP_TTS_ARCH = ["BailingMoeV3ForCausalLM"]
+_LING_FLASH_VL_KEYS = frozenset({
+    "architectures", "auto_map", "eos_token_id", "expert_swiglu_limit_list",
+    "first_k_dense_replace", "gated_attention_proj_granularity_type", "group_norm_size",
+    "head_dim", "hidden_size", "image_patch_token", "image_start_token", "image_token_id",
+    "intermediate_size", "kda_lower_bound", "kda_safe_gate", "kv_lora_rank",
+    "layer_group_size", "linear_silu", "max_position_embeddings", "model_type",
+    "moe_intermediate_size", "moe_router_enable_expert_bias",
+    "moe_shared_expert_intermediate_size", "mrope_section", "mtp_use_kda", "n_group",
+    "no_kda_lora", "norm_query_embeds", "norm_topk_prob", "num_attention_heads",
+    "num_experts", "num_experts_per_tok", "num_hidden_layers", "num_key_value_heads",
+    "num_kv_heads_for_linear_attn", "pad_token_id", "partial_rotary_factor", "q_lora_rank",
+    "qk_nope_head_dim", "qk_rope_head_dim", "rms_norm_eps", "rope_theta", "rotary_dim",
+    "routed_scaling_factor", "router_dtype", "scale_router_input", "score_function",
+    "share_expert_swiglu_limit_list", "short_conv_kernel_size", "tie_word_embeddings",
+    "topk_group", "torch_dtype", "transformers_version", "up_proj_norm", "use_kda_lora",
+    "use_mla_nope", "use_nGPT", "use_qk_norm", "v_head_dim", "value_norm",
+    "video_patch_token", "video_start_token", "video_token_id", "vision_config",
+    "vision_end_token_id", "vision_start_token_id", "vocab_size",
+})
+_LING_32_AIR_KEYS = frozenset({
+    "architectures", "auto_map", "dtype", "eos_token_id", "expert_swiglu_limit_list",
+    "first_k_dense_replace", "gated_attention_proj_granularity_type", "group_norm_size",
+    "head_dim", "hidden_size", "image_token_id", "intermediate_size", "kda_lower_bound",
+    "kda_safe_gate", "kv_lora_rank", "layer_group_size", "linear_silu",
+    "max_position_embeddings", "model_type", "moe_intermediate_size",
+    "moe_router_enable_expert_bias", "moe_shared_expert_intermediate_size", "mrope_section",
+    "n_group", "no_kda_lora", "norm_query_embeds", "norm_topk_prob", "num_attention_heads",
+    "num_experts", "num_experts_per_tok", "num_hidden_layers", "num_key_value_heads",
+    "num_nextn_predict_layers", "pad_token_id", "partial_rotary_factor", "q_lora_rank",
+    "qk_nope_head_dim", "qk_rope_head_dim", "quantization_config", "rms_norm_eps",
+    "rope_scaling", "rope_theta", "rotary_dim", "routed_scaling_factor", "router_dtype",
+    "score_function", "share_expert_swiglu_limit_list", "short_conv_kernel_size",
+    "tie_word_embeddings", "topk_group", "transformers_version", "use_mla_nope",
+    "use_qk_norm", "v_head_dim", "video_end_token_id", "video_start_token_id",
+    "video_token_id", "vision_config", "vision_end_token_id", "vision_start_token_id",
+    "vocab_size",
+})
+_LING_32_FLASH_KEYS = frozenset({
+    "architectures", "auto_map", "dtype", "eos_token_id", "expert_swiglu_limit_list",
+    "first_k_dense_replace", "gated_attention_proj_granularity_type", "group_norm_size",
+    "head_dim", "hidden_size", "image_patch_token", "image_start_token", "image_token_id",
+    "intermediate_size", "kda_lower_bound", "kda_safe_gate", "kv_lora_rank",
+    "layer_group_size", "linear_silu", "max_position_embeddings", "model_type",
+    "moe_intermediate_size", "moe_router_enable_expert_bias",
+    "moe_shared_expert_intermediate_size", "mrope_section", "n_group", "no_kda_lora",
+    "norm_query_embeds", "norm_topk_prob", "num_attention_heads", "num_experts",
+    "num_experts_per_tok", "num_hidden_layers", "num_key_value_heads",
+    "num_kv_heads_for_linear_attn", "pad_token_id", "partial_rotary_factor", "q_lora_rank",
+    "qk_nope_head_dim", "qk_rope_head_dim", "quantization_config", "rms_norm_eps",
+    "rope_theta", "rotary_dim", "routed_scaling_factor", "router_dtype",
+    "scale_router_input", "score_function", "share_expert_swiglu_limit_list",
+    "short_conv_kernel_size", "tie_word_embeddings", "topk_group", "transformers_version",
+    "up_proj_norm", "use_kda_lora", "use_mla_nope", "use_nGPT", "use_qk_norm", "v_head_dim",
+    "value_norm", "video_end_token_id", "video_patch_token", "video_start_token",
+    "video_start_token_id", "video_token_id", "vision_config", "vision_end_token_id",
+    "vision_start_token_id", "vocab_size",
+})
+_MING_ASR_TINY_KEYS = frozenset({
+    "architectures", "asr_output_format", "attention_dropout", "audio_config",
+    "audio_token_id", "auto_map", "dtype", "embedding_dropout", "eos_token_id",
+    "first_k_dense_replace", "gated_attention_proj_granularity_type", "head_dim",
+    "hidden_act", "hidden_size", "initializer_range", "intermediate_size",
+    "kda_lower_bound", "kda_safe_gate", "kv_lora_rank", "layer_group_size",
+    "max_position_embeddings", "max_window_layers", "model_type", "moe_intermediate_size",
+    "moe_router_enable_expert_bias", "moe_shared_expert_intermediate_size",
+    "mtp_loss_scaling_factor", "n_group", "no_kda_lora", "num_attention_heads",
+    "num_experts", "num_experts_per_tok", "num_hidden_layers", "num_key_value_heads",
+    "num_nextn_predict_layers", "num_shared_experts", "output_dropout",
+    "output_router_logits", "pad_token_id", "q_lora_rank", "qk_nope_head_dim",
+    "qk_rope_head_dim", "rms_norm_eps", "rope_interleave", "rope_scaling", "rope_theta",
+    "routed_scaling_factor", "router_dtype", "score_function", "scoring_func", "seq_aux",
+    "short_conv_kernel_size", "supported_modalities", "tie_word_embeddings", "topk_group",
+    "topk_method", "use_bias", "use_cache", "use_qk_norm", "use_qkv_bias", "v_head_dim",
+    "vocab_size",
+})
+_MING_TTS_TINY_KEYS = frozenset({
+    "aggregator_config", "architectures", "attention_dropout", "audio_config", "auto_map",
+    "bos_token_id", "embedding_dropout", "eos_token_id", "first_k_dense_replace",
+    "flow_config", "gated_attention_proj_granularity_type", "head_dim", "hidden_act",
+    "hidden_size", "initializer_range", "intermediate_size", "kda_lower_bound",
+    "kda_safe_gate", "kv_lora_rank", "layer_group_size", "llm_config",
+    "max_position_embeddings", "max_window_layers", "model_type", "moe_intermediate_size",
+    "moe_layer_freq", "moe_router_enable_expert_bias", "moe_router_topk_scaling_factor",
+    "moe_shared_expert_intermediate_size", "moe_z_loss_coeff", "mtp_loss_scaling_factor",
+    "n_group", "no_kda_lora", "norm_topk_prob", "num_attention_heads", "num_experts",
+    "num_experts_per_tok", "num_hidden_layers", "num_key_value_heads",
+    "num_nextn_predict_layers", "num_shared_experts", "output_dropout",
+    "output_router_logits", "pad_token_id", "position_embedding_type", "q_lora_rank",
+    "qk_nope_head_dim", "qk_rope_head_dim", "rms_norm_eps", "rope_interleave",
+    "rope_scaling", "rope_theta", "rotary_percent", "routed_scaling_factor",
+    "router_dtype", "score_function", "scoring_func", "seq_aux", "short_conv_kernel_size",
+    "tie_word_embeddings", "topk_group", "topk_method", "torch_dtype", "tts_config",
+    "use_bias", "use_cache", "use_expert_bias", "use_qk_norm", "use_qkv_bias",
+    "v_head_dim", "vocab_size",
+})
+_LING_32_AIR_IGNORE_SHA = (
+    "731ba1212d03c032456b77926854f970172b2d1ca30f4cedad7d9783a4a1382e"
+)
+_LING_32_FLASH_IGNORE_SHA = (
+    "bc31695680ac49a19b73ff54d94d4b2b253d289eb46873825410193a3444eee8"
+)
+
+
+def _bailing_wrap_profile(model_id: str) -> tuple | None:
+    """kind, fp8, n_mtp, inferred, h, depth, inner, de, n_exp, heads, group, dense_n, ctx, q_lora."""
+    if model_id == _LING_FLASH_VL:
+        return (
+            "vl", False, 0, False, 2560, 42, 6144, 768, 512, 32, 6, 2, 131072, None,
+            "bailing_moe_v3_vl", _BAILING_WRAP_VL_ARCH, _LING_FLASH_VL_KEYS, "",
+            False, True,
+        )
+    if model_id == _LING_32_AIR:
+        return (
+            "vl", True, 1, False, 2560, 42, 6144, 768, 512, 32, 6, 2, _BAILING_CTX, None,
+            "bailing_moe_v3_vl", _BAILING_WRAP_VL_ARCH, _LING_32_AIR_KEYS,
+            _LING_32_AIR_IGNORE_SHA, False, False,
+        )
+    if model_id == _LING_32_FLASH:
+        return (
+            "vl", True, 1, True, 4096, 72, 10240, 1280, 512, 64, 8, 4, _BAILING_CTX, 1536,
+            "bailing_moe_v3_vl", _BAILING_WRAP_VL_ARCH, _LING_32_FLASH_KEYS,
+            _LING_32_FLASH_IGNORE_SHA, False, False,
+        )
+    if model_id == _MING_ASR_TINY:
+        return (
+            "asr", False, 1, False, 1536, 24, 4608, 512, 128, 16, 4, 1, 8192, 256,
+            "ming_v3_asr", _BAILING_WRAP_ASR_ARCH, _MING_ASR_TINY_KEYS, "",
+            True, False,
+        )
+    if model_id == _MING_TTS_TINY:
+        return (
+            "tts", False, 0, False, 1536, 24, 4608, 512, 128, 16, 4, 1, 4096, 256,
+            "bailing_moe_v3", _BAILING_WRAP_TTS_ARCH, _MING_TTS_TINY_KEYS, "",
+            True, True,
+        )
+    return None
+
+
+def _bailing_wrap_quant_ok(q: object, ignore_sha: str) -> bool:
+    if not isinstance(q, dict) or set(q) != _BAILING_FP8_QKEYS:
+        return False
+    names = q.get("modules_to_not_convert")
+    if _glm47_ignore_sha(names) != ignore_sha:
+        return False
+    if any(
+            isinstance(n, str) and (
+                ".experts." in n or n.endswith("gate_proj") or n.endswith("up_proj")
+                or n.endswith("down_proj") or "shared_experts" in n)
+            for n in names):
+        return False
+    return (
+        q.get("quant_method") == "fp8"
+        and q.get("activation_scheme") == "dynamic"
+        and q.get("fmt") == "e4m3"
+        and q.get("weight_block_size") == [128, 128]
+    )
+
+
+def _bailing_wrap_release_config(model_id: str, c: dict) -> tuple:
+    """Refuse any Ling VL or Ming BailingMoeV3 config that is not the published row.
+
+    VL text configs omit hidden_act and num_shared_experts. The class
+    defaults are silu and 1. Ming rows publish hidden_act silu and one
+    shared expert. Dense MLP, routed experts, and the shared expert are
+    down(silu(gate) * up). The router is group-limited.
+    """
+    tag = "bailing wrap"
+    row = _bailing_wrap_profile(model_id)
+    if row is None:
+        raise ValueError(f"{tag} id is not the published row")
+    (kind, fp8, n_mtp, inferred, h, depth, inner, de, n_exp, heads, group, dense_n, ctx,
+     q_lora, model_type, arch, keys, ignore_sha, need_act, need_torch) = row
+    if c.get("model_type") != model_type:
+        raise ValueError(f"{tag} model_type is not {model_type}")
+    if c.get("architectures") != arch:
+        raise ValueError(f"{tag} architecture is not the published row")
+    if need_act:
+        if c.get("hidden_act") != "silu":
+            raise ValueError(f"{tag} hidden_act is not silu")
+    elif c.get("hidden_act", "silu") != "silu":
+        raise ValueError(f"{tag} hidden_act is not silu")
+    if any(("swiglu" in k or "clamp" in k) and k not in _BAILING_LIMIT_KEYS for k in c):
+        raise ValueError(f"{tag} swiglu_limit is set")
+    if need_torch:
+        if c.get("torch_dtype") != "bfloat16" or "dtype" in c:
+            raise ValueError(f"{tag} dtype is not bfloat16")
+    elif c.get("dtype") != "bfloat16" or "torch_dtype" in c:
+        raise ValueError(f"{tag} dtype is not bfloat16")
+    quant = c.get("quantization_config")
+    if fp8:
+        if not _bailing_wrap_quant_ok(quant, ignore_sha):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    elif "quantization_config" in c:
+        raise ValueError(f"{tag} quantization_config is set")
+    if not (
+            _bailing_int(c.get("hidden_size"), h)
+            and _bailing_int(c.get("num_hidden_layers"), depth)
+            and _bailing_int(c.get("intermediate_size"), inner)
+            and _bailing_int(c.get("moe_intermediate_size"), de)
+            and _bailing_int(c.get("num_experts"), n_exp)
+            and _bailing_int(c.get("num_experts_per_tok"), _BAILING_TOPK)
+            and _bailing_int(c.get("num_attention_heads"), heads)
+            and _bailing_int(c.get("num_key_value_heads"), heads)
+            and _bailing_int(c.get("head_dim"), _BAILING_HD)
+            and _bailing_int(c.get("max_position_embeddings"), ctx)
+            and _bailing_int(c.get("layer_group_size"), group)):
+        raise ValueError(f"{tag} geometry is not the published row")
+    shared = c.get("num_shared_experts")
+    if kind == "vl":
+        shared_ok = shared is None or _bailing_int(shared, 1)
+    else:
+        shared_ok = _bailing_int(shared, 1)
+    if (not shared_ok
+            or not _bailing_int(c.get("moe_shared_expert_intermediate_size"), de)
+            or any(k in c for k in (
+                "shared_expert_intermediate_size", "n_shared_experts",
+                "n_routed_experts", "num_local_experts"))):
+        raise ValueError(f"{tag} shared expert is not the published row")
+    if (not _bailing_int(c.get("first_k_dense_replace"), dense_n)
+            or "mlp_only_layers" in c):
+        raise ValueError(f"{tag} dense layer is not the published row")
+    if inferred:
+        if "num_nextn_predict_layers" in c:
+            raise ValueError(f"{tag} mtp is not one layer")
+    elif n_mtp == 0:
+        if c.get("num_nextn_predict_layers") not in (None, 0):
+            raise ValueError(f"{tag} mtp is set")
+        if kind == "tts" and not _bailing_int(c.get("num_nextn_predict_layers"), 0):
+            raise ValueError(f"{tag} mtp is set")
+        if kind == "vl" and "num_nextn_predict_layers" in c:
+            raise ValueError(f"{tag} mtp is set")
+    elif not _bailing_int(c.get("num_nextn_predict_layers"), n_mtp):
+        raise ValueError(f"{tag} mtp is not one layer")
+    scale = c.get("routed_scaling_factor")
+    if (c.get("moe_router_enable_expert_bias") is not True
+            or not _bailing_int(c.get("n_group"), _BAILING_GROUPS[0])
+            or not _bailing_int(c.get("topk_group"), _BAILING_GROUPS[1])
+            or c.get("score_function") != "sigmoid"
+            or c.get("router_dtype") != "fp32"
+            or type(scale) is not float or scale != 2.5
+            or c.get("norm_topk_prob") not in (True, None)):
+        raise ValueError(f"{tag} router is not the published row")
+    if kind == "asr" and c.get("norm_topk_prob") is not None:
+        raise ValueError(f"{tag} router is not the published row")
+    if kind != "asr" and c.get("norm_topk_prob") is not True:
+        raise ValueError(f"{tag} router is not the published row")
+    got_lora = c.get("q_lora_rank")
+    if q_lora is None:
+        lora_ok = got_lora is None
+    else:
+        lora_ok = _bailing_int(got_lora, q_lora)
+    if (not lora_ok
+            or not _bailing_int(c.get("kv_lora_rank"), _BAILING_KV_LORA)
+            or not _bailing_int(c.get("qk_nope_head_dim"), _BAILING_NOPE)
+            or not _bailing_int(c.get("qk_rope_head_dim"), _BAILING_ROPE)
+            or not _bailing_int(c.get("v_head_dim"), _BAILING_HD)
+            or c.get("no_kda_lora") is not True
+            or c.get("kda_safe_gate") is not True
+            or not _bailing_int(c.get("short_conv_kernel_size"), _BAILING_KERN)
+            or c.get("gated_attention_proj_granularity_type") != "head_wise"
+            or c.get("use_qk_norm") is not True):
+        raise ValueError(f"{tag} attention is not the published row")
+    if set(c) != keys:
+        raise ValueError(f"{tag} config is not the published row")
+    if c.get("tie_word_embeddings") is not False or not _bailing_int(c.get("vocab_size"), _BAILING_VOCAB):
+        raise ValueError(f"{tag} config is not the published row")
+    return row
+
+
+def _bill_bailing_wrap_product(spec: ModelSpec, c: dict) -> ModelSpec:
+    """0.566: bill published Ling VL and Ming BailingMoeV3 silu(gate)*up.
+
+    The language stack matches the 0.530 hybrid tuple. VL configs omit
+    hidden_act; the class default is silu. Vision and audio towers are
+    not catalog layers. Official Ling-3.2 FP8 keeps the main-stack GEMMs
+    on fp8 with act_fmt fp8. Every main layer stores the three-rule
+    tuple. MTP stays untagged. vec_kind stays empty. product_rule stays
+    empty.
+    """
+    row = _bailing_wrap_release_config(spec.id, c)
+    (kind, fp8, n_mtp, inferred, h, depth, inner, de, n_exp, heads, group, dense_n, ctx,
+     q_lora, _mt, _arch, _keys, _sha, _need_act, _need_torch) = row
+    tag = "bailing wrap"
+    weight_roles = ("expert", "mlp", "shared_expert", "attn", "router", "embed", "lm_head")
+    if fp8:
+        if (not spec.quantized_release or spec.act_fmt != "fp8" or spec.kv_fmt != "bf16"
+                or "mtp" not in dict(spec.formats)
+                or any(spec.fmt(role).fmt != "fp8" for role in (
+                    "expert", "mlp", "shared_expert", "attn", "mtp"))
+                or any(spec.fmt(role).fmt != "bf16" for role in ("router", "embed", "lm_head"))):
+            raise ValueError(f"{tag} quantization_config is not fp8")
+    else:
+        if (spec.quantized_release or spec.act_fmt != "bf16" or spec.kv_fmt != "bf16"
+                or any(spec.fmt(role).fmt != "bf16" for role in weight_roles)):
+            raise ValueError(f"{tag} activation is not bf16")
+        if n_mtp:
+            if spec.fmt("mtp").fmt != "bf16" or "mtp" not in dict(spec.formats):
+                raise ValueError(f"{tag} activation is not bf16")
+        elif "mtp" in dict(spec.formats):
+            raise ValueError(f"{tag} activation is not bf16")
+    vs = spec.vision
+    if kind == "vl":
+        vision_ok = vs is not None and vs.family == "qwen" and vs.audio is None
+    elif kind == "asr":
+        vision_ok = (
+            vs is not None and vs.family == "audio" and vs.audio is not None
+            and vs.audio.kind == "whisper")
+    else:
+        vision_ok = vs is None
+    if (spec.vec_kind or spec.hidden != h or spec.n_layers != depth
+            or len(spec.layers) != depth or spec.max_ctx != ctx
+            or spec.vocab != _BAILING_VOCAB or spec.tie_embeddings is not False
+            or not vision_ok):
+        raise ValueError(f"{tag} id is not the published row")
+    if len(spec.mtp_layers) != n_mtp:
+        if n_mtp == 0:
+            raise ValueError(f"{tag} mtp is set")
+        raise ValueError(f"{tag} mtp is not one layer")
+    mtp_misc = (q_lora or 0) + _BAILING_KV_LORA + 4 * h
+    inferred_misc = None
+    if inferred:
+        last = spec.layers[-1]
+        inferred_misc = last.misc_params + 2 * h
+    for L in spec.mtp_layers:
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} mtp product rule is set")
+        if not _bailing_mla_ok(L, h, heads, q_lora) or not _bailing_moe_ok(L.ffn, n_exp, de, grouped=True):
+            raise ValueError(f"{tag} mtp is not one layer")
+        if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+            raise ValueError(f"{tag} mtp is not one layer")
+        router, shared_up, shared_down = L.ffn_linears
+        want_misc = inferred_misc if inferred else mtp_misc
+        if (router.k != h or router.n != n_exp or shared_up.n != 2 * de
+                or shared_down.k != de or L.misc_params != want_misc):
+            raise ValueError(f"{tag} mtp is not one layer")
+    d = heads * _BAILING_HD
+    misc_kda = 3 * d * _BAILING_KERN + d + heads + _BAILING_HD + 2 * h
+    misc_mla = (q_lora or 0) + _BAILING_KV_LORA + 2 * h
+    out: list[Layer] = []
+    n_dense = 0
+    n_moe = 0
+    for i, L in enumerate(spec.layers):
+        if L.vec_kind or L.product_rule or L.product_rules:
+            raise ValueError(f"{tag} vec_kind is already set")
+        mla = (i + 1) % group == 0
+        if mla:
+            if not _bailing_mla_ok(L, h, heads, q_lora):
+                raise ValueError(f"{tag} attention is not the published row")
+        elif not _bailing_kda_ok(L, h, heads):
+            raise ValueError(f"{tag} attention is not the published row")
+        f = L.ffn
+        if i < dense_n:
+            n_dense += 1
+            if mla or f.kind != "dense" or not f.gated or f.d_ff != inner or f.n_experts or f.top_k or f.d_expert:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if (f.n_shared or f.d_shared or f.latent or f.n_experts_b or f.d_expert_b
+                    or f.zero_experts or f.groups or f.expert_role):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["gate_up", "down"]:
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            up, down = L.ffn_linears
+            if (up.k != h or up.n != 2 * inner or up.split != "col"
+                    or down.k != inner or down.n != h or down.split != "row"):
+                raise ValueError(f"{tag} dense mlp is not swiglu")
+            if L.misc_params != misc_kda:
+                raise ValueError(f"{tag} attention is not the published row")
+        else:
+            n_moe += 1
+            if not _bailing_moe_ok(f, n_exp, de, grouped=True):
+                raise ValueError(f"{tag} expert is not swiglu")
+            if [ln.name for ln in L.ffn_linears] != ["router", "shared_gate_up", "shared_down"]:
+                raise ValueError(f"{tag} expert is not swiglu")
+            router, shared_up, shared_down = L.ffn_linears
+            if (router.k != h or router.n != n_exp or router.split != "rep"
+                    or shared_up.k != h or shared_up.n != 2 * de or shared_up.split != "col"
+                    or shared_down.k != de or shared_down.n != h or shared_down.split != "row"):
+                raise ValueError(f"{tag} expert is not swiglu")
+            want = (misc_mla if mla else misc_kda) + n_exp
+            if L.misc_params != want:
+                raise ValueError(f"{tag} attention is not the published row")
+        out.append(replace(L, product_rules=_BAILING_WRAP_RULES))
+    if n_dense != dense_n or n_moe != depth - dense_n:
+        raise ValueError(f"{tag} geometry is not the published row")
+    mtp_note = "MTP stays untagged. " if n_mtp else "There is no MTP. "
+    note = (
+        "0.566: Ling VL and Ming BailingMoeV3 language stacks are "
+        "down(silu(gate) * up) on the dense MLP, the routed experts, and "
+        "the one shared expert. The shared expert has no shared_expert_gate. "
+        "The router is group-limited, so the routed rule is "
+        "routed_gated_silu_product. VL hidden_act is absent and the class "
+        "default is silu. Dense SiLU stays act. Routed SiLU stays expert_act. "
+        "Shared SiLU stays unbilled. Each billed site inserts mlp_mul. "
+        "mlp_mul a_fmt follows act_fmt. expert_act stays bf16. "
+        "vec_kind stays empty. product_rule stays empty. "
+        "product_rules is dense_silu_product, routed_gated_silu_product, "
+        "and shared_one_silu_product on every main layer. "
+        "ir.py bills the dense rule on dense layers and the two MoE rules "
+        "on MoE layers. "
+        + mtp_note
+        + "Vision and audio towers are not catalog layers. "
+        "The row stays outside the front 60."
     )
     return replace(spec, layers=tuple(out), notes=spec.notes + (note,))
 
@@ -19403,6 +19829,11 @@ def from_release(model_id: str, hf_id: str, rel: dict | None = None, cfg: dict |
     # or drops the group-limited router.
     if model_id in _BAILING_HYBRID_IDS:
         _bailing_hybrid_release_config(model_id, c)
+    # 0.566: refuse a perturbed Ling VL or Ming BailingMoeV3 release
+    # before the builder defaults a missing shared expert or accepts a
+    # non-silu activation.
+    if model_id in _BAILING_WRAP_IDS:
+        _bailing_wrap_release_config(model_id, c)
     # 0.532: refuse a perturbed ERNIE-4.5 21B release before the builder
     # folds a different shared-expert count or accepts a second expert pool.
     if model_id in _ERNIE21_IDS:

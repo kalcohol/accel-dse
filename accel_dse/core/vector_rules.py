@@ -754,8 +754,9 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # 3.1-flash each ship one MTP layer and it stays untagged. Tiny ships
     # no MTP. expert_swiglu_limit_list stays unbilled.
     # The rows stay outside the front 60 (indices 314, 315, and 96).
-    # bailing_moe_v3_vl wrappers, the UBTree draft pair, ling-flash-2.0
-    # (bailing_moe), and Ming rows stay off.
+    # 0.566 bills the official bailing_moe_v3_vl wrappers and the Ming
+    # BailingMoeV3 neighbors on this same tuple. The UBTree draft pair
+    # stays off. ling-flash-2.0 keeps its 0.544 binding.
     "ling-3.0-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     "ling-3.0-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     "ling-3.1-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
@@ -867,8 +868,8 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # There is no MTP and no speculative draft. The row stays outside
     # the front 60 (index 103). Weights and activations are bf16.
     # Nearby bailing_hybrid rows keep their 0.530 binding.
-    # bailing_moe_v3_vl, bailing_moe_v3, the UBTree draft pair, and Ming
-    # rows stay off.
+    # 0.566 bills the official VL wrappers and Ming BailingMoeV3 rows.
+    # The UBTree draft pair stays off.
     "ling-flash-2.0": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
     # 0.546: official Xiaomi MiMo-V2-Flash (MiMoV2FlashForCausalLM,
     # model_type mimo_v2_flash). Dense MLP and the routed experts are
@@ -1048,6 +1049,35 @@ UNBOUND_MULTI_PRODUCT_RULES: dict[str, tuple[str, ...]] = {
     # stay bf16. That mixed wrapper stays off this table.
     # Dense qwen3_5_text rows are not this family.
     # qwen4-35b-a3b stays on the 0.517 tuple.
+    # 0.566: official InclusionAI Ling-3.x VL and Ming-3.0 BailingMoeV3
+    # neighbors. Dense MLP, routed experts, and the one shared expert
+    # are down(silu(gate) * up). MoE linears are router, shared_gate_up,
+    # shared_down. There is no shared_expert_gate. The router is
+    # group-limited (n_group 8, topk_group 4), so the routed rule is
+    # routed_gated_silu_product. VL text configs omit hidden_act and
+    # num_shared_experts. BailingMoeV3Config defaults those to silu
+    # and 1. Vision gelu_pytorch_tanh and the Ming Whisper tower are
+    # not catalog layers.
+    # flash-vl / 3.2-air: 2 * 6144 + 40 * (8 + 1) * 768 = 288,768.
+    # 3.2-flash: 4 * 10240 + 68 * (8 + 1) * 1280 = 824,320.
+    # Ming tiny: 1 * 4608 + 23 * (8 + 1) * 512 = 110,592.
+    # Every main layer stores this tuple. product_rule stays empty.
+    # vec_kind stays empty. MTP stays untagged. Official Ling-3.2 FP8
+    # keeps expert, dense, shared, and MTP GEMMs on fp8 with act_fmt
+    # fp8. The rows stay outside the front 60.
+    # Muse Spark stays on muse_swiglu: latent experts only, one rule.
+    # Allow-row ids cannot enter this table. AMD Quark FP8 / MXFP4 are
+    # partner quants. NVFP4 keeps act_fmt bf16 while expert GEMMs are
+    # nvfp4. DSpark and DFlash2 are speculative draft wrappers.
+    # ling-3.0-tiny-ubtree is the official UBTree draft pair.
+    # ming-3.0-tts-0.5b and ming-omni-tts-0.5b are dense Qwen2 and
+    # match only dense_silu_product. Phase C needs two rule ids.
+    # UNBOUND_PRODUCT_RULES stays 40.
+    "ling-3.0-flash-vl": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    "ling-3.2-air": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    "ling-3.2-flash": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    "ming-3.0-asr-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
+    "ming-3.0-tts-tiny": (RULE_DENSE, RULE_ROUTED_GATED, RULE_SHARED_ONE),
 }
 
 

@@ -214,7 +214,7 @@ def _unbound(m):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     assert _WIDTH26 == 232320
     assert _TOPK26 * _DE26 == 5632
     assert _TOPK26 * _DE26 + _INNER26 == 7744
@@ -239,8 +239,11 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {
+        "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+        "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
+        }
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
     assert set(vr.RULES) == {
         "dense_silu_product",

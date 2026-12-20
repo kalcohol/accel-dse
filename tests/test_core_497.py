@@ -44,7 +44,7 @@ def _mtp(m):
 
 
 def test_version():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
 
 
 def test_ling32_reuses_bailing_vl():
@@ -71,13 +71,20 @@ def test_ling32_reuses_bailing_vl():
     assert gemm_prev[8] - gemm_flash[8] == 512
     assert gemm_flash[9] == gemm_prev[9] == 8_174_197_248
     assert gemm_air == _mtp(text)[:7]
-    # Air declares one MTP layer, so its notes match Ling-3.0-flash-VL (vision
-    # only). Flash omits num_nextn_predict_layers: one extra note is the existing
-    # weight-inferred MTP, and the other is the same vision note.
-    assert air.notes == vl.notes
+    # Air declares one MTP layer. Flash-VL has no MTP, so the 0.566 notes
+    # differ only in that sentence. Flash omits num_nextn_predict_layers:
+    # one extra note is the weight-inferred MTP, one is the vision note,
+    # and one is the 0.566 bill. Only the vision note is shared with flash-VL.
+    air_only = [n for n in air.notes if n not in vl.notes]
+    vl_only = [n for n in vl.notes if n not in air.notes]
+    assert len(air_only) == 1 and air_only[0].startswith("0.566")
+    assert len(vl_only) == 1 and vl_only[0].startswith("0.566")
+    assert "MTP stays untagged." in air_only[0]
+    assert "There is no MTP." in vl_only[0]
     flash_only = [n for n in flash.notes if n not in prev.notes]
-    assert len(flash_only) == 2
+    assert len(flash_only) == 3
     assert sum(n in vl.notes for n in flash_only) == 1
+    assert any(n.startswith("0.566") for n in flash_only)
 
     assert air.vision == vl.vision
     assert air.vision.params == 434_248_944
@@ -222,3 +229,4 @@ def test_fingerprints_unchanged():
     assert _fp({}) == "e690d8b4df648f44"
     assert fpx({"exec_overlap": "stage"}) == "5c058c9ed0f8f61e"
     assert fpx({}) == "8b2b2628ae241327"
+

@@ -132,7 +132,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     assert _HITS == 8
     assert _WIDTH == 802816
     ids = [e["id"] for e in entries()]
@@ -148,11 +148,13 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
         "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
         "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash", "flint",
         "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8",
+    "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+    "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
     }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES

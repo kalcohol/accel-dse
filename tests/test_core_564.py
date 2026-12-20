@@ -194,7 +194,7 @@ def _walk_family(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     assert _WIDTH_24T == 2072576
     assert _WIDTH_397 == 675840
     assert _WIDTH_122 == 442368
@@ -220,8 +220,11 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
-    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
+    assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {
+        "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+        "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
+        }
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES).isdisjoint(vr.UNBOUND_PRODUCT_RULES)
     assert set(vr.QWEN35_IDS) == set(_FAMILY_IDS)
     assert len(vr.QWEN35_IDS) == 17

@@ -120,7 +120,7 @@ def _role_params(rel, role, fmt):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.565.0"
+    assert __version__ == "0.566.0"
     assert 1 * 4608 + 23 * (8 + 1) * 512 == 110592
     assert 2 * 6144 + 40 * (8 + 1) * 768 == 288768
     assert 4 * 10240 + 68 * (8 + 1) * 1280 == 824320
@@ -134,7 +134,7 @@ def test_version_catalog_and_tables():
     assert len(vr.UNBOUND_PRODUCT_RULES) == 40
     assert kinds["dense_silu_product"] == 27
     assert kinds["routed_plain_silu_product"] == 13
-    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 37
+    assert len(vr.UNBOUND_MULTI_PRODUCT_RULES) == 42
     assert set(vr.UNBOUND_MULTI_PRODUCT_RULES) == _PRIOR | {mid for mid, *_rest in _ROWS} | {
         "ernie-4.5-21b-a3b-pt", "ernie-4.5-21b-a3b-base-pt", "ernie-4.5-21b-a3b-thinking",
         "longcat-flash-chat", "longcat-flash-thinking",
@@ -143,6 +143,8 @@ def test_version_catalog_and_tables():
         "beam-1.0-501b-a23b", "beam-1.0-501b-a23b-fp8",
         "step-3.5-flash", "ling-flash-2.0", "mimo-v2-flash", "flint",
         "longcat-flash-omni", "longcat-flash-lite", "longcat-flash-lite-fp8",
+    "ling-3.0-flash-vl", "ling-3.2-air", "ling-3.2-flash",
+    "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
         }
     for mid, *_rest in _ROWS:
         assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES
@@ -437,15 +439,27 @@ def test_non_hybrid_ling_rows_stay_untagged():
     assert "ling-3.0-tiny-ubtree" not in vr.UNBOUND_MULTI_PRODUCT_RULES
     assert "ling-3.0-tiny-ubtree" not in vr.UNBOUND_PRODUCT_RULES
     assert all(L.product_rules == () and L.product_rule == "" and L.vec_kind == "" for L in ub.layers)
+    bound_wrap = {
+        "ling-3.2-air", "ling-3.2-flash", "ling-3.0-flash-vl",
+        "ming-3.0-asr-tiny", "ming-3.0-tts-tiny",
+    }
     for mid, top_mt, text_mt in _EXCLUDED:
-        assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
-        assert mid not in vr.UNBOUND_PRODUCT_RULES
         rel = load_release(next(e["hf_id"] for e in entries() if e["id"] == mid))
         cfg = rel["config"]
         assert cfg.get("model_type") == top_mt
         text = cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) else {}
         assert text.get("model_type") == text_mt
         m = get_model(mid)
+        if mid in bound_wrap:
+            assert vr.UNBOUND_MULTI_PRODUCT_RULES[mid] == _RULES
+            assert mid not in vr.UNBOUND_PRODUCT_RULES
+            assert all(L.product_rules == _RULES and L.product_rule == "" for L in m.layers)
+            assert all(L.product_rules == () and L.product_rule == "" for L in m.mtp_layers)
+            assert m.vec_kind == ""
+            assert all(L.vec_kind == "" for L in m.layers)
+            continue
+        assert mid not in vr.UNBOUND_MULTI_PRODUCT_RULES
+        assert mid not in vr.UNBOUND_PRODUCT_RULES
         assert all(L.product_rules == () and L.product_rule == "" for L in m.layers)
         assert all(L.product_rules == () and L.product_rule == "" for L in m.mtp_layers)
         if mid in ("ming-3.0-tts-0.5b", "ming-omni-tts-0.5b"):
