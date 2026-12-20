@@ -6,6 +6,26 @@
 
 
 
+## [0.568.0] — 2026-12-20
+
+### Step-5 / MiMo-V2.6 / Jais-3-32B / GLM-5.1 / Kimi-K3.1 审计：没有新的 Phase C 入账行
+
+这一轮按 0.542、0.546、0.548、0.562、0.564、0.566 的 Phase C 规则，把目录和发布 JSON 里每一条 `Step5ForConditionalGeneration`、`MiMoV2ForCausalLM`、`K2HorizonForCausalLM`、`GlmMoeDsaForCausalLM`、`KimiK31ForConditionalGeneration` 都对过 `hidden_act`、门控 SwiGLU、路由专家、共享专家、稠密前缀、`act_fmt`、量化和视觉塔。已经入账或审计过的前代单独核对，不改账单：`Step3p5ForCausalLM` 的 `step-3.5-flash`（0.542）、`MiMoV2FlashForCausalLM` 的 `mimo-v2-flash`（0.546）、`atria-dawn` 两行（0.548，仍在 `glm5_swiglu`）。`kimi-k3` 仍是 `kimi_situ`，不是这一族。
+
+目录仍是 388 行。前 60 行仍以 `wan2.1-14b`、`wan2.1-1.3b` 结束。本轮不新增 `vec_kind`，也不新增 `RULES` 条目。`FROZEN_PRODUCT_KINDS` 不动。`UNBOUND_PRODUCT_RULES` 仍是 40。`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。本轮新绑定的行：无。N 是 0。
+
+不进这张表的行：
+
+- Step-5 两行：`step-5-preview`（下标 97）、`step-5-preview-nvfp4`（207）。外层 `step5_vl` / `Step5ForConditionalGeneration`，文本 `step5` / `Step5ForCausalLM`。文本省略 `hidden_act`。92 层，稠密层是 0、1、2 和 91，MoE 是 `moe_layer_list` 3..90 共 88 层。352 专家 top-8，专家和共享专家宽度 1536，稠密宽度 13824。没有 `first_k_dense_replace`。几何若按 silu 计，对得上 `dense_silu_product`、`routed_shared_one_silu_product`、`shared_one_silu_product`，宽度 `4 * 13824 + 88 * (8 + 1) * 1536 = 1,271,808`。官方 FP8 把稠密 MLP、共享专家、注意力和 88–90 层专家权重留在 bf16，`act_fmt` 是 fp8。NVFP4 的专家 GEMM 是 nvfp4，稠密、共享专家和 `act_fmt` 仍是 bf16。混合精度，不入账。视觉塔是 perception encoder，激活 `quick_gelu`，不在主栈。MTP 3 层。
+- MiMo-V2.6 两行：`mimo-v2.6-flash`（98）、`mimo-v2.6-pro`（101）。`hidden_act` 是 `silu`，没有共享专家，`n_group` 是 1。Flash 与已入账的 `mimo-v2-flash` 同宽：隐藏 4096，48 层，稠密 1 层宽 16384，256 专家 top-8、宽度 2048，宽度 `1 * 16384 + 47 * 8 * 2048 = 786,432`。Pro 是隐藏 6144，70 层，384 专家，宽度 `1 * 16384 + 69 * 8 * 2048 = 1,146,880`。两行的专家权重是 mxfp4（`store_dtype` mxfp4），`act_fmt` 是 fp8。视觉塔和音频塔不在主栈。MTP 3 层。0.546 已经按同一条混精理由留下这两行，本轮保持。
+- Jais-3 / K2-Horizon 十一行。`jais-3-32b`（303）、`jais-3-32b-fp8`（308）是稠密 64 层，宽度 `64 * 26624 = 1,703,936`，已经在 `jais3_swiglu` allow 行上。allow 行不能进入 `UNBOUND_MULTI_PRODUCT_RULES`。Phase C 需要至少两条规则，稠密栈只对得上 `dense_silu_product`。`jais-3-7b`、`jais-3-7b-fp8`、`jais-3-3.7b`、`jais-3-3.7b-fp8`、`jais-3-0.9b` 仍在 `UNBOUND_PRODUCT_RULES`。`jais-3-375b-a23b` 与 MoVA 四行保持 0.524 的三元组。
+- GLM-5.1 两行：`glm-5.1`（383）、`glm-5.1-fp8`（384）。与 0.548 审计过的 `atria-dawn` 邻居同一套 `glm_moe_dsa` 几何：隐藏 6144，78 层，稠密前缀 3 层宽 12288，256 专家 top-8、宽度 2048，一份共享专家。宽度 `3 * 12288 + 75 * (8 + 1) * 2048 = 1,419,264`。官方 FP8 ignore 是 712 项，稠密、专家、共享专家 GEMM 是 fp8，与 `act_fmt` 对齐。两行已经在 `glm5_swiglu`。allow 行不能再进 Phase C 表。`glm-5`、`glm-5.2`、`glm-5.3` 还在前 60 行里。`glm-5.3-flash` 是 `glm5_next`。
+- `kimi-k3.1-pro`（376）：外层 `kimi_k31` / `KimiK31ForConditionalGeneration`，文本 `kimi_linear`。`hidden_act` 是 `situ`，beta 4 和 25。SituAndMul 不是 `silu(gate)*up`。93 层，稠密前缀 1 层宽 33792，896 专家 top-16，专家宽 3072，两份共享专家，latent 3584。专家权重 mxfp4，`act_fmt` 是 bf16。视觉塔 `gelu_pytorch_tanh`。这一行不在 `kimi_situ` allow 行上，也不进 Phase C 表。
+
+扰动 `hidden_act`、专家数、中间宽、稠密层数或量化时，Jais-3-32B 与 GLM-5.1 的匹配器拒绝账单。Step-5、MiMo-V2.6 和 Kimi-K3.1 在同样扰动后仍不入账。
+
+四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。没有重排目录，也没有重做基线。
+
 ## [0.567.0] — 2026-12-20
 
 ### MoE 专家并行、All-to-All 通信与负载不均衡洞察

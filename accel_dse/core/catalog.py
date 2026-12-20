@@ -61,11 +61,16 @@ EXTRA_TAIL = [
     ("lfm2.5-24b-a2b-fp8", "LiquidAI/LFM2.5-24B-A2B-FP8"),
     ("ling-3.1-flash", "inclusionAI/Ling-3.1-flash"),
     # 0.144 catalog refresh (official releases 2026-09 / 10; public config.json + safetensors headers, as released)
+    # 0.568: Step-5 stays off Phase C. Official FP8 leaves dense, shared,
+    # and layers 88-90 expert weights in bf16 while act_fmt is fp8.
     ("step-5-preview", "stepfun-ai/Step-5-Preview"),
+    # 0.568: MiMo-V2.6 stays off Phase C. Expert weights are mxfp4 while
+    # act_fmt is fp8. Vision and audio towers stay off the main stack.
     ("mimo-v2.6-flash", "XiaomiMiMo/MiMo-V2.6-Flash-RL"),
     ("intern-s2-397b", "internlm/Intern-S2-397B"),
     ("minicpm-v-4.7-35b-a3b", "openbmb/MiniCPM-V-4.7-35B-A3B"),
     # 0.145 (official releases 2026-09-04 / 2026-10; public config.json + safetensors headers, as released)
+    # 0.568: same mxfp4 expert / fp8 act_fmt mismatch as MiMo-V2.6-Flash.
     ("mimo-v2.6-pro", "XiaomiMiMo/MiMo-V2.6-Pro-RL"),
     # 0.372: MiMo-V2-Flash (public config + safetensors headers, 2026-10-24). Text-only
     # mimo_v2_flash; Flash-Base has the same index total_size and tensor count.
@@ -313,6 +318,7 @@ EXTRA_TAIL = [
     # 0.251 catalog freshness sweep (official releases 2026-10-14 … 16; public config.json + safetensors headers, as released)
     ("hy-memory-30b-a3b", "tencent/Hy-Memory-30B-A3B"),
     ("hy-memory-30b-a3b-fp8", "tencent/Hy-Memory-30B-A3B-FP8"),
+    # 0.568: NVFP4 expert GEMMs with bf16 dense, shared, and act_fmt.
     ("step-5-preview-nvfp4", "stepfun-ai/Step-5-Preview-NVFP4"),
     # same architecture as a catalog entry (merged: resolvable + validated, not listed separately)
     ("userrepgen-4b", "microsoft/UserRepGen-4B"),
@@ -495,11 +501,13 @@ EXTRA_TAIL = [
     # 375B-A23B keeps attention, shared experts, routers and the first 3 dense layers bf16).  MoVA-36B-A4B: added in 0.292
     # (routed value experts modelled, below); not added: the 0.9B FP8 (no such release), Uno adapters
     ("jais-3-375b-a23b", "inception42/Jais-3-375B-A23B"),
+    # 0.568: stays on jais3_swiglu. Dense 64-layer SwiGLU, one rule.
     ("jais-3-32b", "inception42/Jais-3-32B"),
     ("jais-3-7b", "inception42/Jais-3-7B"),
     ("jais-3-3.7b", "inception42/Jais-3-3.7B"),
     ("jais-3-0.9b", "inception42/Jais-3-0.9B"),
     ("jais-3-375b-a23b-fp8", "IFM/Jais-3-375B-A23B-FP8"),
+    # 0.568: stays on jais3_swiglu. Allow-row ids cannot enter Phase C.
     ("jais-3-32b-fp8", "IFM/Jais-3-32B-FP8"),
     ("jais-3-7b-fp8", "IFM/Jais-3-7B-FP8"),
     ("jais-3-3.7b-fp8", "IFM/Jais-3-3.7B-FP8"),
@@ -643,6 +651,7 @@ EXTRA_TAIL = [
     # quantization is the same mxfp4 expert pack; the top-level config has no
     # quantization_config. Situ width matches the billed kimi-k3 row, so this
     # id stays out of UNBOUND_PRODUCT_RULES and off the kimi_situ allowlist.
+    # 0.568: hidden_act is situ, so the row also stays off Phase C.
     ("kimi-k3.1-pro", "moonshotai/Kimi-K3.1-Pro"),
     # 0.499: Qwen4-35B-A3B (2026-12-03) and the official FP8 twin.
     # Qwen4MoeForConditionalGeneration subclasses Qwen4Exp. Text model_type is
@@ -671,6 +680,8 @@ EXTRA_TAIL = [
     # the two 4.7 ids through UNBOUND_MULTI_PRODUCT_RULES with that same
     # three-rule tuple. vec_kind and product_rule stay empty. 4.7 does not
     # reuse glm5_swiglu. The 5.1 product still comes from the kind binding.
+    # 0.568 re-audited both 5.1 rows beside atria-dawn. They stay on
+    # glm5_swiglu. Allow-row ids cannot enter UNBOUND_MULTI_PRODUCT_RULES.
     ("glm-5.1", "zai-org/GLM-5.1"),
     ("glm-5.1-fp8", "zai-org/GLM-5.1-FP8"),
     ("glm-4.7", "zai-org/GLM-4.7"),
