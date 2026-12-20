@@ -177,6 +177,9 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_context": {"prompt_lens", "ctx_points", "context_lens", "batch_size",
                                    "prompt_len", "gen_len", "output_len", "max_tpot_ms",
                                    "max_ttft_ms", "compare_models", "compare"},
+               "insight_moe": {"n_chips", "max_chips", "tp_ep_grid", "batches", "batch_sizes",
+                               "bw_scales", "skews", "batch_size", "prompt_len", "gen_len",
+                               "output_len"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2189,6 +2192,57 @@ def api_insight_context(body: dict) -> dict:
             gen_len=body.get("gen_len"), output_len=body.get("output_len"),
             max_tpot_ms=body.get("max_tpot_ms"), max_ttft_ms=body.get("max_ttft_ms"),
             compare_models=models, compare=compare), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_moe(body: dict) -> dict:
+    """0.567: MoE expert parallelism, All-to-All and load imbalance (core/moe_insight.compute_moe_insight)."""
+    from .core.moe_insight import DEFAULT_MODEL, compute_moe_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_moe")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    n = body.get("n_chips")
+    if n is not None and (isinstance(n, bool) or not isinstance(n, int)):
+        raise ApiError("n_chips must be an integer")
+    mx = body.get("max_chips")
+    if mx is not None and (isinstance(mx, bool) or not isinstance(mx, int)):
+        raise ApiError("max_chips must be an integer")
+    grid = body.get("tp_ep_grid")
+    if grid is not None and (not isinstance(grid, list) or not grid or len(grid) > 64
+                             or not all(isinstance(x, (list, tuple, dict)) for x in grid)):
+        raise ApiError("tp_ep_grid must be a list of 1 to 64 (tp, ep) pairs")
+    batches = body.get("batches")
+    bsizes = body.get("batch_sizes")
+    for name, raw in (("batches", batches), ("batch_sizes", bsizes)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 integers")
+    scales = body.get("bw_scales")
+    if scales is not None and (not isinstance(scales, list) or not scales or len(scales) > 64
+                               or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in scales)):
+        raise ApiError("bw_scales must be a list of 1 to 64 numbers")
+    skews = body.get("skews")
+    if skews is not None and (not isinstance(skews, list) or not skews or len(skews) > 64
+                              or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in skews)):
+        raise ApiError("skews must be a list of 1 to 64 numbers")
+    for name, raw in (("batch_size", body.get("batch_size")), ("prompt_len", body.get("prompt_len")),
+                      ("gen_len", body.get("gen_len")), ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= SERVING_MAX):
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    try:
+        return {**compute_moe_insight(
+            scn, n_chips=n, max_chips=mx, tp_ep_grid=grid, batches=batches, batch_sizes=bsizes,
+            bw_scales=scales, skews=skews, batch_size=body.get("batch_size"),
+            prompt_len=body.get("prompt_len"), gen_len=body.get("gen_len"),
+            output_len=body.get("output_len")), "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 

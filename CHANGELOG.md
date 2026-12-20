@@ -6,6 +6,22 @@
 
 
 
+## [0.567.0] — 2026-12-20
+
+### MoE 专家并行、All-to-All 通信与负载不均衡洞察
+
+新增 `accel_dse/core/moe_insight.py`。`compute_moe_insight` 的每个 `(tp, ep)` 点、batch 点、链路带宽点和 `moe_skew` 点都来自真实 `evaluate()`：替换 `layout`、`serving.batch`、`link.GBps` 或 `serving.moe_skew` 后分别跑 prefill 与 decode。All-to-All 与 TP 集合通信时间取最重 stage 上与 `evaluate()` 相同的 rank-op collective，再用 `evaluate._comm` 计时。专家 / 常驻权重字节取该布局的 `stage_storage()`，与 `MemPlan.stored_w` 同一份存储。每专家 token 取 `StageResult.exp_route` 与 `ir.moe_routing`。不拟合，也不另写 MoE 公式。稠密模型、未知模型、非自回归模型和非法网格返回 `ValueError`（HTTP 400）。
+
+- `baseline` 记录当前场景的 TTFT、TPOT、tok/s、All-to-All / TP 通信时间与份额、权重 / KV / HBM 占用、`fits_hbm` 和引擎 bound。
+- `ep_tp_sweep` 在给定芯片预算上扫合法 `(tp, ep)` 分解（纯 TP `ep=1` 到 `min(n_chips, n_experts)`），给出 prefill TTFT、decode TPOT、tok/s 与 tok/s/chip、All-to-All 与 TP 通信、HBM 利用率，以及 comm / compute / memory 瓶颈。
+- `batch_sweep` 在 decode 吞吐最优 `(tp, ep)` 上扫 batch，报告 `B * top_k / n_experts`、本地每专家 token、算术强度、TPOT、吞吐和 All-to-All 份额。
+- `bw_sensitivity` 按芯片真实 `link.GBps` 扫 0.25x / 0.5x / 1.0x / 2.0x / 4.0x。`imbalance_sensitivity` 扫引擎已有的 `serving.moe_skew`；若场景给了 `moe_expert_load`，则报告该负载下引擎导出的每专家占用，不另造字段。
+- `ep_hbm_sweep` 在 TP=1 上加大 EP，专家权重每卡随 EP 下降，并给出 `min_hbm_fitting_ep`。
+- `summary` / `summary_zh` / `recommendations` 给出 decode 吞吐最优与 TTFT 最优 `(tp, ep)`、相对纯 TP 的加速比、最小可放下 EP，以及 All-to-All、TP 通信、HBM 带宽或容量哪一面先成为墙。
+- `POST /api/insight_moe` 与 CLI `insight-moe`。未知模型 / 芯片、稠密模型、非正 batch / prompt / gen_len / 芯片数 / 扫描网格返回 HTTP 400，而不是 500。省略模型时用目录 MoE 模型 `qwen3-30b-a3b`。静态构建把该接口放进慢车道，挨着 `/api/insight_context`。已有 `/api/eval`、`/api/insight_context`、`/api/insight_power_tco` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.566.0] — 2026-12-20
 
 ### Muse Spark 与 Ling-3.x / BailingMoeV3 审计：五条官方 VL / Ming 行入账 Phase C

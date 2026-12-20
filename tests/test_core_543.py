@@ -157,7 +157,7 @@ def _check_metrics(row: dict, dec, pre) -> None:
 
 
 def test_version_catalog_rules_and_shim():
-    assert __version__ == "0.566.0"
+    assert __version__ == "0.567.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]

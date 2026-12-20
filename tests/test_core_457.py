@@ -105,7 +105,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_457():
-    assert __version__ == "0.566.0"
+    assert __version__ == "0.567.0"
 
 
 def test_moshi_temporal_bills_fp32_rmsnorm_and_the_product():

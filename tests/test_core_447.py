@@ -80,7 +80,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_447():
-    assert __version__ == "0.566.0"
+    assert __version__ == "0.567.0"
 
 
 def test_post_rmsnorm_qk_and_the_product():
