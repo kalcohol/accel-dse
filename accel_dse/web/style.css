@@ -512,3 +512,23 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-omni-chart svg rect { cursor: pointer; }
 #ins-omni-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.574: diffusion / DiT image and video generation */
+#ins-gen-kpis { margin: 8px 0; }
+#ins-gen-kpis .badge { margin-right: 4px; }
+#ins-gen-recs { margin: 8px 0; }
+#ins-gen-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-gen-notice { margin: 8px 0; }
+#ins-gen-tbl tr.base td, #ins-gen-tp-tbl tr.base td, #ins-gen-cfg-tbl tr.base td,
+#ins-gen-batch-tbl tr.base td, #ins-gen-res-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-gen-tbl tr.oom td, #ins-gen-tp-tbl tr.oom td, #ins-gen-cfg-tbl tr.oom td,
+#ins-gen-batch-tbl tr.oom td, #ins-gen-res-tbl tr.oom td,
+#ins-gen-tbl tr.sla td, #ins-gen-tp-tbl tr.sla td, #ins-gen-cfg-tbl tr.sla td,
+#ins-gen-batch-tbl tr.sla td, #ins-gen-res-tbl tr.sla td { color: var(--danger); }
+#ins-gen-tbl td .badge, #ins-gen-tp-tbl td .badge, #ins-gen-cfg-tbl td .badge,
+#ins-gen-batch-tbl td .badge, #ins-gen-res-tbl td .badge,
+#ins-gen-cmp td .badge { margin: 0 4px 2px 0; }
+#ins-gen-cmp tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-gen-cmp tr.oom td { color: var(--danger); }
+#ins-gen-chart svg rect { cursor: pointer; }
+#ins-gen-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+

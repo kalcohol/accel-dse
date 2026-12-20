@@ -933,6 +933,37 @@
     <div class="scroll"><table class="tbl tight" id="ins-omni-audio-tbl"></table></div>
     <p class="small muted">VLM / Omni 对比</p>
     <div class="scroll"><table class="tbl tight" id="ins-omni-cmp"></table></div>
+    <h4 title="0.574: Diffusion / DiT Image &amp; Video Generation. Current-scenario total generation latency, per-step time, compute / memory / communication split, HBM footprint, throughput and bottleneck, plus denoising-step / TP / CFG / batch / resolution sweeps and optional DiT comparison. Every latency, step time, throughput, HBM byte count and fits_hbm flag is a real evaluate() after replacing workload.steps, workload.cfg, serving.batch, layout.tp or the output size.">扩散 / DiT 图像与视频生成</h4>
+    <div class="note small" id="ins-gen-notice"></div>
+    <div class="row">
+      <label title="去噪步数扫描点，逗号分隔。留空则用 4、8、12、20、30、50，并加入场景步数。须为 1 到 1000 的整数。">去噪步数<input type="text" id="ins-gen-steps" value="4, 8, 12, 20, 30, 50" style="width:16em"></label>
+      <label title="TP 扫描点，逗号分隔。留空则用 1、2、4、8，并加入场景 TP。须为 1 到 64 的整数。">TP 网格<input type="text" id="ins-gen-tp" value="1, 2, 4, 8" style="width:10em"></label>
+      <label title="CFG 扫描点，逗号分隔。留空则用 1、2，并加入场景 CFG。须为 1 或 2。">CFG 网格<input type="text" id="ins-gen-cfg" value="1, 2" style="width:6em"></label>
+      <label title="batch 扫描点，逗号分隔。留空则用 1、2、4、8，并加入场景 batch。须为正整数。">batch 网格<input type="text" id="ins-gen-batches" value="1, 2, 4, 8" style="width:10em"></label>
+      <label title="分辨率扫描点，逗号分隔。边长或 宽x高。留空则图像用 512、768、1024，视频用 832x480、1280x720，并加入场景分辨率。须为正整数。">分辨率<input type="text" id="ins-gen-res" value="832x480, 1280x720" style="width:16em"></label>
+      <label title="可选生成延迟 SLA，单位秒。留空则不设上限。须为正有限数。">延迟 SLA s<input type="number" id="ins-gen-sla" min="0" step="0.1" value="" placeholder="空 = 不限" style="width:7em"></label>
+      <label title="图像 / 视频 DiT 对比。不对比只扫当前模型；默认对比 wan2.1-14b、wan2.1-1.3b、hunyuanvideo、lingbot-video-moe-dmd、flux.2-klein-4b 与 qwen-image；自定义则填写模型 id。">模型对比<select id="ins-gen-compare"><option value="" selected>不对比</option><option value="default">图像 / 视频 DiT（默认）</option><option value="custom">自定义模型</option></select></label>
+      <label title="自定义对比模型 id，逗号分隔，1 到 16 个。仅在模型对比选「自定义模型」时提交。">对比模型<input type="text" id="ins-gen-models" value="" placeholder="wan2.1-14b, wan2.1-1.3b, flux.2-klein-4b, qwen-image" style="width:32em"></label>
+      <button class="btn" id="ins-gen-run">运行扩散 / DiT 生成</button>
+      <button class="btn" id="ins-gen-switch">切换到 wan2.1-14b</button>
+      <span class="small muted" id="ins-gen-status"></span>
+    </div>
+    <div class="kpis" id="ins-gen-kpis"></div>
+    <div class="note small" id="ins-gen-summary"></div>
+    <div class="note small" id="ins-gen-recs"></div>
+    <p class="small muted">去噪步数扫描</p>
+    <div class="chart" id="ins-gen-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-gen-tbl"></table></div>
+    <p class="small muted">TP 扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-gen-tp-tbl"></table></div>
+    <p class="small muted">CFG 扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-gen-cfg-tbl"></table></div>
+    <p class="small muted">batch 扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-gen-batch-tbl"></table></div>
+    <p class="small muted">分辨率扫描</p>
+    <div class="scroll"><table class="tbl tight" id="ins-gen-res-tbl"></table></div>
+    <p class="small muted">图像 / 视频 DiT 对比</p>
+    <div class="scroll"><table class="tbl tight" id="ins-gen-cmp"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
