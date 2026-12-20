@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen."""
 
 from __future__ import annotations
 
@@ -1289,6 +1289,85 @@ def cmd_insight_omni(a) -> dict:
     return {}
 
 
+def cmd_insight_gen(a) -> dict:
+    """Diffusion / DiT image and video generation insight (same numbers as /api/insight_gen)."""
+    body = _body(a)
+    if getattr(a, "steps_grid", None):
+        try:
+            body["steps_grid"] = [int(x) for x in a.steps_grid.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--steps-grid: expected comma-separated integers") from None
+    if getattr(a, "tp_grid", None):
+        try:
+            body["tp_grid"] = [int(x) for x in a.tp_grid.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--tp-grid: expected comma-separated integers") from None
+    if getattr(a, "cfg_grid", None):
+        try:
+            body["cfg_grid"] = [int(x) for x in a.cfg_grid.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--cfg-grid: expected comma-separated integers") from None
+    if getattr(a, "batches", None):
+        try:
+            body["batches"] = [int(x) for x in a.batches.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--batches: expected comma-separated integers") from None
+    if getattr(a, "resolutions", None):
+        try:
+            sides = []
+            for item in a.resolutions.split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                if "x" in item.lower():
+                    w_s, h_s = item.lower().split("x")
+                    sides.append([int(w_s), int(h_s)])
+                else:
+                    sides.append(int(item))
+            body["resolutions"] = sides
+        except ValueError:
+            raise SystemExit("--resolutions: expected comma-separated sides or WxH") from None
+    if getattr(a, "compare_models", None):
+        body["compare_models"] = [x.strip() for x in a.compare_models.split(",") if x.strip()]
+    if getattr(a, "compare", False):
+        body["compare"] = True
+    if getattr(a, "target_latency_s", None) is not None:
+        body["target_latency_s"] = a.target_latency_s
+    if getattr(a, "steps", 0):
+        body["steps"] = a.steps
+    if getattr(a, "cfg", 0):
+        body["cfg"] = a.cfg
+    out = api.api_insight_gen(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  {out['mode']}  "
+          f"{out['width']}x{out['height']}  frames {out['frames']}  "
+          f"steps {out['steps']}  CFG {out['cfg']}  batch {out['batch']}  TP {out['tp']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline latency {None if b['total_s'] is None else round(b['total_s'], 4)} s  "
+          f"step {None if b['per_step_ms'] is None else round(b['per_step_ms'], 4)} ms  "
+          f"{None if b['frames_per_s'] is None else round(b['frames_per_s'], 4)} frames/s  "
+          f"fits {b['fits_hbm']}")
+    print(f"max_sla_steps {out['max_sla_steps']}  best_tp {out['best_tp']}")
+    for row in out["steps_sweep"]:
+        print(f"  steps {row['steps']:<4} feasible {row['feasible']}  "
+              f"latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"speedup {None if row['speedup_vs_baseline'] is None else round(row['speedup_vs_baseline'], 4)}  "
+              f"fits {row['fits_hbm']}")
+    for row in out["tp_sweep"]:
+        print(f"  tp {row['tp']:<4} latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"eff {None if row['scaling_efficiency_pct'] is None else round(row['scaling_efficiency_pct'], 4)}%  "
+              f"comm {None if row['comm_share_pct'] is None else round(row['comm_share_pct'], 4)}%  "
+              f"fits {row['fits_hbm']}")
+    for row in out["model_comparison"]:
+        print(f"  compare {row['model_id']}  {row['mode']}  "
+              f"latency {None if row['total_s'] is None else round(row['total_s'], 4)} s  "
+              f"fits {row['fits_hbm']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1873,6 +1952,25 @@ def main(argv: list[str] | None = None) -> int:
                        help="optional decode TPOT SLA in ms for the image ceiling")
     iomni.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
                        help="optional prefill TTFT SLA in ms for the image ceiling")
+    igen = sub.add_parser("insight-gen", help="diffusion / DiT image and video generation insight")
+    _scenario_args(igen)
+    igen.set_defaults(model="wan2.1-14b")
+    igen.add_argument("--steps-grid", dest="steps_grid", default=None,
+                      help="comma-separated denoise steps (default 4,8,12,20,30,50 plus the scenario steps)")
+    igen.add_argument("--tp-grid", dest="tp_grid", default=None,
+                      help="comma-separated TP degrees (default 1,2,4,8 plus the scenario TP)")
+    igen.add_argument("--cfg-grid", dest="cfg_grid", default=None,
+                      help="comma-separated CFG forwards per step (default 1,2 plus the scenario CFG)")
+    igen.add_argument("--batches", default=None,
+                      help="comma-separated batch sizes (default 1,2,4,8 plus the scenario batch)")
+    igen.add_argument("--resolutions", default=None,
+                      help="comma-separated sides or WxH (default image 512,768,1024 or video 832x480,1280x720)")
+    igen.add_argument("--compare-models", dest="compare_models", default=None,
+                      help="comma-separated catalog gen model ids")
+    igen.add_argument("--compare", action="store_true",
+                      help="compare default catalog image and video DiT models on the same chip and config")
+    igen.add_argument("--target-latency-s", dest="target_latency_s", type=float, default=None,
+                      help="optional generation latency SLA in seconds for the step ceiling")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1896,7 +1994,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-power-tco": cmd_insight_power_tco,
           "insight-context": cmd_insight_context,
           "insight-moe": cmd_insight_moe,
-          "insight-omni": cmd_insight_omni}[a.cmd]
+          "insight-omni": cmd_insight_omni,
+          "insight-gen": cmd_insight_gen}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

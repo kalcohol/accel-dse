@@ -120,7 +120,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.572.0"
+    assert __version__ == "0.573.0"
     assert _WIDTH == 1064960
     assert _TOPK * _DE == _INNER
     assert len(_PRIOR) == 28
