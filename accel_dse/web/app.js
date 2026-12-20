@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_roofline: '微架构规格灵敏度与算子 Roofline', insight_batch: '批处理并发扩展与 Continuous Batching Goodput', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_roofline: '微架构规格灵敏度与算子 Roofline', insight_batch: '批处理并发扩展与 Continuous Batching Goodput', insight_prefix: 'Prefix Caching 前缀复用与多轮会话加速', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -596,6 +596,7 @@ function cardsNote() {
   syncBioInputs();
   syncRooflineInputs();
   syncBatchInputs();
+  syncPrefixInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -758,7 +759,8 @@ function invalidate() {
   // 0.578: + the Bio-AI protein / genomics length-scaling panel (channel insight_bio is the req() cancel key)
   // 0.580: + the hardware-spec sensitivity / operator roofline panel (channel insight_roofline is the req() cancel key)
   // 0.582: + the batching / continuous-batching goodput panel (channel insight_batch is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-rf-status', 'ins-bt-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.584: + the prefix-caching / multi-turn reuse panel (channel insight_prefix is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-rf-status', 'ins-bt-status', 'ins-px-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -11854,6 +11856,498 @@ async function runInsightBatch() {
   }
 }
 
+/* 0.584: Prefix caching, KV-cache hit-rate and multi-turn session reuse (/api/insight_prefix, core/prefix_insight.py).
+   Text goes through h() / textContent. The insight_prefix channel aborts the previous run. */
+const PX_SERVING_MAX = 16777216;
+const PX_TP_MAX = 64;
+const PX_LIST_MAX = 32;
+const PX_HIT_MAX = 0.99;
+const PX_CAP_MAX = 1e6;
+const PX_BW_MAX = 1e6;
+const PX_DEFAULT_MODEL = 'qwen3-32b';
+const PX_RATES_DEFAULT = [0, 0.25, 0.5, 0.75, 0.9, 0.95];
+const PX_DRAM_DEFAULT = 512;
+const PX_HOST_BW_DEFAULT = 64;
+const PX_NVME_BW_DEFAULT = 14;
+const PX_TIER_ORDER = ['hbm', 'host_dram', 'nvme'];
+function pxIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function pxList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function pxJoin(xs) {
+  const list = pxList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function pxPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function pxNum(v, unit) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return unit ? (num(v) + ' ' + unit) : num(v);
+}
+function pxSpeed(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + 'x';
+}
+function pxVerdict(kind) {
+  const key = String(kind || '');
+  if (key === 'reload_beats_recompute') return '回刷快于重算';
+  if (key === 'recompute_beats_reload') return '重算快于回刷';
+  if (key === 'tie') return '持平';
+  if (key === 'unknown') return '未知';
+  return key || '—';
+}
+function pxTierName(kind) {
+  const key = String(kind || '');
+  if (key === 'hbm') return 'HBM';
+  if (key === 'host_dram') return 'Host DRAM';
+  if (key === 'nvme') return 'NVMe';
+  return key || '—';
+}
+function pxIsLlm(m) {
+  if (!m) return false;
+  const d = String(m.domain || '');
+  if (d !== 'llm' && d !== 'vlm' && d !== 'omni') return false;
+  if (m.kv_cache === false) return false;
+  return true;
+}
+function pxErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0 || s.indexOf('prefix insight needs') >= 0
+      || s.indexOf('domain') >= 0) {
+    return 'Prefix Caching 洞察需要自回归 LLM / VLM / Omni。请切换到带 KV cache 的模型，不要使用 gen / ASR / TTS / 蛋白质模型。';
+  }
+  if (s.indexOf('unknown chip') >= 0 || s.indexOf('chip must') >= 0) {
+    return '芯片须为已知芯片 id。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0 || s.indexOf('baseline evaluate') >= 0) {
+    return '当前场景放不下模型（OOM）。请提高 TP，降低 batch / 上下文，或换更大 HBM。';
+  }
+  if (s.indexOf('hit_rates') >= 0 || s.indexOf('hit rate') >= 0) {
+    return '命中率网格须为 1 到 32 个 [0, 0.99] 内的有限数。';
+  }
+  if (s.indexOf('host_dram_gb') >= 0) {
+    return 'Host DRAM 容量须为正有限数。';
+  }
+  if (s.indexOf('host_bw_gb_s') >= 0 || s.indexOf('nvme_bw_gb_s') >= 0
+      || s.indexOf('bandwidth') >= 0) {
+    return 'Host DRAM / NVMe 带宽须为正有限数。';
+  }
+  if (s.indexOf('kv_dtype') >= 0) {
+    return 'KV dtype 须为 bf16、fp16、fp8、int8 或 int4。';
+  }
+  if (s.indexOf('dtype') >= 0) {
+    return 'dtype 须为 bf16、fp16、fp8、int8、int4、nvfp4 或 mxfp4。';
+  }
+  if (s.indexOf('tp') >= 0) {
+    return 'TP 须为 1 到 64 的整数。';
+  }
+  if (s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('prompt_len') >= 0 || s.indexOf('prompt') >= 0) {
+    return 'prompt 须为正整数。';
+  }
+  if (s.indexOf('decode_len') >= 0 || s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return 'decode 长度须为正整数。';
+  }
+  return s;
+}
+function pxReadRates(el, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || n < 0 || n > PX_HIT_MAX) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function pxReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function pxNoticeText(m) {
+  if (pxIsLlm(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  const dom = (m && m.domain) ? String(m.domain) : '非自回归';
+  return name + ' 是 ' + dom + ' 模型，不是自回归 LLM / VLM / Omni。Prefix Caching 洞察需要带 KV cache 的自回归模型。可一键切换到默认模型 '
+    + PX_DEFAULT_MODEL + '，或手动选择其他自回归模型后再运行。';
+}
+function syncPrefixInputs() {
+  const notice = $('ins-px-notice');
+  const swEl = $('ins-px-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = pxNoticeText(m);
+  if (swEl) swEl.hidden = pxIsLlm(m);
+  const ratesEl = $('ins-px-rates');
+  if (ratesEl && !ratesEl.dataset.touched && !String(ratesEl.value || '').trim()) {
+    ratesEl.value = PX_RATES_DEFAULT.join(', ');
+  }
+  const dramEl = $('ins-px-dram');
+  if (dramEl && !dramEl.dataset.touched && !String(dramEl.value || '').trim()) {
+    dramEl.value = String(PX_DRAM_DEFAULT);
+  }
+  const hostEl = $('ins-px-hostbw');
+  if (hostEl && !hostEl.dataset.touched && !String(hostEl.value || '').trim()) {
+    hostEl.value = String(PX_HOST_BW_DEFAULT);
+  }
+  const nvmeEl = $('ins-px-nvme');
+  if (nvmeEl && !nvmeEl.dataset.touched && !String(nvmeEl.value || '').trim()) {
+    nvmeEl.value = String(PX_NVME_BW_DEFAULT);
+  }
+}
+function pxSwitchDefault() {
+  if (!S.byId || !S.byId[PX_DEFAULT_MODEL]) {
+    $('ins-px-status').textContent = '错误：目录中没有默认模型 ' + PX_DEFAULT_MODEL;
+    $('ins-px-status').dataset.done = '1';
+    return;
+  }
+  setModel(PX_DEFAULT_MODEL);
+  syncPrefixInputs();
+  $('ins-px-status').textContent = '已切换到 ' + PX_DEFAULT_MODEL + '，可运行 Prefix Caching 前缀复用与多轮会话加速';
+  $('ins-px-status').dataset.done = '1';
+}
+function pxCurveAt(curve, hit) {
+  const list = pxList(curve);
+  for (const row of list) {
+    if (row && row.hit_rate != null && Math.abs(Number(row.hit_rate) - hit) <= 1e-12) return row;
+  }
+  return null;
+}
+function pxCurveClass(row) {
+  const bits = [];
+  if (!row) return null;
+  if (row.fits_hbm === false) bits.push('oom');
+  else if (row.recompute_faster_than_dram || row.recompute_faster_than_nvme) bits.push('sla');
+  if (row.hit_rate != null && Math.abs(Number(row.hit_rate) - 0.75) <= 1e-12) bits.push('p75');
+  if (row.hit_rate != null && Math.abs(Number(row.hit_rate) - 0.90) <= 1e-12) bits.push('p90');
+  return bits.join(' ') || null;
+}
+function pxCurveMarks(row) {
+  const marks = [];
+  if (!row) return marks;
+  if (row.hit_rate != null) marks.push('h=' + num(row.hit_rate));
+  if (row.cached_tokens != null) marks.push('缓存 ' + pxIntText(row.cached_tokens));
+  if (row.uncached_tokens != null) marks.push('未命中 ' + pxIntText(row.uncached_tokens));
+  if (row.uncached_prefill_ms != null) marks.push('未命中 prefill ' + num(row.uncached_prefill_ms) + ' ms');
+  if (row.hbm_kv_read_ms != null) marks.push('HBM 读 ' + num(row.hbm_kv_read_ms) + ' ms');
+  if (row.dram_reload_ms != null) marks.push('DRAM 回刷 ' + num(row.dram_reload_ms) + ' ms');
+  if (row.nvme_reload_ms != null) marks.push('NVMe 回刷 ' + num(row.nvme_reload_ms) + ' ms');
+  if (row.ttft_hbm_hit_ms != null) marks.push('HBM TTFT ' + num(row.ttft_hbm_hit_ms) + ' ms');
+  if (row.ttft_dram_hit_ms != null) marks.push('DRAM TTFT ' + num(row.ttft_dram_hit_ms) + ' ms');
+  if (row.ttft_nvme_hit_ms != null) marks.push('NVMe TTFT ' + num(row.ttft_nvme_hit_ms) + ' ms');
+  if (row.ttft_speedup_hbm != null) marks.push('HBM ' + pxSpeed(row.ttft_speedup_hbm));
+  if (row.ttft_speedup_dram != null) marks.push('DRAM ' + pxSpeed(row.ttft_speedup_dram));
+  if (row.ttft_speedup_nvme != null) marks.push('NVMe ' + pxSpeed(row.ttft_speedup_nvme));
+  if (row.prefill_compute_saved_pct != null) marks.push('节省 ' + pxPct(row.prefill_compute_saved_pct));
+  if (row.e2e_ms_hbm != null) marks.push('e2e ' + num(row.e2e_ms_hbm) + ' ms');
+  if (row.e2e_speedup_hbm != null) marks.push('e2e ' + pxSpeed(row.e2e_speedup_hbm));
+  if (row.recompute_faster_than_dram) marks.push('重算快于 DRAM 回刷');
+  if (row.recompute_faster_than_nvme) marks.push('重算快于 NVMe 回刷');
+  if (row.fits_hbm) marks.push('fits_hbm');
+  else if (row.fits_hbm === false) marks.push('OOM');
+  if (row.error) marks.push(String(row.error));
+  return marks;
+}
+function pxCurveTable(rows) {
+  const list = pxList(rows);
+  const head = ['命中率', '缓存 / 未命中', 'HBM TTFT', 'HBM 加速', 'DRAM TTFT', 'NVMe TTFT',
+    '节省 prefill', 'e2e 加速', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 9 }, '无命中率曲线')))];
+  }
+  const body = list.map((row) => h('tr', { class: pxCurveClass(row) },
+    h('td', { class: 'l' }, num(row.hit_rate)),
+    h('td', {}, pxIntText(row.cached_tokens) + ' / ' + pxIntText(row.uncached_tokens)),
+    h('td', {}, pxNum(row.ttft_hbm_hit_ms, 'ms')),
+    h('td', {}, pxSpeed(row.ttft_speedup_hbm)),
+    h('td', {}, pxNum(row.ttft_dram_hit_ms, 'ms')),
+    h('td', {}, pxNum(row.ttft_nvme_hit_ms, 'ms')),
+    h('td', {}, pxPct(row.prefill_compute_saved_pct)),
+    h('td', {}, pxSpeed(row.e2e_speedup_hbm)),
+    h('td', { class: 'l' }, pxCurveMarks(row).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function pxTierRows(tiers) {
+  const t = tiers || {};
+  const out = [];
+  for (const key of PX_TIER_ORDER) {
+    if (t[key]) out.push(t[key]);
+  }
+  return out;
+}
+function pxTierClass(tr) {
+  const bits = [];
+  if (!tr) return null;
+  if (tr.beats_recompute === true) bits.push('good');
+  else if (tr.beats_recompute === false) bits.push('sla');
+  return bits.join(' ') || null;
+}
+function pxTierMarks(tr) {
+  const marks = [];
+  if (!tr) return marks;
+  if (tr.tier) marks.push(pxTierName(tr.tier));
+  if (tr.capacity_gb != null) marks.push(num(tr.capacity_gb) + ' GB');
+  if (tr.capacity_tokens != null) marks.push(pxIntText(tr.capacity_tokens) + ' tokens');
+  if (tr.prefix_slots != null) marks.push(pxIntText(tr.prefix_slots) + ' 前缀槽');
+  if (tr.bandwidth_gb_s != null) marks.push(num(tr.bandwidth_gb_s) + ' GB/s');
+  if (tr.reload_ms_at_75pct_hit != null) marks.push('75% 回刷 ' + num(tr.reload_ms_at_75pct_hit) + ' ms');
+  if (tr.beats_recompute === true) marks.push('回刷快于重算');
+  else if (tr.beats_recompute === false) marks.push('重算快于回刷');
+  return marks;
+}
+function pxTierTable(tiers) {
+  const list = pxTierRows(tiers);
+  const head = ['层级', '容量 GB', '容量 tokens', '前缀槽', '带宽 GB/s', '75% 回刷', '裁决', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 6 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无 KV 池分层')))];
+  }
+  const body = list.map((tr) => h('tr', { class: pxTierClass(tr) },
+    h('td', { class: 'l' }, pxTierName(tr.tier)),
+    h('td', {}, pxNum(tr.capacity_gb, 'GB')),
+    h('td', {}, pxIntText(tr.capacity_tokens)),
+    h('td', {}, pxIntText(tr.prefix_slots)),
+    h('td', {}, pxNum(tr.bandwidth_gb_s, 'GB/s')),
+    h('td', {}, pxNum(tr.reload_ms_at_75pct_hit, 'ms')),
+    h('td', { class: 'l' }, h('span', { class: 'badge' },
+      tr.beats_recompute === true ? '回刷快于重算' : (tr.beats_recompute === false ? '重算快于回刷' : '—'))),
+    h('td', { class: 'l' }, pxTierMarks(tr).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 6 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function pxWorkClass(w) {
+  if (!w) return null;
+  if (w.id === 'coding_agent_multi_turn') return 'home';
+  return null;
+}
+function pxWorkMarks(w) {
+  const marks = [];
+  if (!w) return marks;
+  if (w.id) marks.push(String(w.id));
+  if (w.label_zh) marks.push(String(w.label_zh));
+  if (w.hit_rate != null) marks.push('h=' + num(w.hit_rate));
+  if (w.cold_ttft_ms != null) marks.push('冷 TTFT ' + num(w.cold_ttft_ms) + ' ms');
+  if (w.cached_ttft_hbm_ms != null) marks.push('命中 TTFT ' + num(w.cached_ttft_hbm_ms) + ' ms');
+  if (w.ttft_speedup != null) marks.push(pxSpeed(w.ttft_speedup));
+  if (w.prefill_compute_saved_pct != null) marks.push('节省 ' + pxPct(w.prefill_compute_saved_pct));
+  if (w.effective_prefill_capacity_multiplier != null) {
+    marks.push('容量倍率 ' + pxSpeed(w.effective_prefill_capacity_multiplier));
+  }
+  return marks;
+}
+function pxWorkTable(rows) {
+  const list = pxList(rows);
+  const head = ['负载', '命中率', '冷 TTFT', '命中 TTFT', 'TTFT 加速', '节省 prefill', '容量倍率', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无典型负载')))];
+  }
+  const body = list.map((w) => h('tr', { class: pxWorkClass(w) },
+    h('td', { class: 'l' }, w.label_zh || w.id || '—'),
+    h('td', {}, num(w.hit_rate)),
+    h('td', {}, pxNum(w.cold_ttft_ms, 'ms')),
+    h('td', {}, pxNum(w.cached_ttft_hbm_ms, 'ms')),
+    h('td', {}, pxSpeed(w.ttft_speedup)),
+    h('td', {}, pxPct(w.prefill_compute_saved_pct)),
+    h('td', {}, pxSpeed(w.effective_prefill_capacity_multiplier)),
+    h('td', { class: 'l' }, pxWorkMarks(w).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function pxRecs(rows) {
+  const list = pxList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无 serving 建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—'))));
+}
+async function runInsightPrefix() {
+  const v0 = S.ver;
+  const ratesEl = $('ins-px-rates');
+  const dramEl = $('ins-px-dram');
+  const hostEl = $('ins-px-hostbw');
+  const nvmeEl = $('ins-px-nvme');
+  const m = model();
+  syncPrefixInputs();
+  if (!pxIsLlm(m)) {
+    $('ins-px-status').textContent = '错误：' + pxNoticeText(m);
+    $('ins-px-status').dataset.done = '1';
+    return;
+  }
+  const rates = pxReadRates(ratesEl, PX_LIST_MAX);
+  const dram = pxReadOptFloat(dramEl, 0, PX_CAP_MAX);
+  const hostBw = pxReadOptFloat(hostEl, 0, PX_BW_MAX);
+  const nvmeBw = pxReadOptFloat(nvmeEl, 0, PX_BW_MAX);
+  if (rates === undefined || dram === undefined || hostBw === undefined || nvmeBw === undefined) {
+    $('ins-px-status').textContent = '错误：命中率网格和 Host DRAM / NVMe 容量与带宽须合法';
+    $('ins-px-status').dataset.done = '1';
+    return;
+  }
+  const sv = (S.sc && S.sc.serving) ? S.sc.serving : {};
+  const layNow = (S.sc && S.sc.layout) ? S.sc.layout : {};
+  const prompt = Number.isInteger(sv.prompt) && sv.prompt >= 1 ? sv.prompt
+    : (Number.isInteger(sv.ctx) && sv.ctx >= 1 ? sv.ctx : null);
+  const decode = Number.isInteger(sv.out_len) && sv.out_len >= 1 && sv.out_len <= PX_SERVING_MAX ? sv.out_len : null;
+  const batchNow = Number.isInteger(sv.batch) && sv.batch >= 1 && sv.batch <= PX_SERVING_MAX ? sv.batch : null;
+  const tpNow = Number.isInteger(layNow.tp) && layNow.tp >= 1 && layNow.tp <= PX_TP_MAX ? layNow.tp : null;
+  const dtype = S.wiW ? String(S.wiW) : null;
+  const kvDtype = S.wiKV ? String(S.wiKV) : null;
+  const chip = S.preset ? String(S.preset) : null;
+  $('ins-px-status').textContent = '计算中（Prefix Caching 前缀复用与多轮会话加速）…';
+  delete $('ins-px-status').dataset.done;
+  try {
+    const r = await track(req('insight_prefix', '/api/insight_prefix', body({
+      hit_rates: rates, host_dram_gb: dram, host_bw_gb_s: hostBw, nvme_bw_gb_s: nvmeBw,
+      chip: chip, dtype: dtype, kv_dtype: kvDtype, tp: tpNow, batch: batchNow,
+      prompt_len: prompt, decode_len: decode,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const lay = r.layout || {};
+    const tiers = r.kv_pool_tiers || {};
+    const hbm = tiers.hbm || {};
+    const dramTier = tiers.host_dram || {};
+    const nvme = tiers.nvme || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const p75 = pxCurveAt(r.hit_rate_curve, 0.75) || {};
+    const p90 = pxCurveAt(r.hit_rate_curve, 0.90) || {};
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.prefix_insight ? ' · prefix insight' : ''),
+      (r.chip || '—') + ' · ' + pxIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + pxIntText(lay.tp) + ' PP' + pxIntText(lay.pp) + ' EP' + pxIntText(lay.ep)
+        + ' DP' + pxIntText(lay.dp),
+      'prompt ' + pxIntText(r.prompt_len)
+        + ' · decode ' + pxIntText(r.decode_len)
+        + (r.gen_len == null ? '' : (' · gen ' + pxIntText(r.gen_len)))
+        + (r.output_len == null ? '' : (' · output_len ' + pxIntText(r.output_len)))
+        + ' · batch ' + pxIntText(r.batch)
+        + (r.batch_size == null ? '' : (' · batch_size ' + pxIntText(r.batch_size)))
+        + (r.dtype ? (' · ' + String(r.dtype)) : '')
+        + (r.kv_dtype ? (' · KV ' + String(r.kv_dtype)) : '')
+        + ' · TP ' + pxIntText(r.tp),
+      '命中率网格 ' + pxJoin(r.hit_rates),
+      'Host DRAM ' + num(r.host_dram_gb) + ' GiB · Host BW ' + num(r.host_bw_gb_s)
+        + ' GB/s · NVMe BW ' + num(r.nvme_bw_gb_s) + ' GB/s',
+      '冷启动 TTFT ' + num(base.cold_ttft_ms) + ' ms · TPOT ' + num(base.tpot_ms)
+        + ' ms · e2e ' + num(base.cold_e2e_ms) + ' ms',
+      'HBM 容量 ' + num(base.hbm_capacity_gb) + ' GB · 权重 ' + num(base.weights_gb)
+        + ' GB · 活跃 KV ' + num(base.active_kv_gb) + ' GB · 剩余 '
+        + num(base.free_hbm_gb) + ' GB · 占用 ' + num(base.hbm_used_gb) + ' GB',
+      '每 token KV ' + num(base.kv_bytes_per_token) + ' B · 单前缀 KV '
+        + num(base.prefix_kv_mb) + ' MiB · KV cache ' + num(base.kv_cache_gb)
+        + ' GB · HBM BW ' + num(base.hbm_bw_gb_s) + ' GB/s',
+      (base.fits_hbm ? 'fits_hbm' : 'HBM 放不下'),
+      pxTierName(hbm.tier) + ' 前缀槽 ' + pxIntText(hbm.prefix_slots)
+        + ' · 容量 ' + pxIntText(hbm.capacity_tokens) + ' tokens'
+        + (hbm.capacity_gb == null ? '' : (' · ' + num(hbm.capacity_gb) + ' GB'))
+        + (hbm.bandwidth_gb_s == null ? '' : (' · ' + num(hbm.bandwidth_gb_s) + ' GB/s'))
+        + (hbm.reload_ms_at_75pct_hit == null ? '' : (' · 75% 回刷 ' + num(hbm.reload_ms_at_75pct_hit) + ' ms'))
+        + (hbm.beats_recompute === true ? ' · 回刷快于重算' : (hbm.beats_recompute === false ? ' · 重算快于回刷' : '')),
+      '75% TTFT 加速 ' + pxSpeed(p75.ttft_speedup_hbm)
+        + ' · 90% TTFT 加速 ' + pxSpeed(p90.ttft_speedup_hbm),
+      pxTierName(dramTier.tier) + ' 裁决 ' + pxVerdict(r.recompute_vs_dram_verdict)
+        + '（beats_recompute=' + String(dramTier.beats_recompute) + '）'
+        + (dramTier.capacity_gb == null ? '' : (' · ' + num(dramTier.capacity_gb) + ' GB'))
+        + (dramTier.capacity_tokens == null ? '' : (' · ' + pxIntText(dramTier.capacity_tokens) + ' tokens'))
+        + (dramTier.prefix_slots == null ? '' : (' · ' + pxIntText(dramTier.prefix_slots) + ' 槽'))
+        + (dramTier.bandwidth_gb_s == null ? '' : (' · ' + num(dramTier.bandwidth_gb_s) + ' GB/s'))
+        + (dramTier.reload_ms_at_75pct_hit == null ? '' : (' · 75% 回刷 ' + num(dramTier.reload_ms_at_75pct_hit) + ' ms')),
+      pxTierName(nvme.tier) + ' 裁决 ' + pxVerdict(r.recompute_vs_nvme_verdict)
+        + '（beats_recompute=' + String(nvme.beats_recompute) + '）'
+        + (nvme.capacity_gb == null ? '' : (' · ' + num(nvme.capacity_gb) + ' GB'))
+        + (nvme.capacity_tokens == null ? '' : (' · ' + pxIntText(nvme.capacity_tokens) + ' tokens'))
+        + (nvme.prefix_slots == null ? '' : (' · ' + pxIntText(nvme.prefix_slots) + ' 槽'))
+        + (nvme.bandwidth_gb_s == null ? '' : (' · ' + num(nvme.bandwidth_gb_s) + ' GB/s'))
+        + (nvme.reload_ms_at_75pct_hit == null ? '' : (' · 75% 回刷 ' + num(nvme.reload_ms_at_75pct_hit) + ' ms')),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after serving.prompt / ctx / phase / batch replacement',
+      '评估 ' + pxIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-px-summary').textContent = bits.join(' · ');
+    put($('ins-px-recs'), pxRecs(recs));
+    put($('ins-px-kpis'),
+      kpi('冷启动 TTFT',
+        pxNum(base.cold_ttft_ms, 'ms'),
+        'TPOT ' + num(base.tpot_ms) + ' ms · e2e ' + num(base.cold_e2e_ms) + ' ms'
+          + (base.fits_hbm ? ' · fits_hbm' : ' · HBM 放不下'),
+        base.fits_hbm === false ? 'warn' : 'good'),
+      kpi('HBM 前缀池',
+        pxNum(base.free_hbm_gb, 'GB'),
+        pxIntText(hbm.prefix_slots) + ' 前缀槽 · '
+          + pxIntText(hbm.capacity_tokens) + ' tokens · 带宽 '
+          + num(hbm.bandwidth_gb_s) + ' GB/s',
+        ''),
+      kpi('单前缀 KV',
+        pxNum(base.prefix_kv_mb, 'MiB'),
+        '每 token ' + num(base.kv_bytes_per_token) + ' B · KV cache '
+          + num(base.kv_cache_gb) + ' GB',
+        ''),
+      kpi('75% HBM TTFT 加速',
+        pxSpeed(p75.ttft_speedup_hbm),
+        (p75.hit_rate == null ? '本次网格未包含 0.75'
+          : ((p75.ttft_hbm_hit_ms == null ? '—' : ('命中 TTFT ' + num(p75.ttft_hbm_hit_ms) + ' ms'))
+            + (p75.prefill_compute_saved_pct == null ? '' : (' · 节省 ' + pxPct(p75.prefill_compute_saved_pct))))),
+        ''),
+      kpi('90% HBM TTFT 加速',
+        pxSpeed(p90.ttft_speedup_hbm),
+        (p90.hit_rate == null ? '本次网格未包含 0.90'
+          : ((p90.ttft_hbm_hit_ms == null ? '—' : ('命中 TTFT ' + num(p90.ttft_hbm_hit_ms) + ' ms'))
+            + (p90.prefill_compute_saved_pct == null ? '' : (' · 节省 ' + pxPct(p90.prefill_compute_saved_pct))))),
+        ''),
+      kpi('Host DRAM 裁决',
+        pxVerdict(r.recompute_vs_dram_verdict),
+        '75% 回刷 ' + num(dramTier.reload_ms_at_75pct_hit) + ' ms · '
+          + num(r.host_bw_gb_s) + ' GB/s · '
+          + (dramTier.beats_recompute ? '回刷快于重算' : '重算快于回刷'),
+        dramTier.beats_recompute ? 'good' : 'warn'),
+      kpi('NVMe 裁决',
+        pxVerdict(r.recompute_vs_nvme_verdict),
+        '75% 回刷 ' + num(nvme.reload_ms_at_75pct_hit) + ' ms · '
+          + num(r.nvme_bw_gb_s) + ' GB/s · '
+          + (nvme.beats_recompute ? '回刷快于重算' : '重算快于回刷'),
+        nvme.beats_recompute ? 'good' : 'warn'));
+    put($('ins-px-curve'), pxCurveTable(r.hit_rate_curve));
+    put($('ins-px-tiers'), pxTierTable(tiers));
+    put($('ins-px-work'), pxWorkTable(r.workloads));
+    $('ins-px-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (base.cold_ttft_ms == null ? '' : (' · 冷 TTFT ' + num(base.cold_ttft_ms) + ' ms'))
+      + (p75.ttft_speedup_hbm == null ? '' : (' · 75% ' + pxSpeed(p75.ttft_speedup_hbm)))
+      + (hbm.prefix_slots == null ? '' : (' · 前缀槽 ' + pxIntText(hbm.prefix_slots)))
+      + staleTag(v0);
+    $('ins-px-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-px-status').textContent = '错误：' + pxErrText(raw);
+    $('ins-px-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -12422,6 +12916,7 @@ function paintPanel() {
   syncBioInputs();
   syncRooflineInputs();
   syncBatchInputs();
+  syncPrefixInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -12731,6 +13226,7 @@ async function init() {
   syncBioInputs();
   syncRooflineInputs();
   syncBatchInputs();
+  syncPrefixInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -12844,6 +13340,12 @@ async function init() {
   $('ins-bt-ttft').addEventListener('input', () => { $('ins-bt-ttft').dataset.touched = '1'; });
   $('ins-bt-tpot').addEventListener('input', () => { $('ins-bt-tpot').dataset.touched = '1'; });
   $('ins-bt-chunks').addEventListener('input', () => { $('ins-bt-chunks').dataset.touched = '1'; });
+  $('ins-px-run').addEventListener('click', runInsightPrefix);   // 0.584
+  $('ins-px-switch').addEventListener('click', pxSwitchDefault);
+  $('ins-px-rates').addEventListener('input', () => { $('ins-px-rates').dataset.touched = '1'; });
+  $('ins-px-dram').addEventListener('input', () => { $('ins-px-dram').dataset.touched = '1'; });
+  $('ins-px-hostbw').addEventListener('input', () => { $('ins-px-hostbw').dataset.touched = '1'; });
+  $('ins-px-nvme').addEventListener('input', () => { $('ins-px-nvme').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

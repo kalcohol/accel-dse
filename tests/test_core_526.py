@@ -97,7 +97,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.583.0"
+    assert __version__ == "0.584.0"
     assert 2 * 11776 + 38 * 4 * 1536 == 257024
     assert 2 * 7168 + 22 * 4 * 1792 == 172032
     ids = [e["id"] for e in entries()]

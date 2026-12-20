@@ -594,3 +594,14 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-bt-curve tr.sla td, #ins-bt-chunk tr.sla td { color: var(--warn); }
 #ins-bt-curve td .badge, #ins-bt-chunk td .badge { margin: 0 4px 2px 0; }
 
+/* 0.584: prefix caching, hit-rate reuse and multi-turn session acceleration */
+#ins-px-kpis { margin: 8px 0; }
+#ins-px-kpis .badge { margin-right: 4px; }
+#ins-px-recs { margin: 8px 0; }
+#ins-px-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-px-notice { margin: 8px 0; }
+#ins-px-curve tr.p75 td, #ins-px-curve tr.p90 td, #ins-px-tiers tr.good td, #ins-px-work tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-px-curve tr.oom td, #ins-px-tiers tr.oom td, #ins-px-work tr.oom td { color: var(--danger); }
+#ins-px-curve tr.sla td, #ins-px-tiers tr.sla td { color: var(--warn); }
+#ins-px-curve td .badge, #ins-px-tiers td .badge, #ins-px-work td .badge { margin: 0 4px 2px 0; }
+

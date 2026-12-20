@@ -95,7 +95,7 @@ def _fpx(top):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.583.0"
+    assert __version__ == "0.584.0"
     assert WIDTH == 884_736
     assert WIDTH == 32 * 27_648
     assert WIDTH == 32 * (8 + 1) * 3072

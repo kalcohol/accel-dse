@@ -6,6 +6,23 @@
 
 
 
+## [0.584.0] — 2026-12-20
+
+### Prefix Caching 前缀复用与多轮会话加速面板
+
+Insight 页新增「Prefix Caching 前缀复用与多轮会话加速」（Prefix Caching, Hit-Rate Reuse & Multi-Turn Session Acceleration）。按钮「运行 Prefix Caching 洞察」调用 0.583 的 `POST /api/insight_prefix`，提交当前场景，以及可选命中率网格 `hit_rates`（默认 0、0.25、0.5、0.75、0.9、0.95）、Host DRAM 容量 `host_dram_gb`（默认 512）、Host DRAM / PCIe 带宽 `host_bw_gb_s`（默认 64）与 NVMe 带宽 `nvme_bw_gb_s`（默认 14）。芯片、TP、dtype、KV dtype、batch、prompt 与 decode 沿用当前场景。
+
+- 基线与 KV 池 KPI：冷启动 TTFT、HBM 剩余前缀池与前缀槽、单前缀 KV、75% / 90% HBM 命中 TTFT 加速，以及 Host DRAM / NVMe 回刷相对重算的裁决。
+- `hit_rate_curve` 表覆盖全部扫描命中率：`hit_rate`、`cached_tokens`、`uncached_tokens`、HBM / DRAM / NVMe 命中 TTFT、HBM TTFT 加速、`prefill_compute_saved_pct`、`e2e_speedup_hbm`，并在重算快于 DRAM / NVMe 回刷时给出徽标。
+- `kv_pool_tiers` 三层对比表给出 HBM、Host DRAM、NVMe 的容量 GB / tokens、前缀槽、带宽、75% 命中回刷延迟，以及 `beats_recompute` 裁决徽标。
+- `workloads` 四个典型负载：`system_prompt_chat`、`rag_shared_docs`、`coding_agent_multi_turn`、`few_shot_eval`，报告命中率、冷启动与命中 TTFT、TTFT 加速、节省的 prefill 计算比例与等效 prefill 容量倍率。
+- 中文摘要 `summary_zh` 与 serving 架构建议 `recommendations`。
+- 当前模型不是自回归 LLM / VLM / Omni（gen / ASR / TTS / 蛋白质等）时，面板给出中文提示和一键切换到默认模型 `qwen3-32b`；`/api/insight_prefix` 的 HTTP 400（非自回归、未知模型 / 芯片、越界命中率、非正带宽等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.583 已把 `/api/insight_prefix` 放进慢车道。已有 `insight_batch`、`insight_roofline`、`insight_bio`、`insight_chip`、`insight_gen`、`insight_omni`、`insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.583.0] — 2026-12-20
 
 ### Prefix Caching、KV-Cache 命中率与多轮会话复用洞察

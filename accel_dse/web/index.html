@@ -1062,6 +1062,26 @@
     <div class="scroll"><table class="tbl tight" id="ins-bt-curve"></table></div>
     <p class="small muted">Chunked Prefill 权衡</p>
     <div class="scroll"><table class="tbl tight" id="ins-bt-chunk"></table></div>
+    <h4 title="0.584: Prefix Caching, Hit-Rate Reuse &amp; Multi-Turn Session Acceleration. Current-scenario cold TTFT, HBM free prefix pool and prefix slots, per-prefix KV, 75% / 90% HBM hit-rate TTFT speedup, and Host DRAM / NVMe reload-vs-recompute verdicts, plus the hit-rate curve, three-tier KV pool table and four canonical workloads. Every cold TTFT, uncached prefill latency, TPOT, HBM byte count and fits flag is a real evaluate() after replacing serving.prompt, serving.ctx, serving.phase or serving.batch; cached-prefix reload is the exact KV transfer over HBM, Host DRAM or NVMe.">Prefix Caching 前缀复用与多轮会话加速</h4>
+    <div class="note small" id="ins-px-notice"></div>
+    <div class="row">
+      <label title="命中率扫描点，逗号分隔。留空则用 0、0.25、0.5、0.75、0.9、0.95。须为 1 到 32 个 [0, 0.99] 内的有限数。">命中率网格<input type="text" id="ins-px-rates" value="0, 0.25, 0.5, 0.75, 0.9, 0.95" style="width:22em"></label>
+      <label title="Host DRAM 容量，单位 GiB。留空则用 512。须为正有限数。">Host DRAM GiB<input type="number" id="ins-px-dram" min="0" step="1" value="512" style="width:7em"></label>
+      <label title="Host DRAM / PCIe 带宽，单位 GB/s。留空则用 64。须为正有限数。">Host BW GB/s<input type="number" id="ins-px-hostbw" min="0" step="1" value="64" style="width:7em"></label>
+      <label title="NVMe 带宽，单位 GB/s。留空则用 14。须为正有限数。">NVMe BW GB/s<input type="number" id="ins-px-nvme" min="0" step="1" value="14" style="width:7em"></label>
+      <button class="btn" id="ins-px-run">运行 Prefix Caching 洞察</button>
+      <button class="btn" id="ins-px-switch">切换到 qwen3-32b</button>
+      <span class="small muted" id="ins-px-status"></span>
+    </div>
+    <div class="kpis" id="ins-px-kpis"></div>
+    <div class="note small" id="ins-px-summary"></div>
+    <div class="note small" id="ins-px-recs"></div>
+    <p class="small muted">命中率曲线</p>
+    <div class="scroll"><table class="tbl tight" id="ins-px-curve"></table></div>
+    <p class="small muted">KV 池三层对比</p>
+    <div class="scroll"><table class="tbl tight" id="ins-px-tiers"></table></div>
+    <p class="small muted">典型负载前缀复用</p>
+    <div class="scroll"><table class="tbl tight" id="ins-px-work"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
@@ -1094,4 +1114,5 @@
 <script src="app.js"></script>
 </body>
 </html>
+
 
