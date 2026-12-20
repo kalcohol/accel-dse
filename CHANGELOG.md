@@ -6,6 +6,22 @@
 
 
 
+## [0.582.0] — 2026-12-20
+
+### 批处理并发扩展与 Continuous Batching Goodput 面板
+
+Insight 页新增「批处理并发扩展与 Continuous Batching Goodput」（Batching, Concurrency Scaling & Continuous Batching Goodput）。按钮「运行批处理并发扩展」调用 0.581 的 `POST /api/insight_batch`，提交当前场景，以及可选 batch 网格 `batch_sizes`（默认 1、2、4、8、16、32、64、128、256）、TTFT SLA `max_ttft_ms`（默认 2000）、TPOT SLA `max_tpot_ms`（默认 50），以及 chunk 网格 `chunk_sizes`（默认 512、1024、2048、4096）。芯片、TP、dtype、KV dtype、prompt 与 decode 沿用当前场景。
+
+- 运行点 KPI：`b_max_feasible`（并给出 `b_oom_ceiling` 与 `oom_driver`）、`b_knee` 与 `knee_reason`、`b_best_goodput` 及 SLA 下 goodput tok/s、`b_peak_throughput` 与 `batch_efficiency_gain`，以及推荐 `chunk_size`。
+- `curve` 表覆盖全部扫描 batch：`batch`、`fits_hbm`、TTFT、TPOT、单用户与系统 decode tok/s、goodput、HBM 占用与利用率、KV、decode 瓶颈和 SLA 徽标，并高亮 `B_knee`、`B_best_goodput` 与 OOM 行。
+- `chunked_prefill` 权衡表报告 `chunk_size`、`chunks_per_prompt`、`chunk_prefill_ms`、`decode_tpot_ms`、`worst_case_itl_ms`、`itl_stall_ratio` 与 `meets_itl_budget`，并高亮 `recommended_chunk_size`。
+- 中文摘要 `summary_zh` 与 serving 架构建议 `recommendations`。
+- 当前模型不是自回归 LLM / VLM / Omni（gen / ASR / TTS / 蛋白质等）时，面板给出中文提示和一键切换到默认模型 `qwen3-32b`；`/api/insight_batch` 的 HTTP 400（非自回归、未知模型 / 芯片、非正 batch / SLA 等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.581 已把 `/api/insight_batch` 放进慢车道。已有 `insight_roofline`、`insight_bio`、`insight_chip`、`insight_gen`、`insight_omni`、`insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.581.0] — 2026-12-20
 
 ### Batching、并发与 Continuous Batching 良吞吐洞察

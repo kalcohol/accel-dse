@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_roofline: '微架构规格灵敏度与算子 Roofline', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_chip: '跨芯片集群基准与 Pareto 前沿选型', insight_bio: '生物科学（蛋白质折叠与基因组）序列长度缩放', insight_roofline: '微架构规格灵敏度与算子 Roofline', insight_batch: '批处理并发扩展与 Continuous Batching Goodput', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -595,6 +595,7 @@ function cardsNote() {
   syncChipInputs();
   syncBioInputs();
   syncRooflineInputs();
+  syncBatchInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -756,7 +757,8 @@ function invalidate() {
   // 0.576: + the cross-chip fleet / Pareto panel (channel insight_chip is the req() cancel key)
   // 0.578: + the Bio-AI protein / genomics length-scaling panel (channel insight_bio is the req() cancel key)
   // 0.580: + the hardware-spec sensitivity / operator roofline panel (channel insight_roofline is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-rf-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.582: + the batching / continuous-batching goodput panel (channel insight_batch is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-chip-status', 'ins-bio-status', 'ins-rf-status', 'ins-bt-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -11412,6 +11414,446 @@ async function runInsightRoofline() {
   }
 }
 
+/* 0.582: Batching, concurrency scaling and continuous-batching goodput (/api/insight_batch, core/batch_insight.py).
+   Text goes through h() / textContent. The insight_batch channel aborts the previous run. */
+const BT_SERVING_MAX = 16777216;
+const BT_TP_MAX = 64;
+const BT_LIST_MAX = 32;
+const BT_LAT_MAX = 1e7;
+const BT_DEFAULT_MODEL = 'qwen3-32b';
+const BT_BATCH_DEFAULT = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+const BT_CHUNK_DEFAULT = [512, 1024, 2048, 4096];
+const BT_TTFT_DEFAULT = 2000;
+const BT_TPOT_DEFAULT = 50;
+function btIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function btList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function btJoin(xs) {
+  const list = btList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function btPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function btNum(v, unit) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return unit ? (num(v) + ' ' + unit) : num(v);
+}
+function btBottleneck(kind) {
+  const key = String(kind || '');
+  if (key === 'compute') return '计算';
+  if (key === 'hbm_bw') return 'HBM 带宽';
+  if (key === 'vector') return '向量';
+  if (key === 'interconnect') return '互连';
+  if (key === 'oom') return 'OOM';
+  return key || '—';
+}
+function btDriver(kind) {
+  const key = String(kind || '');
+  if (key === 'weights') return '权重';
+  if (key === 'kv_cache') return 'KV cache';
+  return key || '—';
+}
+function btSla(flag) {
+  if (flag === true) return 'SLA 通过';
+  if (flag === false) return 'SLA 未过';
+  return '—';
+}
+function btIsLlm(m) {
+  if (!m) return false;
+  const d = String(m.domain || '');
+  if (d !== 'llm' && d !== 'vlm' && d !== 'omni') return false;
+  if (m.kv_cache === false) return false;
+  return true;
+}
+function btErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0 || s.indexOf('batch insight needs') >= 0
+      || s.indexOf('domain') >= 0) {
+    return '批处理洞察需要自回归 LLM / VLM / Omni。请切换到带 KV cache 的模型，不要使用 gen / ASR / TTS / 蛋白质模型。';
+  }
+  if (s.indexOf('unknown chip') >= 0 || s.indexOf('chip must') >= 0) {
+    return '芯片须为已知芯片 id。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请提高 TP，降低 batch / 上下文，或换更大 HBM。';
+  }
+  if (s.indexOf('batch_sizes') >= 0 || s.indexOf('batches') >= 0) {
+    return 'batch 网格须为 1 到 32 个正整数。';
+  }
+  if (s.indexOf('chunk_sizes') >= 0 || s.indexOf('chunk') >= 0) {
+    return 'chunk 网格须为 1 到 32 个正整数。';
+  }
+  if (s.indexOf('max_ttft_ms') >= 0 || s.indexOf('max_tpot_ms') >= 0
+      || s.indexOf('ttft') >= 0 || s.indexOf('tpot') >= 0) {
+    return 'TTFT / TPOT SLA 须为正有限数。';
+  }
+  if (s.indexOf('kv_dtype') >= 0) {
+    return 'KV dtype 须为 bf16、fp16、fp8、int8 或 int4。';
+  }
+  if (s.indexOf('dtype') >= 0) {
+    return 'dtype 须为 bf16、fp16、fp8、int8、int4、nvfp4 或 mxfp4。';
+  }
+  if (s.indexOf('tp') >= 0) {
+    return 'TP 须为 1 到 64 的整数。';
+  }
+  if (s.indexOf('prompt_len') >= 0 || s.indexOf('prompt') >= 0) {
+    return 'prompt 须为正整数。';
+  }
+  if (s.indexOf('decode_len') >= 0 || s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return 'decode 长度须为正整数。';
+  }
+  return s;
+}
+function btReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function btReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function btNoticeText(m) {
+  if (btIsLlm(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  const dom = (m && m.domain) ? String(m.domain) : '非自回归';
+  return name + ' 是 ' + dom + ' 模型，不是自回归 LLM / VLM / Omni。批处理洞察需要带 KV cache 的自回归模型。可一键切换到默认模型 '
+    + BT_DEFAULT_MODEL + '，或手动选择其他自回归模型后再运行。';
+}
+function syncBatchInputs() {
+  const notice = $('ins-bt-notice');
+  const swEl = $('ins-bt-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = btNoticeText(m);
+  if (swEl) swEl.hidden = btIsLlm(m);
+  const batEl = $('ins-bt-batches');
+  if (batEl && !batEl.dataset.touched && !String(batEl.value || '').trim()) {
+    batEl.value = BT_BATCH_DEFAULT.join(', ');
+  }
+  const chunkEl = $('ins-bt-chunks');
+  if (chunkEl && !chunkEl.dataset.touched && !String(chunkEl.value || '').trim()) {
+    chunkEl.value = BT_CHUNK_DEFAULT.join(', ');
+  }
+  const ttftEl = $('ins-bt-ttft');
+  if (ttftEl && !ttftEl.dataset.touched && !String(ttftEl.value || '').trim()) {
+    ttftEl.value = String(BT_TTFT_DEFAULT);
+  }
+  const tpotEl = $('ins-bt-tpot');
+  if (tpotEl && !tpotEl.dataset.touched && !String(tpotEl.value || '').trim()) {
+    tpotEl.value = String(BT_TPOT_DEFAULT);
+  }
+}
+function btSwitchDefault() {
+  if (!S.byId || !S.byId[BT_DEFAULT_MODEL]) {
+    $('ins-bt-status').textContent = '错误：目录中没有默认模型 ' + BT_DEFAULT_MODEL;
+    $('ins-bt-status').dataset.done = '1';
+    return;
+  }
+  setModel(BT_DEFAULT_MODEL);
+  syncBatchInputs();
+  $('ins-bt-status').textContent = '已切换到 ' + BT_DEFAULT_MODEL + '，可运行批处理并发扩展与 Continuous Batching Goodput';
+  $('ins-bt-status').dataset.done = '1';
+}
+function btSnapMarks(op) {
+  const marks = [];
+  if (!op) return marks;
+  if (op.batch != null) marks.push('B=' + btIntText(op.batch));
+  if (op.ttft_ms != null) marks.push('TTFT ' + num(op.ttft_ms) + ' ms');
+  if (op.tpot_ms != null) marks.push('TPOT ' + num(op.tpot_ms) + ' ms');
+  if (op.system_decode_tok_s != null) marks.push(num(op.system_decode_tok_s) + ' tok/s');
+  if (op.goodput_tok_s != null) marks.push('goodput ' + num(op.goodput_tok_s) + ' tok/s');
+  if (op.hbm_used_gb != null) marks.push('HBM ' + num(op.hbm_used_gb) + ' GB');
+  if (op.decode_bottleneck) marks.push(btBottleneck(op.decode_bottleneck));
+  if (op.fits_hbm) marks.push('fits_hbm');
+  else if (op.fits_hbm === false) marks.push('HBM 放不下');
+  if (op.meets_sla === true) marks.push('SLA 通过');
+  else if (op.meets_sla === false) marks.push('SLA 未过');
+  return marks;
+}
+function btCurveClass(row, kneeB, goodB) {
+  const bits = [];
+  if (!row) return null;
+  if (row.fits_hbm === false) bits.push('oom');
+  else if (row.meets_sla === false) bits.push('sla');
+  if (kneeB != null && row.batch === kneeB) bits.push('knee');
+  if (goodB != null && row.batch === goodB) bits.push('good');
+  return bits.join(' ') || null;
+}
+function btCurveMarks(row, kneeB, goodB, maxB) {
+  const marks = [];
+  if (!row) return marks;
+  if (row.batch != null) marks.push('B=' + btIntText(row.batch));
+  if (row.fits_hbm) marks.push('fits_hbm');
+  else marks.push('OOM');
+  if (row.ttft_ms != null) marks.push('TTFT ' + num(row.ttft_ms) + ' ms');
+  if (row.tpot_ms != null) marks.push('TPOT ' + num(row.tpot_ms) + ' ms');
+  if (row.per_user_decode_tok_s != null) marks.push('单用户 ' + num(row.per_user_decode_tok_s) + ' tok/s');
+  if (row.system_decode_tok_s != null) marks.push('系统 ' + num(row.system_decode_tok_s) + ' tok/s');
+  if (row.prefill_tok_s != null) marks.push('Prefill ' + num(row.prefill_tok_s) + ' tok/s');
+  if (row.goodput_tok_s != null) marks.push('goodput ' + num(row.goodput_tok_s) + ' tok/s');
+  if (row.hbm_used_gb != null) marks.push('HBM ' + num(row.hbm_used_gb) + ' GB');
+  if (row.hbm_capacity_gb != null) marks.push('容量 ' + num(row.hbm_capacity_gb) + ' GB');
+  if (row.hbm_util_pct != null) marks.push(btPct(row.hbm_util_pct));
+  if (row.kv_cache_gb != null) marks.push('KV ' + num(row.kv_cache_gb) + ' GB');
+  if (row.weights_gb != null) marks.push('权重 ' + num(row.weights_gb) + ' GB');
+  if (row.compute_util_pct != null) marks.push('计算 ' + btPct(row.compute_util_pct));
+  if (row.hbm_bw_util_pct != null) marks.push('HBM BW ' + btPct(row.hbm_bw_util_pct));
+  if (row.decode_bottleneck) marks.push(btBottleneck(row.decode_bottleneck));
+  if (row.decode_bound) marks.push('Decode ' + String(row.decode_bound));
+  if (row.prefill_bound) marks.push('Prefill ' + String(row.prefill_bound));
+  if (row.meets_ttft_sla === true) marks.push('TTFT SLA');
+  else if (row.meets_ttft_sla === false) marks.push('TTFT 超限');
+  if (row.meets_tpot_sla === true) marks.push('TPOT SLA');
+  else if (row.meets_tpot_sla === false) marks.push('TPOT 超限');
+  if (row.meets_sla === true) marks.push('SLA 通过');
+  else if (row.meets_sla === false) marks.push('SLA 未过');
+  if (kneeB != null && row.batch === kneeB) marks.push('B_knee');
+  if (goodB != null && row.batch === goodB) marks.push('B_best_goodput');
+  if (maxB != null && row.batch === maxB) marks.push('B_max');
+  if (row.error) marks.push(String(row.error));
+  return marks;
+}
+function btCurveTable(rows, kneeB, goodB, maxB) {
+  const list = btList(rows);
+  const head = ['batch', 'HBM', 'TTFT', 'TPOT', '单用户 tok/s', '系统 tok/s', 'goodput',
+    'HBM GB / 利用率', 'KV GB', '瓶颈', 'SLA', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 9 || i === 11 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 12 }, '无 batch 缩放曲线')))];
+  }
+  const body = list.map((row) => h('tr', { class: btCurveClass(row, kneeB, goodB) },
+    h('td', { class: 'l' }, btIntText(row.batch)),
+    h('td', {}, row.fits_hbm ? 'fits_hbm' : 'OOM'),
+    h('td', {}, btNum(row.ttft_ms, 'ms')),
+    h('td', {}, btNum(row.tpot_ms, 'ms')),
+    h('td', {}, num(row.per_user_decode_tok_s)),
+    h('td', {}, num(row.system_decode_tok_s)),
+    h('td', {}, num(row.goodput_tok_s)),
+    h('td', {}, num(row.hbm_used_gb) + ' / ' + btPct(row.hbm_util_pct)),
+    h('td', {}, num(row.kv_cache_gb)),
+    h('td', { class: 'l' }, btBottleneck(row.decode_bottleneck)),
+    h('td', {}, h('span', { class: 'badge' }, btSla(row.meets_sla))),
+    h('td', { class: 'l' }, btCurveMarks(row, kneeB, goodB, maxB).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 9 || i === 11 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function btChunkClass(pt, rec) {
+  const bits = [];
+  if (!pt) return null;
+  if (pt.fits_hbm === false) bits.push('oom');
+  else if (pt.meets_itl_budget === false) bits.push('sla');
+  if (rec != null && pt.chunk_size === rec) bits.push('rec');
+  return bits.join(' ') || null;
+}
+function btChunkMarks(pt, rec) {
+  const marks = [];
+  if (!pt) return marks;
+  if (pt.chunk_size != null) marks.push('chunk ' + btIntText(pt.chunk_size));
+  if (pt.chunks_per_prompt != null) marks.push(btIntText(pt.chunks_per_prompt) + ' 段');
+  if (pt.chunk_prefill_ms != null) marks.push('prefill ' + num(pt.chunk_prefill_ms) + ' ms');
+  if (pt.decode_tpot_ms != null) marks.push('TPOT ' + num(pt.decode_tpot_ms) + ' ms');
+  if (pt.worst_case_itl_ms != null) marks.push('ITL ' + num(pt.worst_case_itl_ms) + ' ms');
+  if (pt.itl_stall_ratio != null) marks.push('stall ' + num(pt.itl_stall_ratio) + 'x');
+  if (pt.meets_itl_budget === true) marks.push('ITL 达标');
+  else if (pt.meets_itl_budget === false) marks.push('ITL 超限');
+  if (pt.fits_hbm) marks.push('fits_hbm');
+  else if (pt.fits_hbm === false) marks.push('OOM');
+  if (rec != null && pt.chunk_size === rec) marks.push('推荐 chunk');
+  if (pt.error) marks.push(String(pt.error));
+  return marks;
+}
+function btChunkTable(rows, rec) {
+  const list = btList(rows);
+  const head = ['chunk', '段数', 'chunk prefill', 'decode TPOT', '最坏 ITL', 'stall 比', 'ITL 预算', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无 chunked-prefill 扫描')))];
+  }
+  const body = list.map((pt) => h('tr', { class: btChunkClass(pt, rec) },
+    h('td', { class: 'l' }, btIntText(pt.chunk_size)),
+    h('td', {}, btIntText(pt.chunks_per_prompt)),
+    h('td', {}, btNum(pt.chunk_prefill_ms, 'ms')),
+    h('td', {}, btNum(pt.decode_tpot_ms, 'ms')),
+    h('td', {}, btNum(pt.worst_case_itl_ms, 'ms')),
+    h('td', {}, num(pt.itl_stall_ratio)),
+    h('td', {}, pt.meets_itl_budget ? '达标' : '超限'),
+    h('td', { class: 'l' }, btChunkMarks(pt, rec).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function btRecs(rows) {
+  const list = btList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无 serving 建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.batch == null ? '' : (' · B=' + btIntText(rec.batch)))
+      + (rec.chunk_size == null ? '' : (' · chunk ' + btIntText(rec.chunk_size))))));
+}
+async function runInsightBatch() {
+  const v0 = S.ver;
+  const batEl = $('ins-bt-batches');
+  const ttftEl = $('ins-bt-ttft');
+  const tpotEl = $('ins-bt-tpot');
+  const chunkEl = $('ins-bt-chunks');
+  const m = model();
+  syncBatchInputs();
+  if (!btIsLlm(m)) {
+    $('ins-bt-status').textContent = '错误：' + btNoticeText(m);
+    $('ins-bt-status').dataset.done = '1';
+    return;
+  }
+  const batches = btReadInts(batEl, 1, BT_SERVING_MAX, BT_LIST_MAX);
+  const chunks = btReadInts(chunkEl, 1, BT_SERVING_MAX, BT_LIST_MAX);
+  const ttft = btReadOptFloat(ttftEl, 0, BT_LAT_MAX);
+  const tpot = btReadOptFloat(tpotEl, 0, BT_LAT_MAX);
+  if (batches === undefined || chunks === undefined || ttft === undefined || tpot === undefined) {
+    $('ins-bt-status').textContent = '错误：batch 网格、chunk 网格和 TTFT / TPOT SLA 须合法';
+    $('ins-bt-status').dataset.done = '1';
+    return;
+  }
+  const sv = (S.sc && S.sc.serving) ? S.sc.serving : {};
+  const layNow = (S.sc && S.sc.layout) ? S.sc.layout : {};
+  const prompt = Number.isInteger(sv.prompt) && sv.prompt >= 1 ? sv.prompt
+    : (Number.isInteger(sv.ctx) && sv.ctx >= 1 ? sv.ctx : null);
+  const decode = Number.isInteger(sv.out_len) && sv.out_len >= 1 && sv.out_len <= BT_SERVING_MAX ? sv.out_len : null;
+  const tpNow = Number.isInteger(layNow.tp) && layNow.tp >= 1 && layNow.tp <= BT_TP_MAX ? layNow.tp : null;
+  const dtype = S.wiW ? String(S.wiW) : null;
+  const kvDtype = S.wiKV ? String(S.wiKV) : null;
+  const chip = S.preset ? String(S.preset) : null;
+  $('ins-bt-status').textContent = '计算中（批处理并发扩展与 Continuous Batching Goodput）…';
+  delete $('ins-bt-status').dataset.done;
+  try {
+    const r = await track(req('insight_batch', '/api/insight_batch', body({
+      batch_sizes: batches, chunk_sizes: chunks, max_ttft_ms: ttft, max_tpot_ms: tpot,
+      chip: chip, dtype: dtype, kv_dtype: kvDtype, tp: tpNow,
+      prompt_len: prompt, decode_len: decode,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const ops = r.operating_points || {};
+    const lay = r.layout || {};
+    const ch = r.chunked_prefill || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const bmax = ops.b_max_feasible || {};
+    const bknee = ops.b_knee || {};
+    const bgp = ops.b_best_goodput || {};
+    const bpk = ops.b_peak_throughput || {};
+    const recChunk = ch.recommended_chunk_size;
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.batch_insight ? ' · batch insight' : ''),
+      (r.chip || '—') + ' · ' + btIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + btIntText(lay.tp) + ' PP' + btIntText(lay.pp) + ' EP' + btIntText(lay.ep)
+        + ' DP' + btIntText(lay.dp),
+      'prompt ' + btIntText(r.prompt_len)
+        + ' · decode ' + btIntText(r.decode_len)
+        + (r.gen_len == null ? '' : (' · gen ' + btIntText(r.gen_len)))
+        + (r.output_len == null ? '' : (' · output_len ' + btIntText(r.output_len)))
+        + ' · ctx prefill ' + btIntText(r.ctx_prefill)
+        + ' · ctx decode ' + btIntText(r.ctx_decode)
+        + (r.dtype ? (' · ' + String(r.dtype)) : '')
+        + (r.kv_dtype ? (' · KV ' + String(r.kv_dtype)) : '')
+        + ' · TP ' + btIntText(r.tp),
+      'batch 网格 ' + btJoin(r.batch_sizes) + ' · chunk 网格 ' + btJoin(r.chunk_sizes),
+      'SLA TTFT ' + num(r.max_ttft_ms) + ' ms · TPOT ' + num(r.max_tpot_ms) + ' ms',
+      'B_max ' + btIntText(bmax.batch)
+        + ' · OOM 上限 ' + btIntText(ops.b_oom_ceiling)
+        + ' · 主因 ' + btDriver(ops.oom_driver),
+      'B_knee ' + btIntText(bknee.batch)
+        + (ops.knee_reason ? (' · ' + String(ops.knee_reason)) : ''),
+      'B_best_goodput ' + btIntText(bgp.batch)
+        + (bgp.goodput_tok_s == null ? '' : (' · goodput ' + num(bgp.goodput_tok_s) + ' tok/s')),
+      'B_peak_throughput ' + btIntText(bpk.batch)
+        + (ops.batch_efficiency_gain == null ? '' : (' · 增益 ' + num(ops.batch_efficiency_gain) + 'x')),
+      '推荐 chunk ' + btIntText(recChunk)
+        + (ch.recommended_reason ? (' · ' + String(ch.recommended_reason)) : '')
+        + (ch.batch == null ? '' : (' · 运行 B=' + btIntText(ch.batch)))
+        + (ch.prompt_len == null ? '' : (' · prompt ' + btIntText(ch.prompt_len)))
+        + (ch.decode_tpot_ms == null ? '' : (' · TPOT ' + num(ch.decode_tpot_ms) + ' ms'))
+        + (ch.full_prompt_prefill_ms == null ? '' : (' · 整段 prefill ' + num(ch.full_prompt_prefill_ms) + ' ms'))
+        + (ch.full_prompt_itl_ms == null ? '' : (' · 整段 ITL ' + num(ch.full_prompt_itl_ms) + ' ms'))
+        + (ch.full_prompt_stall_ratio == null ? '' : (' · stall ' + num(ch.full_prompt_stall_ratio) + 'x'))
+        + (ch.itl_budget_ms == null ? '' : (' · ITL 预算 ' + num(ch.itl_budget_ms) + ' ms'))
+        + (ch.error ? (' · ' + String(ch.error)) : ''),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after serving.batch / prompt / ctx / phase replacement',
+      '评估 ' + btIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-bt-summary').textContent = bits.join(' · ');
+    put($('ins-bt-recs'), btRecs(recs));
+    put($('ins-bt-kpis'),
+      kpi('B_max 可放下',
+        btIntText(bmax.batch),
+        'OOM 上限 ' + btIntText(ops.b_oom_ceiling)
+          + ' · 主因 ' + btDriver(ops.oom_driver)
+          + (bmax.hbm_used_gb == null ? '' : (' · HBM ' + num(bmax.hbm_used_gb) + ' GB')),
+        bmax.fits_hbm === false ? 'warn' : 'good'),
+      kpi('B_knee 拐点',
+        btIntText(bknee.batch),
+        (ops.knee_reason || '—')
+          + (bknee.decode_bottleneck ? (' · ' + btBottleneck(bknee.decode_bottleneck)) : ''),
+        ''),
+      kpi('B_best_goodput',
+        btIntText(bgp.batch),
+        (bgp.goodput_tok_s == null ? '—' : (num(bgp.goodput_tok_s) + ' tok/s under SLA'))
+          + (bgp.ttft_ms == null ? '' : (' · TTFT ' + num(bgp.ttft_ms) + ' ms'))
+          + (bgp.tpot_ms == null ? '' : (' · TPOT ' + num(bgp.tpot_ms) + ' ms')),
+        bgp.meets_sla === false ? 'warn' : 'good'),
+      kpi('B_peak_throughput',
+        btIntText(bpk.batch),
+        (bpk.system_decode_tok_s == null ? '—' : (num(bpk.system_decode_tok_s) + ' tok/s'))
+          + (ops.batch_efficiency_gain == null ? '' : (' · 相对 B=1 增益 ' + num(ops.batch_efficiency_gain) + 'x')),
+        ''),
+      kpi('推荐 chunk',
+        btIntText(recChunk),
+        (ch.recommended_reason || '—')
+          + (ch.full_prompt_stall_ratio == null ? '' : (' · 整段 stall ' + num(ch.full_prompt_stall_ratio) + 'x')),
+        ''),
+      kpi('SLA',
+        num(r.max_ttft_ms) + ' / ' + num(r.max_tpot_ms) + ' ms',
+        'TTFT / TPOT · prompt ' + btIntText(r.prompt_len) + ' · decode ' + btIntText(r.decode_len),
+        ''));
+    put($('ins-bt-curve'), btCurveTable(r.curve, bknee.batch, bgp.batch, bmax.batch));
+    put($('ins-bt-chunk'), btChunkTable(ch.points, recChunk));
+    $('ins-bt-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (bmax.batch == null ? '' : (' · B_max ' + btIntText(bmax.batch)))
+      + (bgp.batch == null ? '' : (' · goodput B=' + btIntText(bgp.batch)))
+      + (recChunk == null ? '' : (' · chunk ' + btIntText(recChunk)))
+      + staleTag(v0);
+    $('ins-bt-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-bt-status').textContent = '错误：' + btErrText(raw);
+    $('ins-bt-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -11979,6 +12421,7 @@ function paintPanel() {
   syncChipInputs();
   syncBioInputs();
   syncRooflineInputs();
+  syncBatchInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -12287,6 +12730,7 @@ async function init() {
   syncChipInputs();
   syncBioInputs();
   syncRooflineInputs();
+  syncBatchInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -12394,6 +12838,12 @@ async function init() {
   $('ins-rf-run').addEventListener('click', runInsightRoofline);   // 0.580
   $('ins-rf-switch').addEventListener('click', rfSwitchDefault);
   $('ins-rf-mult').addEventListener('input', () => { $('ins-rf-mult').dataset.touched = '1'; });
+  $('ins-bt-run').addEventListener('click', runInsightBatch);   // 0.582
+  $('ins-bt-switch').addEventListener('click', btSwitchDefault);
+  $('ins-bt-batches').addEventListener('input', () => { $('ins-bt-batches').dataset.touched = '1'; });
+  $('ins-bt-ttft').addEventListener('input', () => { $('ins-bt-ttft').dataset.touched = '1'; });
+  $('ins-bt-tpot').addEventListener('input', () => { $('ins-bt-tpot').dataset.touched = '1'; });
+  $('ins-bt-chunks').addEventListener('input', () => { $('ins-bt-chunks').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
