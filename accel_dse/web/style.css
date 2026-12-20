@@ -547,3 +547,22 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-chip-tbl td .badge, #ins-chip-pareto-lt td .badge, #ins-chip-pareto-lc td .badge,
 #ins-chip-ref td .badge { margin: 0 4px 2px 0; }
 
+/* 0.578: Bio-AI protein folding and genomics sequence-length scaling */
+#ins-bio-kpis { margin: 8px 0; }
+#ins-bio-kpis .badge { margin-right: 4px; }
+#ins-bio-recs { margin: 8px 0; }
+#ins-bio-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-bio-notice { margin: 8px 0; }
+#ins-bio-tbl tr.base td, #ins-bio-tp-tbl tr.base td, #ins-bio-sp-tbl tr.base td,
+#ins-bio-batch-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-bio-tbl tr.oom td, #ins-bio-tp-tbl tr.oom td, #ins-bio-sp-tbl tr.oom td,
+#ins-bio-batch-tbl tr.oom td,
+#ins-bio-tbl tr.sla td, #ins-bio-tp-tbl tr.sla td, #ins-bio-sp-tbl tr.sla td,
+#ins-bio-batch-tbl tr.sla td { color: var(--danger); }
+#ins-bio-tbl td .badge, #ins-bio-tp-tbl td .badge, #ins-bio-sp-tbl td .badge,
+#ins-bio-batch-tbl td .badge, #ins-bio-cmp td .badge { margin: 0 4px 2px 0; }
+#ins-bio-cmp tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-bio-cmp tr.oom td { color: var(--danger); }
+#ins-bio-chart svg rect { cursor: pointer; }
+#ins-bio-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+

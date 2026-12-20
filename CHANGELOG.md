@@ -6,6 +6,23 @@
 
 
 
+## [0.578.0] — 2026-12-20
+
+### 生物科学（蛋白质折叠与基因组）序列长度缩放面板
+
+Insight 页新增「生物科学（蛋白质折叠与基因组）序列长度缩放」（Bio-AI Protein Folding & Genomics Sequence-Length Scaling）。按钮「运行生物科学序列长度缩放」调用 0.577 的 `POST /api/insight_bio`，提交当前场景，以及序列长度网格 `lengths`（蛋白质默认 128、256、384、512、768、1024，基因组默认 2048、4096、8192、16384、32768；未改过该框时加入并跟随场景序列长度）、TP 网格 `tp_grid`（默认 1、2、4、8；结构模型默认 1）、DAP / SP 网格 `sp_grid`（默认 1、2、4、8）、batch 网格 `batches`（默认 1、2、4、8；未改过该框时加入并跟随场景 batch）、可选折叠 / 窗口延迟 SLA `target_latency_s`，以及可选模型对比：选择器「不对比」、默认 `compare=true`（`alphafold2`、`boltz-1`、`protenix`、`esmfold`、`esm2-3b`、`carbon-a-1.2b`），或自定义 `compare_models`。芯片、TP、SP、dtype 与 batch 沿用当前场景。
+
+- 基线 KPI：总延迟、计算 / 访存 / 通信拆分、经验缩放指数（$O(L^2)$ / $O(L^3)$）、HBM 占用与 `fits_hbm`、HBM 最长可放下序列、吞吐，以及主导瓶颈。
+- `length_sweep` 表与柱状图：序列 / 残基 / bp 长度、延迟、经验指数、HBM GiB 与 `fits_hbm`、吞吐与 SLA 是否通过。
+- `tp_sweep` / `sp_sweep` / `batch_sweep` 表：延迟、加速、扩展效率、通信份额、吞吐与 `fits_hbm`。
+- 启用对比时，`model_comparison` 在同一芯片与配置上比较目录蛋白质与基因组模型。
+- 中文摘要 `summary_zh` 与工程建议 `recommendations`。
+- 当前模型不是 `protein` / `genomics`（LLM / VLM / Gen 等）时，面板给出中文提示和一键切换到默认折叠模型 `boltz-1`；`/api/insight_bio` 的 HTTP 400（非 Bio、未知模型、非正扫描等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.577 已把 `/api/insight_bio` 放进慢车道。已有 `insight_chip`、`insight_gen`、`insight_omni`、`insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.577.0] — 2026-12-20
 
 ### Bio-AI 蛋白质折叠与基因组序列长度缩放洞察
