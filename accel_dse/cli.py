@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni | insight-gen | insight-chip | insight-bio | insight-roofline."""
 
 from __future__ import annotations
 
@@ -1485,6 +1485,53 @@ def cmd_insight_bio(a) -> dict:
     return {}
 
 
+def cmd_insight_roofline(a) -> dict:
+    """Hardware spec sensitivity and operator roofline (same numbers as /api/insight_roofline)."""
+    from .core.hardware import CHIPS
+    body = _body(a)
+    chip = getattr(a, "chip", None)
+    if chip and chip not in CHIPS:
+        body["chip"] = chip
+        body["chip_preset"] = "100T"
+    if getattr(a, "dtype", None):
+        body["dtype"] = a.dtype
+    if getattr(a, "prompt_len", None) is not None:
+        body["prompt_len"] = a.prompt_len
+    if getattr(a, "gen_len", None) is not None:
+        body["gen_len"] = a.gen_len
+    if getattr(a, "multipliers", None):
+        try:
+            body["multipliers"] = [float(x) for x in a.multipliers.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--multipliers: expected comma-separated numbers") from None
+    if getattr(a, "axes", None):
+        body["axes"] = [x.strip() for x in a.axes.split(",") if x.strip()]
+    out = api.api_insight_roofline(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['chip']}  batch {out['batch']}  prompt {out['prompt_len']}  "
+          f"gen {out['gen_len']}  TP {out['tp']}  dtype {out['dtype']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TTFT {None if b['ttft_s'] is None else round(b['ttft_s'], 4)} s  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['tok_per_s'] is None else round(b['tok_per_s'], 4)} tok/s  "
+          f"fits {b['fits_hbm']}")
+    print(f"ridge {None if b['ridge_flop_per_byte'] is None else round(b['ridge_flop_per_byte'], 4)} FLOP/B  "
+          f"prefill {b['prefill_bottleneck']}  decode {b['decode_bottleneck']}")
+    for row in out["upgrade_ranking"]["combined"]:
+        print(f"  rank {row['rank']}  {row['axis']}  "
+              f"2x {None if row['speedup_at_2x'] is None else round(row['speedup_at_2x'], 4)}  "
+              f"sat {row['saturated']}")
+    co = out.get("co_scaling")
+    if co:
+        print(f"co-scale {co['axes'][0]}+{co['axes'][1]}  "
+              f"prefill {None if co['prefill']['speedup_both'] is None else round(co['prefill']['speedup_both'], 4)}  "
+              f"decode {None if co['decode']['speedup_both'] is None else round(co['decode']['speedup_both'], 4)}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -2128,6 +2175,19 @@ def main(argv: list[str] | None = None) -> int:
                       help="optional fold / window latency SLA in seconds for the length ceiling")
     ibio.add_argument("--dtype", default=None,
                       help="optional weight / activation format (bf16, fp16, fp8, int8, int4, nvfp4, mxfp4)")
+    iroof = sub.add_parser("insight-roofline", help="hardware spec sensitivity and operator roofline insight")
+    _scenario_args(iroof)
+    iroof.set_defaults(model="qwen3-32b")
+    iroof.add_argument("--dtype", default=None,
+                       help="optional weight / activation / KV format (bf16, fp16, fp8, int8, int4, nvfp4, mxfp4)")
+    iroof.add_argument("--prompt-len", dest="prompt_len", type=int, default=None,
+                       help="prompt length (default: scenario prompt / ctx)")
+    iroof.add_argument("--gen-len", dest="gen_len", type=int, default=None,
+                       help="generated tokens (default: scenario out_len)")
+    iroof.add_argument("--multipliers", default=None,
+                       help="comma-separated hardware multipliers (default 0.5,1,1.5,2,4)")
+    iroof.add_argument("--axes", default=None,
+                       help="comma-separated axes (compute,hbm_bw,interconnect,vector,sram)")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -2154,7 +2214,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-omni": cmd_insight_omni,
           "insight-gen": cmd_insight_gen,
           "insight-chip": cmd_insight_chip,
-          "insight-bio": cmd_insight_bio}[a.cmd]
+          "insight-bio": cmd_insight_bio,
+          "insight-roofline": cmd_insight_roofline}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:

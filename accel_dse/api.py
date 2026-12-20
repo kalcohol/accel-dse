@@ -198,6 +198,9 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                                "residues", "bp", "batch_size", "tp", "sp", "dtype",
                                "recycles", "diff_steps", "steps", "msa", "samples",
                                "target_latency_s", "fold_slo_s", "compare_models", "compare"},
+               "insight_roofline": {"chip", "dtype", "tp", "batch", "batch_size",
+                                    "prompt_len", "gen_len", "output_len",
+                                    "multipliers", "axes", "model"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2510,6 +2513,62 @@ def api_insight_bio(body: dict) -> dict:
             msa=body.get("msa"), samples=body.get("samples"),
             target_latency_s=body.get("target_latency_s"), fold_slo_s=body.get("fold_slo_s"),
             compare_models=models, compare=compare),
+                "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_roofline(body: dict) -> dict:
+    """0.579: hardware spec sensitivity and operator roofline (core/roofline_insight.compute_roofline_insight)."""
+    from .core.roofline_insight import DEFAULT_MODEL, compute_roofline_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_roofline")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    model = body.get("model")
+    if model is not None and (not isinstance(model, str) or not model):
+        raise ApiError("model must be a model id")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": model or DEFAULT_MODEL}}
+    elif model is not None and model != scn_in.get("model"):
+        raise ApiError("model and scenario.model must match when both are set")
+    scn = scenario_from_body(body)
+    chip = body.get("chip")
+    if chip is not None and (not isinstance(chip, str) or not chip):
+        raise ApiError("chip must be a chip id")
+    dtype = body.get("dtype")
+    if dtype is not None and not isinstance(dtype, str):
+        raise ApiError("dtype must be a format name")
+    tp = body.get("tp")
+    if tp is not None and (isinstance(tp, bool) or not isinstance(tp, int)):
+        raise ApiError("tp must be an integer")
+    if tp is not None and not 1 <= tp <= 64:
+        raise ApiError("tp must be an integer in [1, 64]")
+    for name, raw in (("batch", body.get("batch")), ("batch_size", body.get("batch_size")),
+                      ("prompt_len", body.get("prompt_len")), ("gen_len", body.get("gen_len")),
+                      ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise ApiError(f"{name} must be an integer")
+        if raw is not None and not 1 <= raw <= SERVING_MAX:
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    mult = body.get("multipliers")
+    if mult is not None and (not isinstance(mult, list) or not mult or len(mult) > 16
+                             or not all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                        for x in mult)):
+        raise ApiError("multipliers must be a list of 1 to 16 numbers")
+    axes = body.get("axes")
+    if axes is not None and (not isinstance(axes, list) or not axes or len(axes) > 16
+                             or not all(isinstance(x, str) and x for x in axes)):
+        raise ApiError("axes must be a list of 1 to 16 axis ids")
+    try:
+        return {**compute_roofline_insight(
+            scn, chip=chip, dtype=dtype, tp=tp,
+            batch=body.get("batch"), batch_size=body.get("batch_size"),
+            prompt_len=body.get("prompt_len"), gen_len=body.get("gen_len"),
+            output_len=body.get("output_len"), multipliers=mult, axes=axes),
                 "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
