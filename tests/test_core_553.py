@@ -94,7 +94,7 @@ SPL_FIELDS = {"n_prefill_instances", "n_decode_instances"}
 
 
 def test_version_catalog_rules():
-    assert __version__ == "0.572.0"
+    assert __version__ == "0.573.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]

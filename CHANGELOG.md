@@ -6,6 +6,21 @@
 
 
 
+## [0.573.0] — 2026-12-20
+
+### 扩散 / DiT 图像与视频生成洞察
+
+新增 `accel_dse/core/gen_insight.py`。`compute_gen_insight` 的每个基线、去噪步数、TP、CFG、batch 和分辨率点都来自真实 `evaluate()`：替换 `workload.steps`、`workload.cfg`、`serving.batch`、`layout.tp` 或输出帧数 / 分辨率。总延迟取 `Result.latency`，每步时间取 `Result.domain_summary()["step_ms"]`。计算 / 访存 / 通信时间取最重 stage 的 `StageTime.t_compute`、`max(t_dram, t_slc)` 与 `t_link`。算术强度取该 stage 的 `flops / dram_bytes`。潜空间与序列 token 取 `Result.workload.info`。吞吐、实时倍率和 HBM 占用取同一次 `evaluate()` 的 `throughput`、`domain_summary` 与 `MemPlan`。SLA 步数上限是这些引擎谓词的二分，不拟合，也不另写扩散公式。非 `gen` 模型、未知模型和非正参数返回 `ValueError`（HTTP 400）。
+
+- `baseline` 记录当前场景的总生成延迟、每步时间、计算 / 访存 / 通信拆分、算术强度与阵列利用率、HBM 占用与 `fits_hbm`、图像 images/s 或视频 frames/s 与实时倍率，以及图像 / 视频、steps、CFG、潜空间 token、TP、dtype 等元数据。
+- `steps_sweep` 默认扫去噪步 4、8、12、20、30、50，覆盖蒸馏 4–8 步与常规 20–50 步，报告总延迟、相对基线加速、可选 SLA 是否通过，以及 HBM 是否放得下。
+- `tp_sweep` 默认扫 TP 1、2、4、8；`cfg_sweep` 扫 CFG 1 与 2；`batch_sweep` 扫 batch 1、2、4、8；`resolution_sweep` 扫分辨率。`scaling_sweep` 汇总这四组。每点报告延迟、加速、扩展效率、通信份额、吞吐与 `fits_hbm`。
+- `compare=true` 或 `compare_models` 在同一芯片、TP、batch、steps 与 CFG 上比较目录图像与视频 DiT；未改分辨率时各模型保留自己的发布帧数与边长。
+- `summary` / `summary_zh` / `recommendations` 给出主导瓶颈（DiT 计算、HBM 带宽、TP all-reduce 或 HBM 容量）、可选延迟 SLA 下的最多步数、最佳 TP，以及步数蒸馏 / DMD / TeaCache、CFG folding、FP8 / INT8 DiT 量化、USP / Ring-Attention 与 TP 对比等中文工程建议。
+- `POST /api/insight_gen` 与 CLI `insight-gen`。未知模型 / 芯片、非 `gen` 模型（纯 LLM、VLM、ASR / TTS）、非正 steps / SLA / 扫描返回 HTTP 400，而不是 500。省略模型时用目录视频 DiT `wan2.1-14b`。静态构建把该接口放进慢车道，挨着 `/api/insight_omni`。已有 `/api/eval`、`/api/insight_omni`、`/api/insight_moe` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.572.0] — 2026-12-20
 
 ### 多模态视觉/音频塔与 Omni 流水线面板

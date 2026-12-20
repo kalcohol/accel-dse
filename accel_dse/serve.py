@@ -37,6 +37,7 @@ POST_ROUTES = {"/api/memory": api.api_memory, "/api/fit": api.api_fit, "/api/eva
                "/api/insight_context": api.api_insight_context,
                "/api/insight_moe": api.api_insight_moe,
                "/api/insight_omni": api.api_insight_omni,
+               "/api/insight_gen": api.api_insight_gen,
                "/api/insight_dse": api.api_insight_dse,
                "/api/tco_sens": api.api_tco_sens,
                "/api/report": api.api_report}
