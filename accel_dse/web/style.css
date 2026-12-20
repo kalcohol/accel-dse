@@ -532,3 +532,18 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-gen-chart svg rect { cursor: pointer; }
 #ins-gen-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.576: cross-chip fleet benchmark and Pareto frontier */
+#ins-chip-kpis { margin: 8px 0; }
+#ins-chip-kpis .badge { margin-right: 4px; }
+#ins-chip-recs { margin: 8px 0; }
+#ins-chip-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-chip-notice { margin: 8px 0; }
+#ins-chip-tbl tr.pareto td, #ins-chip-pareto-lt tr.pareto td, #ins-chip-pareto-lc tr.pareto td,
+#ins-chip-ref tr.home td { background: rgba(61, 156, 240, .10); }
+#ins-chip-tbl tr.oom td, #ins-chip-pareto-lt tr.oom td, #ins-chip-pareto-lc tr.oom td,
+#ins-chip-ref tr.oom td,
+#ins-chip-tbl tr.sla td, #ins-chip-pareto-lt tr.sla td, #ins-chip-pareto-lc tr.sla td,
+#ins-chip-ref tr.sla td { color: var(--danger); }
+#ins-chip-tbl td .badge, #ins-chip-pareto-lt td .badge, #ins-chip-pareto-lc td .badge,
+#ins-chip-ref td .badge { margin: 0 4px 2px 0; }
+

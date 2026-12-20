@@ -6,6 +6,22 @@
 
 
 
+## [0.576.0] — 2026-12-20
+
+### 跨芯片集群基准与 Pareto 前沿选型面板
+
+Insight 页新增「跨芯片集群基准与 Pareto 前沿选型」（Cross-Chip Fleet Benchmark & Pareto Frontier）。按钮「运行跨芯片集群基准」调用 0.575 的 `POST /api/insight_chip`，提交当前场景，以及 TP 模式 `auto` 或固定 TP、舰队范围精选 `default` 或全部 `all`、可选 TTFT SLA（秒）与 TPOT SLA（ms）。芯片作为 `reference_chip`，dtype、batch、prompt 与 decode 沿用当前场景。
+
+- 胜者 KPI：最低 TPOT 芯片、单芯片吞吐最高、能效最高（`tok/s/W`）、每百万 token 成本最低（`$/M-tok`）、最佳 SLA 芯片，以及相对对照芯片的比较。
+- 跨厂商舰队基准表：芯片、厂商、`tp_used`、HBM 占用与 `fits_hbm`、TTFT、TPOT、`tok/s/chip`、`tok/s/W`、`$/M-tok`、主导瓶颈、SLA 徽标与 Pareto 前沿徽标。
+- `pareto_latency_vs_throughput` 与 `pareto_latency_vs_cost` 前沿高亮。
+- 中文摘要 `summary_zh` 与工程建议 `recommendations`。
+- 当前模型不是自回归 LLM / VLM（gen / ASR / TTS / 蛋白质等）时，面板给出中文提示和一键切换到默认模型 `qwen3-32b`；`/api/insight_chip` 的 HTTP 400（非自回归、未知模型 / 芯片、非正参数等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.575 已把 `/api/insight_chip` 放进慢车道。已有 `insight_gen`、`insight_omni`、`insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.575.0] — 2026-12-20
 
 ### 跨加速器舰队基准与 Pareto 前沿洞察
