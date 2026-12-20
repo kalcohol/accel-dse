@@ -180,6 +180,11 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_moe": {"n_chips", "max_chips", "tp_ep_grid", "batches", "batch_sizes",
                                "bw_scales", "skews", "batch_size", "prompt_len", "gen_len",
                                "output_len"},
+               "insight_omni": {"image_counts", "n_images", "resolutions", "audio_seconds",
+                                "audio_s_list", "batch_size", "prompt_len", "gen_len",
+                                "output_len", "images", "image_w", "image_h", "videos",
+                                "video_frames", "audio_s", "max_tpot_ms", "max_ttft_ms",
+                                "compare_models", "compare"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2243,6 +2248,74 @@ def api_insight_moe(body: dict) -> dict:
             bw_scales=scales, skews=skews, batch_size=body.get("batch_size"),
             prompt_len=body.get("prompt_len"), gen_len=body.get("gen_len"),
             output_len=body.get("output_len")), "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_omni(body: dict) -> dict:
+    """0.571: multimodal vision / audio tower and Omni pipeline (core/omni_insight.compute_omni_insight)."""
+    from .core.omni_insight import DEFAULT_MODEL, compute_omni_insight
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_omni")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": DEFAULT_MODEL}}
+    scn = scenario_from_body(body)
+    counts = body.get("image_counts")
+    n_images = body.get("n_images")
+    for name, raw in (("image_counts", counts), ("n_images", n_images)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 integers")
+    resolutions = body.get("resolutions")
+    if resolutions is not None and (not isinstance(resolutions, list) or not resolutions
+                                    or len(resolutions) > 64):
+        raise ApiError("resolutions must be a list of 1 to 64 sides or (w, h) pairs")
+    audio_seconds = body.get("audio_seconds")
+    audio_s_list = body.get("audio_s_list")
+    for name, raw in (("audio_seconds", audio_seconds), ("audio_s_list", audio_s_list)):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 64
+                                or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 64 numbers")
+    for name, raw in (("batch_size", body.get("batch_size")), ("prompt_len", body.get("prompt_len")),
+                      ("gen_len", body.get("gen_len")), ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= SERVING_MAX):
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    if body.get("images") is not None and (isinstance(body.get("images"), bool)
+                                           or not isinstance(body.get("images"), int)):
+        raise ApiError("images must be an integer")
+    for name in ("image_w", "image_h", "videos", "video_frames"):
+        raw = body.get(name)
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise ApiError(f"{name} must be an integer")
+    if body.get("audio_s") is not None and (isinstance(body.get("audio_s"), bool)
+                                            or not isinstance(body.get("audio_s"), (int, float))):
+        raise ApiError("audio_s must be a finite number")
+    for name, raw in (("max_tpot_ms", body.get("max_tpot_ms")), ("max_ttft_ms", body.get("max_ttft_ms"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, (int, float))):
+            raise ApiError(f"{name} must be a finite number")
+    models = body.get("compare_models")
+    if models is not None and (not isinstance(models, list) or not models or len(models) > 16
+                               or not all(isinstance(x, str) and x for x in models)):
+        raise ApiError("compare_models must be a list of 1 to 16 model ids")
+    compare = body.get("compare")
+    if compare is not None and not isinstance(compare, bool):
+        raise ApiError("compare must be a boolean")
+    try:
+        return {**compute_omni_insight(
+            scn, image_counts=counts, n_images=n_images, resolutions=resolutions,
+            audio_seconds=audio_seconds, audio_s_list=audio_s_list,
+            batch_size=body.get("batch_size"), prompt_len=body.get("prompt_len"),
+            gen_len=body.get("gen_len"), output_len=body.get("output_len"),
+            images=body.get("images"), image_w=body.get("image_w"), image_h=body.get("image_h"),
+            videos=body.get("videos"), video_frames=body.get("video_frames"),
+            audio_s=body.get("audio_s"), max_tpot_ms=body.get("max_tpot_ms"),
+            max_ttft_ms=body.get("max_ttft_ms"), compare_models=models, compare=compare),
+                "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None
 

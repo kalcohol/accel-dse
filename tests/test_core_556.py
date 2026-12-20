@@ -161,7 +161,7 @@ def _text(cfg):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.570.0"
+    assert __version__ == "0.571.0"
     assert _WIDTH == 294912
     assert len(_PRIOR) == 37
     ids = [e["id"] for e in entries()]

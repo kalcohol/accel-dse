@@ -1,4 +1,4 @@
-"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe."""
+"""Command line: serve | models | eval | search | compare | stability | validate | insight-vec | insight-kv | insight-parallel | insight-sla | insight-quant | insight-spec | insight-pd | insight-sram | insight-power-tco | insight-context | insight-moe | insight-omni."""
 
 from __future__ import annotations
 
@@ -1212,6 +1212,83 @@ def cmd_insight_moe(a) -> dict:
     return {}
 
 
+def cmd_insight_omni(a) -> dict:
+    """Multimodal vision / audio tower and Omni pipeline (same numbers as /api/insight_omni)."""
+    body = _body(a)
+    if getattr(a, "image_counts", None):
+        try:
+            body["image_counts"] = [int(x) for x in a.image_counts.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--image-counts: expected comma-separated integers") from None
+    if getattr(a, "resolutions", None):
+        try:
+            sides = []
+            for item in a.resolutions.split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                if "x" in item.lower():
+                    w_s, h_s = item.lower().split("x")
+                    sides.append([int(w_s), int(h_s)])
+                else:
+                    sides.append(int(item))
+            body["resolutions"] = sides
+        except ValueError:
+            raise SystemExit("--resolutions: expected comma-separated sides or WxH") from None
+    if getattr(a, "audio_seconds", None):
+        try:
+            body["audio_seconds"] = [float(x) for x in a.audio_seconds.split(",") if x.strip()]
+        except ValueError:
+            raise SystemExit("--audio-seconds: expected comma-separated numbers") from None
+    if getattr(a, "compare_models", None):
+        body["compare_models"] = [x.strip() for x in a.compare_models.split(",") if x.strip()]
+    if getattr(a, "compare", False):
+        body["compare"] = True
+    if getattr(a, "max_tpot_ms", None) is not None:
+        body["max_tpot_ms"] = a.max_tpot_ms
+    if getattr(a, "max_ttft_ms", None) is not None:
+        body["max_ttft_ms"] = a.max_ttft_ms
+    out = api.api_insight_omni(body)
+    if a.json:
+        return out
+    b, s = out["baseline"], out["summary"]
+    print(f"{out['model_id']}  {out['n_chips']} chips  batch {out['batch']}  "
+          f"prompt {out['prompt']}  gen {out['gen_len']}  images {out['images']}  "
+          f"audio_s {out['audio_s']}")
+    print(s["headline"])
+    print(f"建议: {s['recommendation']}")
+    print(f"baseline TTFT {None if b['ttft_ms'] is None else round(b['ttft_ms'], 4)} ms  "
+          f"TPOT {None if b['tpot_ms'] is None else round(b['tpot_ms'], 4)} ms  "
+          f"{None if b['decode_tok_s'] is None else round(b['decode_tok_s'], 4)} tok/s  "
+          f"vision {None if b['vision_tower_ms'] is None else round(b['vision_tower_ms'], 4)} ms  "
+          f"LLM {None if b['llm_prefill_ms'] is None else round(b['llm_prefill_ms'], 4)} ms  "
+          f"KV {None if b['kv_gib'] is None else round(b['kv_gib'], 4)} GiB  "
+          f"fits {b['fits_hbm']}")
+    print(f"vision_vs_llm_crossover_images {out['vision_vs_llm_crossover_images']}  "
+          f"max_fit_images {out['max_fit_images']}  "
+          f"max_sla_images {out['max_sla_images']}")
+    for row in out["vision_sweep"] or []:
+        print(f"  images {row['images']:<4} feasible {row['feasible']}  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"vision {None if row['vision_tower_ms'] is None else round(row['vision_tower_ms'], 4)} ms  "
+              f"LLM {None if row['llm_prefill_ms'] is None else round(row['llm_prefill_ms'], 4)} ms  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"tok {row['image_tokens']}  "
+              f"KV {None if row['kv_gib'] is None else round(row['kv_gib'], 4)} GiB  "
+              f"fits {row['fits_hbm']}")
+    for row in out["audio_sweep"] or []:
+        print(f"  audio_s {row['audio_s']:<6g}  "
+              f"enc {None if row['audio_encoder_ms'] is None else round(row['audio_encoder_ms'], 4)} ms  "
+              f"TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"RTF {None if row['rtf'] is None else round(row['rtf'], 4)}")
+    for row in out["model_comparison"]:
+        print(f"  compare {row['model_id']}  TTFT {None if row['ttft_ms'] is None else round(row['ttft_ms'], 4)} ms  "
+              f"tower {None if row['tower_ms'] is None else round(row['tower_ms'], 4)} ms  "
+              f"TPOT {None if row['tpot_ms'] is None else round(row['tpot_ms'], 4)} ms  "
+              f"fits {row['fits_hbm']}")
+    return {}
+
+
 def cmd_insight_kv(a) -> dict:
     """KV-cache and context-length scaling (same numbers as /api/insight_kv)."""
     body = _body(a)
@@ -1779,6 +1856,23 @@ def main(argv: list[str] | None = None) -> int:
                       help="comma-separated link.GBps multipliers (default 0.25,0.5,1,2,4)")
     imoe.add_argument("--skews", default=None,
                       help="comma-separated serving.moe_skew levels (default 1,1.25,1.5,2,4)")
+    iomni = sub.add_parser("insight-omni", help="multimodal vision / audio tower and Omni pipeline insight")
+    _scenario_args(iomni)
+    iomni.set_defaults(model="qwen3-vl-8b")
+    iomni.add_argument("--image-counts", dest="image_counts", default=None,
+                       help="comma-separated image counts (default 0,1,2,4,8,16,32 plus the scenario images)")
+    iomni.add_argument("--resolutions", default=None,
+                       help="comma-separated sides or WxH (default 448,768,1024,1280 plus the scenario size)")
+    iomni.add_argument("--audio-seconds", dest="audio_seconds", default=None,
+                       help="comma-separated audio durations in seconds (default 0,1,5,10,30 plus the scenario audio_s)")
+    iomni.add_argument("--compare-models", dest="compare_models", default=None,
+                       help="comma-separated catalog VLM / Omni model ids")
+    iomni.add_argument("--compare", action="store_true",
+                       help="compare default catalog VLM / Omni models on the same chip and workload")
+    iomni.add_argument("--max-tpot-ms", dest="max_tpot_ms", type=float, default=None,
+                       help="optional decode TPOT SLA in ms for the image ceiling")
+    iomni.add_argument("--max-ttft-ms", dest="max_ttft_ms", type=float, default=None,
+                       help="optional prefill TTFT SLA in ms for the image ceiling")
     ik = sub.add_parser("insight-kv", help="KV-cache and context-length scaling for one scenario")
     _scenario_args(ik)
     ik.add_argument("--ctx-points", default=None,
@@ -1801,7 +1895,8 @@ def main(argv: list[str] | None = None) -> int:
           "insight-pd": cmd_insight_pd, "insight-sram": cmd_insight_sram,
           "insight-power-tco": cmd_insight_power_tco,
           "insight-context": cmd_insight_context,
-          "insight-moe": cmd_insight_moe}[a.cmd]
+          "insight-moe": cmd_insight_moe,
+          "insight-omni": cmd_insight_omni}[a.cmd]
     try:
         out = fn(a)
     except api.ApiError as err:
