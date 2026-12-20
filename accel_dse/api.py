@@ -201,6 +201,10 @@ _ROUTE_KEYS = {"eval": {"best_batch", "goodput", "sensitivity", "power_cap", "au
                "insight_roofline": {"chip", "dtype", "tp", "batch", "batch_size",
                                     "prompt_len", "gen_len", "output_len",
                                     "multipliers", "axes", "model"},
+               "insight_batch": {"chip", "dtype", "kv_dtype", "tp",
+                                 "prompt_len", "decode_len", "gen_len", "output_len",
+                                 "batch_sizes", "batches", "chunk_sizes",
+                                 "max_ttft_ms", "max_tpot_ms", "model"},
                "insight_dse": {"mac_scales", "sram_scales", "sides", "topologies", "power_mode", "curve", "phase",
                                "prompt", "tie", "mems", "mem_types", "mem_count_scales", "mem_caps", "slc_mibs",
                                "mix_out_tokens", "slo_tpot_ms", "slo_ttft_ms", "mem_usd_per_GB", "max_mem_usd", "f_scales",
@@ -2569,6 +2573,69 @@ def api_insight_roofline(body: dict) -> dict:
             batch=body.get("batch"), batch_size=body.get("batch_size"),
             prompt_len=body.get("prompt_len"), gen_len=body.get("gen_len"),
             output_len=body.get("output_len"), multipliers=mult, axes=axes),
+                "hash": scn.hash()}
+    except (KeyError, ValueError) as e:
+        raise ApiError(str(e)) from None
+
+
+def api_insight_batch(body: dict) -> dict:
+    """0.581: batching, concurrency and continuous-batching goodput (core/batch_insight.analyze_batch_scaling)."""
+    from .core.batch_insight import DEFAULT_MODEL, analyze_batch_scaling
+    from .core.scenario import SERVING_MAX
+    _check_keys(body, "insight_batch")
+    scn_in = body.get("scenario", {})
+    if scn_in is None:
+        scn_in = {}
+    if not isinstance(scn_in, dict):
+        raise ApiError("scenario must be an object")
+    model = body.get("model")
+    if model is not None and (not isinstance(model, str) or not model):
+        raise ApiError("model must be a model id")
+    if not scn_in.get("model"):
+        body = {**body, "scenario": {**scn_in, "model": model or DEFAULT_MODEL}}
+    elif model is not None and model != scn_in.get("model"):
+        raise ApiError("model and scenario.model must match when both are set")
+    scn = scenario_from_body(body)
+    chip = body.get("chip")
+    if chip is not None and (not isinstance(chip, str) or not chip):
+        raise ApiError("chip must be a chip id")
+    dtype = body.get("dtype")
+    if dtype is not None and not isinstance(dtype, str):
+        raise ApiError("dtype must be a format name")
+    kv_dtype = body.get("kv_dtype")
+    if kv_dtype is not None and not isinstance(kv_dtype, str):
+        raise ApiError("kv_dtype must be a format name")
+    tp = body.get("tp")
+    if tp is not None and (isinstance(tp, bool) or not isinstance(tp, int)):
+        raise ApiError("tp must be an integer")
+    if tp is not None and not 1 <= tp <= 64:
+        raise ApiError("tp must be an integer in [1, 64]")
+    for name, raw in (("prompt_len", body.get("prompt_len")),
+                      ("decode_len", body.get("decode_len")),
+                      ("gen_len", body.get("gen_len")),
+                      ("output_len", body.get("output_len"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise ApiError(f"{name} must be an integer")
+        if raw is not None and not 1 <= raw <= SERVING_MAX:
+            raise ApiError(f"{name} must be an integer in [1, {SERVING_MAX}]")
+    for name, raw in (("batch_sizes", body.get("batch_sizes")),
+                      ("batches", body.get("batches")),
+                      ("chunk_sizes", body.get("chunk_sizes"))):
+        if raw is not None and (not isinstance(raw, list) or not raw or len(raw) > 32
+                                or not all(isinstance(x, int) and not isinstance(x, bool) for x in raw)):
+            raise ApiError(f"{name} must be a list of 1 to 32 integers")
+    for name, raw in (("max_ttft_ms", body.get("max_ttft_ms")),
+                      ("max_tpot_ms", body.get("max_tpot_ms"))):
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, (int, float))):
+            raise ApiError(f"{name} must be a finite number")
+    try:
+        return {**analyze_batch_scaling(
+            scn, chip=chip, dtype=dtype, kv_dtype=kv_dtype, tp=tp,
+            prompt_len=body.get("prompt_len"), decode_len=body.get("decode_len"),
+            gen_len=body.get("gen_len"), output_len=body.get("output_len"),
+            batch_sizes=body.get("batch_sizes"), batches=body.get("batches"),
+            max_ttft_ms=body.get("max_ttft_ms"), max_tpot_ms=body.get("max_tpot_ms"),
+            chunk_sizes=body.get("chunk_sizes")),
                 "hash": scn.hash()}
     except (KeyError, ValueError) as e:
         raise ApiError(str(e)) from None

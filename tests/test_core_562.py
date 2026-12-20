@@ -153,7 +153,7 @@ def _walk_family(obj, hits, needles):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.580.0"
+    assert __version__ == "0.581.0"
     assert _OMNI_WIDTH == 802816
     assert _LITE_WIDTH == 200704
     assert _M3_WIDTH == 912384
