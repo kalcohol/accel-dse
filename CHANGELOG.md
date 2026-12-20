@@ -6,6 +6,21 @@
 
 
 
+## [0.571.0] — 2026-12-20
+
+### 多模态视觉 / 音频塔与 Omni 流水线洞察
+
+新增 `accel_dse/core/omni_insight.py`。`compute_omni_insight` 的每个图像数、分辨率和音频时长点都来自真实 `evaluate()`：替换 `serving.images`、`serving.image_w` / `image_h`、`serving.videos` / `video_frames` 或 `serving.audio_s` 后分别跑 prefill 与 decode。塔时间取 prefill 的 `Result.vision["s"]`（与 `evaluate()` 在 LLM step 之前串行计入的编码器时间相同）。视觉塔时间是该总值减去 `Result.vision["audio"]["s"]`。LLM prefill 时间是 TTFT 减去塔时间。注入 prompt 的视觉 / 音频 token 取 `vision.expand_images` 之后的 `serving.image_tokens` 与 `Result.vision["audio"]["tokens"]`。KV 字节取 decode 的 `MemPlan.kv_total`。交叉点与 HBM 上限是这些引擎谓词的二分，不拟合，也不另写视觉或音频公式。纯文本模型、未知模型、非自回归模型和非正参数返回 `ValueError`（HTTP 400）。
+
+- `baseline` 记录当前场景 TTFT 中视觉 / 音频塔时间与 LLM prefill 时间及份额、TPOT、注入的视觉 / 音频 token、KV 与 HBM 利用率（`fits_hbm`），以及塔架构元数据（类型、深度、宽度、参数量、dtype）。
+- `vision_sweep` 在有视觉塔的模型上扫图像数（默认 0、1、2、4、8、16、32），报告视觉塔延迟与 TTFT 份额、LLM prefill、总 TTFT、decode TPOT、KV 增长、HBM 利用率与 `fits_hbm`，并给出视觉塔或视觉 token LLM prefill 主导 TTFT 的交叉点。`resolution_sweep` 扫分辨率网格。
+- `audio_sweep` 在有音频编码器的 Omni 模型上扫 `serving.audio_s`；没有音频塔时为 `null`。报告音频编码器时间与份额、LLM prefill、总 TTFT，以及编码器 RTF。
+- `compare=true` 或 `compare_models` 在同一芯片与多模态负载上比较目录 VLM / Omni 模型的塔开销、TTFT、TPOT 与 HBM 是否放得下。
+- `summary` / `summary_zh` / `recommendations` 给出主导瓶颈（视觉编码器、视觉 token LLM prefill 或 KV/HBM 墙）、视觉相对 LLM 的交叉点、HBM（及可选 TTFT SLA）内最多图像数，以及视觉塔分离、ViT cache、分辨率切片或 FP8 ViT 等中文工程建议。
+- `POST /api/insight_omni` 与 CLI `insight-omni`。未知模型 / 芯片、纯文本模型、非正扫描 / SLA 返回 HTTP 400，而不是 500。省略模型时用目录 VLM `qwen3-vl-8b`。静态构建把该接口放进慢车道，挨着 `/api/insight_moe`。已有 `/api/eval`、`/api/insight_moe`、`/api/insight_context` 和其他 insight 的响应不变。Web 面板留到后续版本。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.570.0] — 2026-12-20
 
 ### Phase C 尾部 MoE 收口审计：没有新的入账行，目录 MoE 行全部入账或入排除账本
