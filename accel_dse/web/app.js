@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_omni: '多模态视觉/音频塔与 Omni 流水线', insight_gen: '扩散 / DiT 图像与视频生成', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -591,6 +591,7 @@ function cardsNote() {
   syncContextInputs();
   syncMoeInputs();
   syncOmniInputs();
+  syncGenInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -748,7 +749,8 @@ function invalidate() {
   // 0.565: + the long-context / attention-architecture panel (channel insight_context is the req() cancel key)
   // 0.569: + the MoE expert-parallel / All-to-All panel (channel insight_moe is the req() cancel key)
   // 0.572: + the multimodal vision / audio tower panel (channel insight_omni is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.574: + the diffusion / DiT generation panel (channel insight_gen is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-omni-status', 'ins-gen-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -8943,6 +8945,711 @@ async function runInsightOmni() {
   }
 }
 
+
+/* 0.574: Diffusion / DiT image and video generation (/api/insight_gen, core/gen_insight.py).
+   Text goes through h() / textContent. The insight_gen channel aborts the previous run. */
+const GN_SERVING_MAX = 16777216;
+const GN_STEPS_MAX = 1000;
+const GN_TP_MAX = 64;
+const GN_SIDE_MAX = 4096;
+const GN_LAT_MAX = 1e7;
+const GN_DEFAULT_MODEL = 'wan2.1-14b';
+const GN_STEPS_DEFAULT = [4, 8, 12, 20, 30, 50];
+const GN_TP_DEFAULT = [1, 2, 4, 8];
+const GN_CFG_DEFAULT = [1, 2];
+const GN_BATCH_DEFAULT = [1, 2, 4, 8];
+const GN_RES_IMAGE = [512, 768, 1024];
+const GN_RES_VIDEO = ['832x480', '1280x720'];
+function gnIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function gnList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function gnJoin(xs) {
+  const list = gnList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function gnPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function gnWall(wall) {
+  const key = String(wall || '');
+  if (key === 'compute') return 'DiT 计算';
+  if (key === 'hbm_bandwidth') return 'HBM 带宽';
+  if (key === 'tp_allreduce') return 'TP all-reduce';
+  if (key === 'hbm_capacity') return 'HBM 容量';
+  return key || '—';
+}
+function gnKind(kind) {
+  const key = String(kind || '');
+  if (key === 'compute') return '计算';
+  if (key === 'memory') return '访存';
+  if (key === 'comm') return '通信';
+  return key || '—';
+}
+function gnSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function gnCross(x, y, color) {
+  const d = 4.5;
+  return gnSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function gnIsGen(m) {
+  return !!m && m.domain === 'gen';
+}
+function gnErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('diffusion') >= 0 || s.indexOf('DiT') >= 0 || s.indexOf('domain') >= 0) {
+    return '扩散洞察需要目录中的图像 / 视频 DiT 模型。请切换到 wan2.1-14b 等 gen 模型，不要使用 LLM / VLM / ASR / TTS。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请降低分辨率 / 帧数 / batch，提高 TP，或换更大显存。';
+  }
+  if (s.indexOf('steps_grid') >= 0 || s.indexOf('num_steps_grid') >= 0
+      || s.indexOf('steps') >= 0 || s.indexOf('num_steps') >= 0) {
+    return '去噪步数须为 1 到 1000 的整数。';
+  }
+  if (s.indexOf('cfg_grid') >= 0 || s.indexOf('cfg') >= 0) {
+    return 'CFG 须为 1 或 2。';
+  }
+  if (s.indexOf('tp_grid') >= 0 || s.indexOf('tp') >= 0) {
+    return 'TP 须为 1 到 64 的整数。';
+  }
+  if (s.indexOf('resolutions') >= 0 || s.indexOf('height') >= 0 || s.indexOf('width') >= 0
+      || s.indexOf('frames') >= 0) {
+    return '分辨率 / 帧数须为正整数。';
+  }
+  if (s.indexOf('batch_size') >= 0 || s.indexOf('batches') >= 0 || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('target_latency_s') >= 0 || s.indexOf('clip_slo_s') >= 0) {
+    return '生成延迟 SLA 须为正有限数。';
+  }
+  if (s.indexOf('compare_models') >= 0 || s.indexOf('compare') >= 0) {
+    return '对比模型须为 1 到 16 个已知 DiT 模型 id。';
+  }
+  return s;
+}
+function gnReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function gnReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function gnReadModels(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 16) return undefined;
+  for (const part of parts) {
+    if (!part) return undefined;
+  }
+  return parts;
+}
+function gnReadRes(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const bits = part.split(/[xX×:]/).map((s) => s.trim()).filter(Boolean);
+    if (bits.length === 1) {
+      const n = Number(bits[0]);
+      if (!Number.isInteger(n) || n < 1 || n > GN_SIDE_MAX) return undefined;
+      out.push(n);
+    } else if (bits.length === 2) {
+      const w = Number(bits[0]);
+      const hgt = Number(bits[1]);
+      if (!Number.isInteger(w) || !Number.isInteger(hgt) || w < 1 || hgt < 1
+          || w > GN_SIDE_MAX || hgt > GN_SIDE_MAX) return undefined;
+      out.push([w, hgt]);
+    } else {
+      return undefined;
+    }
+  }
+  return out;
+}
+function gnResText(item) {
+  if (item == null) return '—';
+  if (typeof item === 'number') return gnIntText(item);
+  if (Array.isArray(item) && item.length === 2) return gnIntText(item[0]) + 'x' + gnIntText(item[1]);
+  if (item.w != null && item.h != null) return gnIntText(item.w) + 'x' + gnIntText(item.h);
+  return String(item);
+}
+function gnNoticeText(m) {
+  if (gnIsGen(m)) return '';
+  const name = (m && (m.id || m.label)) || '当前模型';
+  const dom = (m && m.domain) ? String(m.domain) : '非 gen';
+  return name + ' 是 ' + dom + ' 模型，不是扩散 / DiT。扩散洞察需要图像或视频生成模型。可一键切换到默认视频 DiT '
+    + GN_DEFAULT_MODEL + '，或手动选择其他 gen 模型后再运行。';
+}
+function syncGenInputs() {
+  const notice = $('ins-gen-notice');
+  const sw = $('ins-gen-switch');
+  const m = (S.sc && S.byId) ? model() : null;
+  if (notice) notice.textContent = gnNoticeText(m);
+  if (sw) sw.hidden = gnIsGen(m);
+  const stepsEl = $('ins-gen-steps');
+  if (stepsEl && !stepsEl.dataset.touched) {
+    const vals = GN_STEPS_DEFAULT.slice();
+    if (S.sc && S.sc.workload && Number.isInteger(S.sc.workload.steps) && S.sc.workload.steps >= 1
+        && S.sc.workload.steps <= GN_STEPS_MAX && vals.indexOf(S.sc.workload.steps) < 0) {
+      vals.push(S.sc.workload.steps);
+    }
+    vals.sort((a, b) => a - b);
+    stepsEl.value = vals.join(', ');
+  }
+  const tpEl = $('ins-gen-tp');
+  if (tpEl && !tpEl.dataset.touched) {
+    const vals = GN_TP_DEFAULT.slice();
+    if (S.sc && S.sc.layout && Number.isInteger(S.sc.layout.tp) && S.sc.layout.tp >= 1
+        && S.sc.layout.tp <= GN_TP_MAX && vals.indexOf(S.sc.layout.tp) < 0) {
+      vals.push(S.sc.layout.tp);
+    }
+    vals.sort((a, b) => a - b);
+    tpEl.value = vals.join(', ');
+  }
+  const cfgEl = $('ins-gen-cfg');
+  if (cfgEl && !cfgEl.dataset.touched) {
+    const vals = GN_CFG_DEFAULT.slice();
+    if (S.sc && S.sc.workload && (S.sc.workload.cfg === 1 || S.sc.workload.cfg === 2)
+        && vals.indexOf(S.sc.workload.cfg) < 0) {
+      vals.push(S.sc.workload.cfg);
+    }
+    vals.sort((a, b) => a - b);
+    cfgEl.value = vals.join(', ');
+  }
+  const batEl = $('ins-gen-batches');
+  if (batEl && !batEl.dataset.touched) {
+    const vals = GN_BATCH_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.batch) && S.sc.serving.batch >= 1
+        && S.sc.serving.batch <= GN_SERVING_MAX && vals.indexOf(S.sc.serving.batch) < 0) {
+      vals.push(S.sc.serving.batch);
+    }
+    vals.sort((a, b) => a - b);
+    batEl.value = vals.join(', ');
+  }
+  const resEl = $('ins-gen-res');
+  if (resEl && !resEl.dataset.touched) {
+    const wl = (m && m.workload) || {};
+    const img = !!(wl.image);
+    const vals = img ? GN_RES_IMAGE.map((n) => String(n)) : GN_RES_VIDEO.slice();
+    if (S.sc && S.sc.workload && Number.isInteger(S.sc.workload.width) && Number.isInteger(S.sc.workload.height)
+        && S.sc.workload.width >= 1 && S.sc.workload.height >= 1) {
+      const tag = String(S.sc.workload.width) + 'x' + String(S.sc.workload.height);
+      if (vals.indexOf(tag) < 0 && vals.indexOf(String(S.sc.workload.width)) < 0) vals.push(tag);
+    }
+    resEl.value = vals.join(', ');
+  }
+}
+function gnSwitchDefault() {
+  if (!S.byId || !S.byId[GN_DEFAULT_MODEL]) {
+    $('ins-gen-status').textContent = '错误：目录中没有默认视频 DiT ' + GN_DEFAULT_MODEL;
+    $('ins-gen-status').dataset.done = '1';
+    return;
+  }
+  setModel(GN_DEFAULT_MODEL);
+  syncGenInputs();
+  $('ins-gen-status').textContent = '已切换到 ' + GN_DEFAULT_MODEL + '，可运行扩散 / DiT 生成';
+  $('ins-gen-status').dataset.done = '1';
+}
+function gnPointMarks(pt) {
+  const marks = [];
+  if (!pt) return marks;
+  if (pt.steps != null) marks.push('steps ' + gnIntText(pt.steps));
+  if (pt.cfg != null) marks.push('CFG ' + gnIntText(pt.cfg));
+  if (pt.batch != null) marks.push('batch ' + gnIntText(pt.batch));
+  if (pt.tp != null) marks.push('TP ' + gnIntText(pt.tp));
+  if (pt.frames != null) marks.push('帧 ' + gnIntText(pt.frames));
+  if (pt.width != null && pt.height != null) {
+    marks.push(gnIntText(pt.width) + 'x' + gnIntText(pt.height));
+  }
+  if (pt.image) marks.push('图像');
+  else if (pt.image === false) marks.push('视频');
+  if (pt.mode) marks.push(String(pt.mode));
+  if (pt.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (pt.sla_ok) marks.push('SLA 通过');
+  else if (pt.sla_ok === false) marks.push('SLA 未过');
+  if (pt.total_s != null) marks.push('总延迟 ' + num(pt.total_s) + ' s');
+  if (pt.total_ms != null) marks.push(num(pt.total_ms) + ' ms');
+  if (pt.denoise_s != null) marks.push('去噪 ' + num(pt.denoise_s) + ' s');
+  if (pt.per_step_ms != null) marks.push('每步 ' + num(pt.per_step_ms) + ' ms');
+  if (pt.forward_ms != null) marks.push('前向 ' + num(pt.forward_ms) + ' ms');
+  if (pt.compute_ms != null) marks.push('计算 ' + num(pt.compute_ms) + ' ms');
+  if (pt.memory_ms != null) marks.push('访存 ' + num(pt.memory_ms) + ' ms');
+  if (pt.comm_ms != null) marks.push('通信 ' + num(pt.comm_ms) + ' ms');
+  if (pt.compute_share_pct != null) marks.push('计算份额 ' + gnPct(pt.compute_share_pct));
+  if (pt.memory_share_pct != null) marks.push('访存份额 ' + gnPct(pt.memory_share_pct));
+  if (pt.comm_share_pct != null) marks.push('通信份额 ' + gnPct(pt.comm_share_pct));
+  if (pt.arithmetic_intensity != null) marks.push('算术强度 ' + num(pt.arithmetic_intensity));
+  if (pt.array_util != null) marks.push('阵列利用率 ' + num(pt.array_util));
+  if (pt.hbm_need_gib != null) marks.push('HBM 需求 ' + num(pt.hbm_need_gib) + ' GiB');
+  if (pt.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(pt.hbm_cap_gib) + ' GiB');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + gnPct(pt.hbm_util_pct));
+  if (pt.throughput != null) marks.push('吞吐 ' + num(pt.throughput));
+  if (pt.images_per_s != null) marks.push(num(pt.images_per_s) + ' images/s');
+  if (pt.frames_per_s != null) marks.push(num(pt.frames_per_s) + ' frames/s');
+  if (pt.realtime_x != null) marks.push('实时 ' + num(pt.realtime_x) + 'x');
+  if (pt.latent_tokens != null) marks.push('潜空间 token ' + gnIntText(pt.latent_tokens));
+  if (pt.seq_tokens != null) marks.push('序列 token ' + gnIntText(pt.seq_tokens));
+  if (pt.text_tokens != null) marks.push('文本 token ' + gnIntText(pt.text_tokens));
+  if (pt.latent != null) marks.push('latent ' + String(pt.latent));
+  if (pt.bound) marks.push(String(pt.bound));
+  if (pt.bound_kind) marks.push(gnKind(pt.bound_kind));
+  if (pt.speedup_vs_baseline != null) marks.push('加速 ' + num(pt.speedup_vs_baseline));
+  if (pt.scaling_efficiency_pct != null) marks.push('扩展效率 ' + gnPct(pt.scaling_efficiency_pct));
+  if (pt.error) marks.push(String(pt.error));
+  const warns = gnList(pt.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function gnSweepClass(row, homeKey, homeVal) {
+  const bits = [];
+  if (row.feasible === false || row.oom || row.fits_hbm === false) bits.push('oom');
+  if (row.sla_ok === false) bits.push('sla');
+  if (homeKey && homeVal != null && row[homeKey] === homeVal) bits.push('base');
+  return bits.join(' ') || null;
+}
+function gnSweepMarks(row, homeKey, homeVal) {
+  const marks = gnPointMarks(row);
+  if (homeKey && homeVal != null && row[homeKey] === homeVal) marks.push('场景基线');
+  return marks;
+}
+function gnThru(row) {
+  if (!row) return '—';
+  if (row.image && row.images_per_s != null) return num(row.images_per_s) + ' images/s';
+  if (row.frames_per_s != null) return num(row.frames_per_s) + ' frames/s';
+  if (row.throughput != null) return num(row.throughput);
+  return '—';
+}
+function gnStepsTable(rows, homeSteps) {
+  const list = gnList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['steps', '总延迟', '每步', '加速', '吞吐', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '无去噪步数扫描')))];
+  }
+  const body = list.map((row) => h('tr', { class: gnSweepClass(row, 'steps', homeSteps) },
+    h('td', { class: 'l' }, gnIntText(row.steps)),
+    h('td', {}, num(row.total_s) + ' s'),
+    h('td', {}, num(row.per_step_ms) + ' ms'),
+    h('td', {}, num(row.speedup_vs_baseline)),
+    h('td', {}, gnThru(row)),
+    h('td', {}, gnPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', { class: 'l' }, gnSweepMarks(row, 'steps', homeSteps)
+      .map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['steps', '总延迟', '每步', '加速', '吞吐', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function gnStepsChart(rows, homeSteps, slaN) {
+  const pts = gnList(rows).filter((row) => row && isFinite(row.steps));
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const vals = pts.map((row) => row.total_s).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, vals.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = gnSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(gnSvg('title', {}, '去噪步数扫描：总生成延迟与 HBM 边界'));
+  svg.append(gnSvg('text', { x: P.l, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(gnSvg('text', { x: P.l + 96, y: 16, fill: '#f87171', 'font-size': 11 }, '红 OOM'));
+  svg.append(gnSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(gnSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(gnSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isBase = homeSteps != null && row.steps === homeSteps;
+    const j = isFinite(row.total_s) ? row.total_s : 0;
+    const y = Y(j);
+    const fill = (row.feasible === false || row.fits_hbm === false) ? '#7f1d1d'
+      : (isBase ? '#3d9cf0' : '#67e8f9');
+    const rect = gnSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isBase ? '#93c5fd' : '#1f2b3b',
+      'stroke-width': isBase ? 2 : 1,
+    });
+    const tip = 'steps ' + gnIntText(row.steps)
+      + ' · 总延迟 ' + num(row.total_s) + ' s'
+      + ' · 每步 ' + num(row.per_step_ms) + ' ms'
+      + ' · 加速 ' + num(row.speedup_vs_baseline)
+      + ' · ' + gnThru(row)
+      + ' · HBM ' + gnPct(row.hbm_util_pct)
+      + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')
+      + (isBase ? ' · 场景基线' : '');
+    rect.append(gnSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false || row.fits_hbm === false) {
+      svg.append(gnCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    }
+    svg.append(gnSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isBase ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, gnIntText(row.steps)));
+  });
+  svg.append(gnSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '去噪步数（柱高为总延迟 s'
+    + (slaN == null ? '' : (' · SLA 最多 ' + gnIntText(slaN) + ' 步'))
+    + '）'));
+  return svg;
+}
+function gnScaleTable(rows, homeKey, homeVal, axisLabel) {
+  const list = gnList(rows);
+  const head = [axisLabel, '总延迟', '加速', '扩展效率', '通信份额', '吞吐', 'HBM', '标记'];
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 8 }, '无' + axisLabel + '扫描')))];
+  }
+  const body = list.map((row) => {
+    let axis = '—';
+    if (homeKey === 'tp') axis = 'TP ' + gnIntText(row.tp);
+    else if (homeKey === 'cfg') axis = 'CFG ' + gnIntText(row.cfg);
+    else if (homeKey === 'batch') axis = gnIntText(row.batch);
+    else axis = String(row[homeKey] == null ? '—' : row[homeKey]);
+    return h('tr', { class: gnSweepClass(row, homeKey, homeVal) },
+      h('td', { class: 'l' }, axis),
+      h('td', {}, num(row.total_s) + ' s'),
+      h('td', {}, num(row.speedup_vs_baseline)),
+      h('td', {}, gnPct(row.scaling_efficiency_pct)),
+      h('td', {}, gnPct(row.comm_share_pct)),
+      h('td', {}, gnThru(row)),
+      h('td', {}, gnPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+      h('td', { class: 'l' }, gnSweepMarks(row, homeKey, homeVal)
+        .map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    head.map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function gnResTable(rows, homeW, homeH) {
+  const list = gnList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['分辨率', '潜空间 token', '总延迟', '每步', '吞吐', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '无分辨率扫描')))];
+  }
+  const body = list.map((row) => {
+    const isBase = homeW != null && homeH != null && row.width === homeW && row.height === homeH;
+    const cls = [];
+    if (row.feasible === false || row.oom || row.fits_hbm === false) cls.push('oom');
+    if (row.sla_ok === false) cls.push('sla');
+    if (isBase) cls.push('base');
+    const marks = gnPointMarks(row);
+    if (isBase) marks.push('场景基线');
+    return h('tr', { class: cls.join(' ') || null },
+      h('td', { class: 'l' }, gnIntText(row.width) + 'x' + gnIntText(row.height)),
+      h('td', {}, gnIntText(row.latent_tokens)),
+      h('td', {}, num(row.total_s) + ' s'),
+      h('td', {}, num(row.per_step_ms) + ' ms'),
+      h('td', {}, gnThru(row)),
+      h('td', {}, gnPct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+      h('td', { class: 'l' }, marks.map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['分辨率', '潜空间 token', '总延迟', '每步', '吞吐', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function gnCmpClass(cmp, homeModel) {
+  const bits = [];
+  if (cmp.fits_hbm === false) bits.push('oom');
+  if (homeModel && cmp.model_id === homeModel) bits.push('home');
+  return bits.join(' ') || null;
+}
+function gnCmpMarks(cmp) {
+  const marks = [];
+  if (cmp.image) marks.push('图像');
+  else if (cmp.image === false) marks.push('视频');
+  if (cmp.mode) marks.push(String(cmp.mode));
+  if (cmp.steps != null) marks.push('steps ' + gnIntText(cmp.steps));
+  if (cmp.cfg != null) marks.push('CFG ' + gnIntText(cmp.cfg));
+  if (cmp.frames != null) marks.push('帧 ' + gnIntText(cmp.frames));
+  if (cmp.width != null && cmp.height != null) {
+    marks.push(gnIntText(cmp.width) + 'x' + gnIntText(cmp.height));
+  }
+  if (cmp.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (cmp.bound) marks.push(String(cmp.bound));
+  if (cmp.total_s != null) marks.push('总延迟 ' + num(cmp.total_s) + ' s');
+  if (cmp.per_step_ms != null) marks.push('每步 ' + num(cmp.per_step_ms) + ' ms');
+  if (cmp.throughput != null) marks.push('吞吐 ' + num(cmp.throughput));
+  if (cmp.images_per_s != null) marks.push(num(cmp.images_per_s) + ' images/s');
+  if (cmp.frames_per_s != null) marks.push(num(cmp.frames_per_s) + ' frames/s');
+  if (cmp.realtime_x != null) marks.push('实时 ' + num(cmp.realtime_x) + 'x');
+  if (cmp.latent_tokens != null) marks.push('潜空间 token ' + gnIntText(cmp.latent_tokens));
+  if (cmp.seq_tokens != null) marks.push('序列 token ' + gnIntText(cmp.seq_tokens));
+  const pt = cmp.point || {};
+  if (pt.feasible) marks.push('可行');
+  else if (pt.feasible === false) marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + gnPct(pt.hbm_util_pct));
+  return marks;
+}
+function gnCmpTable(rows, homeModel) {
+  const list = gnList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['模型', '模式', '分辨率', '总延迟', '每步', '吞吐', '潜空间 token', 'HBM', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 9 }, '未启用图像 / 视频 DiT 对比')))];
+  }
+  const body = list.map((cmp) => h('tr', { class: gnCmpClass(cmp, homeModel) },
+    h('td', { class: 'l' }, cmp.model_id || '—'),
+    h('td', {}, cmp.image ? '图像' : (cmp.mode || '视频')),
+    h('td', {}, gnIntText(cmp.width) + 'x' + gnIntText(cmp.height)
+      + ' · ' + gnIntText(cmp.frames) + ' 帧'),
+    h('td', {}, num(cmp.total_s) + ' s'),
+    h('td', {}, num(cmp.per_step_ms) + ' ms'),
+    h('td', {}, gnThru(cmp)),
+    h('td', {}, gnIntText(cmp.latent_tokens)),
+    h('td', {}, cmp.fits_hbm ? 'fits_hbm' : 'OOM'),
+    h('td', { class: 'l' }, gnCmpMarks(cmp).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['模型', '模式', '分辨率', '总延迟', '每步', '吞吐', '潜空间 token', 'HBM', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function gnRecs(rows) {
+  const list = gnList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.wall ? (' · ' + gnWall(rec.wall)) : '')
+      + (rec.steps == null ? '' : (' · steps ' + gnIntText(rec.steps)))
+      + (rec.tp == null ? '' : (' · TP ' + gnIntText(rec.tp))))));
+}
+async function runInsightGen() {
+  const v0 = S.ver;
+  const stepsEl = $('ins-gen-steps');
+  const tpEl = $('ins-gen-tp');
+  const cfgEl = $('ins-gen-cfg');
+  const batEl = $('ins-gen-batches');
+  const resEl = $('ins-gen-res');
+  const slaEl = $('ins-gen-sla');
+  const cmpEl = $('ins-gen-compare');
+  const modelsEl = $('ins-gen-models');
+  const m = model();
+  syncGenInputs();
+  if (!gnIsGen(m)) {
+    $('ins-gen-status').textContent = '错误：' + gnNoticeText(m);
+    $('ins-gen-status').dataset.done = '1';
+    return;
+  }
+  const steps = gnReadInts(stepsEl, 1, GN_STEPS_MAX, 64);
+  const tps = gnReadInts(tpEl, 1, GN_TP_MAX, 64);
+  const cfgs = gnReadInts(cfgEl, 1, 2, 64);
+  const batches = gnReadInts(batEl, 1, GN_SERVING_MAX, 64);
+  const ress = gnReadRes(resEl);
+  const sla = gnReadOptFloat(slaEl, 0, GN_LAT_MAX);
+  const mode = cmpEl ? String(cmpEl.value || '') : '';
+  let compare = null;
+  let models = null;
+  if (mode === 'default') compare = true;
+  if (mode === 'custom') {
+    models = gnReadModels(modelsEl);
+    if (models === undefined || models === null) {
+      $('ins-gen-status').textContent = '错误：自定义对比须填写 1 到 16 个模型 id';
+      $('ins-gen-status').dataset.done = '1';
+      return;
+    }
+  }
+  if (steps === undefined || tps === undefined || cfgs === undefined || batches === undefined
+      || ress === undefined || sla === undefined) {
+    $('ins-gen-status').textContent = '错误：去噪步数、TP、CFG、batch、分辨率和 SLA 须合法';
+    $('ins-gen-status').dataset.done = '1';
+    return;
+  }
+  $('ins-gen-status').textContent = '计算中（扩散 / DiT 图像与视频生成）…';
+  delete $('ins-gen-status').dataset.done;
+  try {
+    const r = await track(req('insight_gen', '/api/insight_gen', body({
+      steps_grid: steps, tp_grid: tps, cfg_grid: cfgs, batches: batches,
+      resolutions: ress, target_latency_s: sla,
+      compare_models: models, compare: compare,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const meta = r.model || {};
+    const lay = r.layout || {};
+    const scale = r.scaling_sweep || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—')
+        + (r.gen ? ' · DiT' : '')
+        + (r.image ? ' · 图像' : ' · 视频')
+        + (r.mode ? (' · ' + String(r.mode)) : ''),
+      (r.chip || '—') + ' · ' + gnIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + gnIntText(lay.tp) + ' PP' + gnIntText(lay.pp) + ' EP' + gnIntText(lay.ep)
+        + ' DP' + gnIntText(lay.dp) + ' SP' + gnIntText(lay.sp),
+      'batch ' + gnIntText(r.batch) + ' · steps ' + gnIntText(r.steps)
+        + (r.num_steps == null ? '' : (' · num_steps ' + gnIntText(r.num_steps)))
+        + ' · CFG ' + gnIntText(r.cfg)
+        + ' · TP ' + gnIntText(r.tp)
+        + (r.dtype ? (' · ' + String(r.dtype)) : ''),
+      gnIntText(r.width) + 'x' + gnIntText(r.height) + ' · ' + gnIntText(r.frames) + ' 帧',
+      (r.target_latency_s == null ? '延迟 SLA 不限' : ('延迟 SLA ' + num(r.target_latency_s) + ' s')),
+      '步数网格 ' + gnJoin(r.steps_grid)
+        + ' · TP 网格 ' + gnJoin(r.tp_grid)
+        + ' · CFG 网格 ' + gnJoin(r.cfg_grid)
+        + ' · batch 网格 ' + gnJoin(r.batches)
+        + ' · 分辨率 ' + gnList(r.resolutions).map((item) => gnResText(item)).join(', '),
+      r.compare_models == null ? '未对比模型' : ('对比 ' + gnJoin(r.compare_models)),
+      '模型 params ' + gnIntText(meta.params)
+        + (meta.params_B == null ? '' : (' · ' + num(meta.params_B) + ' B'))
+        + ' · 层 ' + gnIntText(meta.n_layers)
+        + ' · hidden ' + gnIntText(meta.hidden)
+        + (meta.moe ? ' · MoE' : '')
+        + (meta.act_fmt ? (' · act ' + String(meta.act_fmt)) : '')
+        + (meta.w_fmt ? (' · w ' + String(meta.w_fmt)) : '')
+        + (meta.image ? ' · 图像 DiT' : ' · 视频 DiT')
+        + (meta.mode ? (' · ' + String(meta.mode)) : '')
+        + ' · 发布 steps ' + gnIntText(meta.native_steps)
+        + ' · CFG ' + gnIntText(meta.native_cfg)
+        + ' · ' + gnIntText(meta.native_width) + 'x' + gnIntText(meta.native_height)
+        + ' · ' + gnIntText(meta.native_frames) + ' 帧',
+      '基线总延迟 ' + num(base.total_s) + ' s · 每步 ' + num(base.per_step_ms) + ' ms'
+        + (base.feasible ? ' · 可行' : ' · 不可行')
+        + (base.oom ? ' · OOM' : '')
+        + (base.fits_hbm ? ' · fits_hbm' : ' · HBM 放不下'),
+      '首先碰到 ' + gnWall(sum.first_wall),
+      (r.max_sla_steps == null && sum.max_sla_steps == null)
+        ? '未设 SLA 步数上限'
+        : ('SLA 最多 ' + gnIntText(r.max_sla_steps != null ? r.max_sla_steps : sum.max_sla_steps) + ' 步'),
+      (r.best_tp == null && sum.best_tp == null)
+        ? '最佳 TP —'
+        : ('最佳 TP ' + gnIntText(r.best_tp != null ? r.best_tp : sum.best_tp)),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after workload.steps / cfg / serving.batch / layout.tp / resolution replacement',
+      '评估 ' + gnIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-gen-summary').textContent = bits.join(' · ');
+    put($('ins-gen-recs'), gnRecs(recs));
+    const slaN = r.max_sla_steps != null ? r.max_sla_steps : sum.max_sla_steps;
+    const bestTp = r.best_tp != null ? r.best_tp : sum.best_tp;
+    put($('ins-gen-kpis'),
+      kpi('总生成延迟',
+        num(base.total_s) + ' s',
+        (base.total_ms == null ? '' : (num(base.total_ms) + ' ms · '))
+          + '去噪 ' + num(base.denoise_s) + ' s'
+          + (sum.baseline_total_s == null ? '' : (' · 摘要 ' + num(sum.baseline_total_s) + ' s'))
+          + (r.target_latency_s == null ? '' : (' · SLA ≤ ' + num(r.target_latency_s) + ' s'))
+          + (base.sla_ok === false ? ' · 基线未过 SLA' : ''),
+        base.sla_ok === false ? 'warn' : ''),
+      kpi('每步延迟',
+        num(base.per_step_ms) + ' ms',
+        '前向 ' + num(base.forward_ms) + ' ms'
+          + (sum.baseline_per_step_ms == null ? ''
+            : (' · 摘要 ' + num(sum.baseline_per_step_ms) + ' ms'))
+          + ' · steps ' + gnIntText(base.steps) + ' · CFG ' + gnIntText(base.cfg),
+        ''),
+      kpi('计算 / 访存 / 通信',
+        gnPct(base.compute_share_pct) + ' / ' + gnPct(base.memory_share_pct)
+          + ' / ' + gnPct(base.comm_share_pct),
+        '计算 ' + num(base.compute_ms) + ' ms · 访存 ' + num(base.memory_ms) + ' ms'
+          + ' · 通信 ' + num(base.comm_ms) + ' ms'
+          + (base.arithmetic_intensity == null ? ''
+            : (' · 算术强度 ' + num(base.arithmetic_intensity)))
+          + (base.array_util == null ? '' : (' · 阵列利用率 ' + num(base.array_util)))
+          + (base.bound ? (' · ' + String(base.bound)) : '')
+          + (base.bound_kind ? (' · ' + gnKind(base.bound_kind)) : ''),
+        ''),
+      kpi('HBM',
+        num(base.hbm_need_gib) + ' GiB',
+        (base.hbm_cap_gib == null ? '' : ('容量 ' + num(base.hbm_cap_gib) + ' GiB · '))
+          + '利用率 ' + gnPct(base.hbm_util_pct)
+          + (base.fits_hbm ? ' · fits_hbm' : ' · OOM'),
+        base.fits_hbm === false ? 'warn' : 'good'),
+      kpi('吞吐',
+        gnThru(base),
+        (base.throughput == null ? '' : ('throughput ' + num(base.throughput)))
+          + (base.realtime_x == null ? '' : (' · 实时 ' + num(base.realtime_x) + 'x'))
+          + ' · 潜空间 token ' + gnIntText(base.latent_tokens)
+          + ' · 序列 token ' + gnIntText(base.seq_tokens)
+          + ' · 文本 token ' + gnIntText(base.text_tokens),
+        ''),
+      kpi('主导瓶颈',
+        gnWall(sum.first_wall),
+        (slaN == null ? '未设延迟 SLA' : ('SLA 最多 ' + gnIntText(slaN) + ' 步'))
+          + (bestTp == null ? ' · 最佳 TP —' : (' · 最佳 TP ' + gnIntText(bestTp)))
+          + (base.latent == null ? '' : (' · latent ' + String(base.latent))),
+        sum.first_wall && sum.first_wall !== 'compute' ? 'warn' : ''));
+    const stepRows = r.steps_sweep;
+    const tpRows = r.tp_sweep || scale.tp;
+    const cfgRows = r.cfg_sweep || scale.cfg;
+    const batRows = r.batch_sweep || scale.batch;
+    const resRows = r.resolution_sweep || scale.resolution;
+    put($('ins-gen-chart'), gnStepsChart(stepRows, r.steps, slaN));
+    put($('ins-gen-tbl'), gnStepsTable(stepRows, r.steps));
+    put($('ins-gen-tp-tbl'), gnScaleTable(tpRows, 'tp', r.tp, 'TP'));
+    put($('ins-gen-cfg-tbl'), gnScaleTable(cfgRows, 'cfg', r.cfg, 'CFG'));
+    put($('ins-gen-batch-tbl'), gnScaleTable(batRows, 'batch', r.batch, 'batch'));
+    put($('ins-gen-res-tbl'), gnResTable(resRows, r.width, r.height));
+    put($('ins-gen-cmp'), gnCmpTable(r.model_comparison, r.model_id));
+    $('ins-gen-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (base.total_s == null ? '' : (' · 延迟 ' + num(base.total_s) + ' s'))
+      + (slaN == null ? '' : (' · SLA 最多 ' + gnIntText(slaN) + ' 步'))
+      + (bestTp == null ? '' : (' · 最佳 TP ' + gnIntText(bestTp)))
+      + staleTag(v0);
+    $('ins-gen-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-gen-status').textContent = '错误：' + gnErrText(raw);
+    $('ins-gen-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -9506,6 +10213,7 @@ function paintPanel() {
   syncContextInputs();
   syncMoeInputs();
   syncOmniInputs();
+  syncGenInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -9810,6 +10518,7 @@ async function init() {
   syncContextInputs();
   syncMoeInputs();
   syncOmniInputs();
+  syncGenInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -9888,6 +10597,16 @@ async function init() {
   $('ins-omni-ttft').addEventListener('input', () => { $('ins-omni-ttft').dataset.touched = '1'; });
   $('ins-omni-compare').addEventListener('change', () => { $('ins-omni-compare').dataset.touched = '1'; });
   $('ins-omni-models').addEventListener('input', () => { $('ins-omni-models').dataset.touched = '1'; });
+  $('ins-gen-run').addEventListener('click', runInsightGen);   // 0.574
+  $('ins-gen-switch').addEventListener('click', gnSwitchDefault);
+  $('ins-gen-steps').addEventListener('input', () => { $('ins-gen-steps').dataset.touched = '1'; });
+  $('ins-gen-tp').addEventListener('input', () => { $('ins-gen-tp').dataset.touched = '1'; });
+  $('ins-gen-cfg').addEventListener('input', () => { $('ins-gen-cfg').dataset.touched = '1'; });
+  $('ins-gen-batches').addEventListener('input', () => { $('ins-gen-batches').dataset.touched = '1'; });
+  $('ins-gen-res').addEventListener('input', () => { $('ins-gen-res').dataset.touched = '1'; });
+  $('ins-gen-sla').addEventListener('input', () => { $('ins-gen-sla').dataset.touched = '1'; });
+  $('ins-gen-compare').addEventListener('change', () => { $('ins-gen-compare').dataset.touched = '1'; });
+  $('ins-gen-models').addEventListener('input', () => { $('ins-gen-models').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

@@ -6,6 +6,23 @@
 
 
 
+## [0.574.0] — 2026-12-20
+
+### 扩散 / DiT 图像与视频生成面板
+
+Insight 页新增「扩散 / DiT 图像与视频生成」（Diffusion / DiT Image & Video Generation）。按钮「运行扩散 / DiT 生成」调用 0.573 的 `POST /api/insight_gen`，提交当前场景，以及去噪步数网格 `steps_grid`（默认 4、8、12、20、30、50；未改过该框时加入并跟随场景步数）、TP 网格 `tp_grid`（默认 1、2、4、8；未改过该框时加入并跟随场景 TP）、CFG 网格 `cfg_grid`（默认 1、2）、batch 网格 `batches`（默认 1、2、4、8；未改过该框时加入并跟随场景 batch）、分辨率网格 `resolutions`（图像默认 512、768、1024，视频默认 832x480、1280x720；未改过该框时加入并跟随场景分辨率）、可选生成延迟 SLA `target_latency_s`，以及可选模型对比：选择器「不对比」、默认 `compare=true`（`wan2.1-14b`、`wan2.1-1.3b`、`hunyuanvideo`、`lingbot-video-moe-dmd`、`flux.2-klein-4b`、`qwen-image`），或自定义 `compare_models`。芯片、TP、dtype、batch、steps 与 CFG 沿用当前场景。
+
+- 基线 KPI：总生成延迟、每步延迟、计算 / 访存 / 通信拆分、HBM 占用与 `fits_hbm`、图像 images/s 或视频 frames/s，以及主导瓶颈。
+- `steps_sweep` 表与柱状图：去噪步数、总延迟、每步时间、相对基线加速、吞吐与 HBM 是否放得下。
+- `tp_sweep` / `cfg_sweep` / `batch_sweep` / `resolution_sweep` 表：延迟、加速、扩展效率、通信份额、吞吐与 `fits_hbm`。
+- 启用对比时，`model_comparison` 在同一芯片、TP、batch、steps 与 CFG 上比较目录图像与视频 DiT。
+- 中文摘要 `summary_zh` 与工程建议 `recommendations`。
+- 当前模型不是 `gen`（LLM / VLM / ASR / TTS 等）时，面板给出中文提示和一键切换到默认视频 DiT `wan2.1-14b`；`/api/insight_gen` 的 HTTP 400（非 gen、未知模型、非正扫描等）在本面板显示中文错误，不抛未处理的 JS 异常。
+
+静态构建在 0.573 已把 `/api/insight_gen` 放进慢车道。已有 `insight_omni`、`insight_moe`、`insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.573.0] — 2026-12-20
 
 ### 扩散 / DiT 图像与视频生成洞察

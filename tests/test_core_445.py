@@ -79,7 +79,7 @@ def _sched(model, ph, shard):
 
 
 def test_version_is_445():
-    assert __version__ == "0.573.0"
+    assert __version__ == "0.574.0"
 
 
 def test_llama_carbons_bill_fp32_rmsnorm_and_the_product():
