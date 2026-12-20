@@ -152,7 +152,7 @@ def _walk_bailing_moe(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.576.0"
+    assert __version__ == "0.577.0"
     assert _WIDTH == 294912
     assert _TOPK * _DE == 8192
     assert (_TOPK + 1) * _DE == _INNER
