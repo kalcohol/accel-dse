@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_moe: 'MoE 专家并行与 All-to-All 通信选型', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -589,6 +589,7 @@ function cardsNote() {
   syncSramInputs();
   syncPowerTcoInputs();
   syncContextInputs();
+  syncMoeInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -744,7 +745,8 @@ function invalidate() {
   // 0.557: + the on-chip SRAM / dataflow hierarchy panel (channel insight_sram is the req() cancel key)
   // 0.561: + the power / energy / TCO panel (channel insight_power_tco is the req() cancel key)
   // 0.565: + the long-context / attention-architecture panel (channel insight_context is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.569: + the MoE expert-parallel / All-to-All panel (channel insight_moe is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-moe-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -7591,6 +7593,647 @@ async function runInsightContext() {
   }
 }
 
+/* 0.569: MoE expert parallelism and All-to-All communication (/api/insight_moe, core/moe_insight.py).
+   Text goes through h() / textContent. The insight_moe channel aborts the previous run. */
+const ME_SERVING_MAX = 16777216;
+const ME_CHIP_MAX = 64;
+const ME_BW_MAX = 64;
+const ME_SKEW_MAX = 64;
+const ME_BATCH_DEFAULT = [1, 4, 16, 32, 64, 128, 256];
+const ME_BW_DEFAULT = [0.25, 0.5, 1, 2, 4];
+const ME_SKEW_DEFAULT = [1, 1.25, 1.5, 2, 4];
+function meIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function meList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function meJoin(xs) {
+  const list = meList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function mePct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function mePair(tp, ep) {
+  if (tp == null || ep == null) return '—';
+  return 'TP' + meIntText(tp) + ' EP' + meIntText(ep);
+}
+function meKind(kind) {
+  const key = String(kind || '');
+  if (key === 'comm') return 'comm';
+  if (key === 'compute') return 'compute';
+  if (key === 'memory') return 'memory';
+  return key || '—';
+}
+function meWall(wall) {
+  const key = String(wall || '');
+  if (key === 'all_to_all') return 'All-to-All 通信';
+  if (key === 'tp_comm') return 'TP 集合通信';
+  if (key === 'hbm_bandwidth') return 'HBM 带宽';
+  if (key === 'hbm_capacity') return 'HBM 容量';
+  if (key === 'compute') return '计算';
+  if (key === 'none') return '尚未碰到墙';
+  return key || '—';
+}
+function meSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function meCross(x, y, color) {
+  const d = 4.5;
+  return meSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function meErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('MoE') >= 0 || s.indexOf('moe insight needs a MoE') >= 0) {
+    return 'MoE 专家并行洞察需要 MoE 模型。请切换到带路由专家的模型，不要使用稠密模型。';
+  }
+  if (s.indexOf('autoregressive') >= 0) {
+    return 'MoE 专家并行洞察需要自回归 LLM / VLM。请切换到带 KV cache 的模型。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请增加 EP、降低 batch，或换更大显存。';
+  }
+  if (s.indexOf('n_chips') >= 0 || s.indexOf('max_chips') >= 0) {
+    return '芯片预算须为正整数，且 n_chips 不超过 max_chips（上限 64）。';
+  }
+  if (s.indexOf('tp_ep_grid') >= 0) {
+    return '(tp, ep) 网格须合法：每对 tp × ep 等于芯片预算，且 ep 不超过专家数。';
+  }
+  if (s.indexOf('batches') >= 0 || s.indexOf('batch_sizes') >= 0 || s.indexOf('batch_size') >= 0
+      || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('bw_scales') >= 0) {
+    return '链路带宽倍率须为正有限数。';
+  }
+  if (s.indexOf('skews') >= 0 || s.indexOf('moe_skew') >= 0) {
+    return 'moe_skew 须为不小于 1 的有限数。';
+  }
+  if (s.indexOf('prompt_len') >= 0 || s.indexOf('prompt') >= 0) {
+    return 'prompt 须为正整数。';
+  }
+  if (s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return '输出长度须为正整数。';
+  }
+  return s;
+}
+function meReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function meReadFloats(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!isFinite(n) || !(n >= lo) || n > hi || (lo === 0 && !(n > 0))) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function meReadOptInt(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+  return n;
+}
+function meReadGrid(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 64) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const bits = part.split(':').map((s) => s.trim());
+    if (bits.length !== 2) return undefined;
+    const tp = Number(bits[0]);
+    const ep = Number(bits[1]);
+    if (!Number.isInteger(tp) || !Number.isInteger(ep) || tp < 1 || ep < 1
+        || tp > ME_CHIP_MAX || ep > ME_CHIP_MAX) return undefined;
+    out.push([tp, ep]);
+  }
+  return out;
+}
+function syncMoeInputs() {
+  const el = $('ins-moe-chips');
+  if (el && !el.dataset.touched) {
+    let n = 8;
+    if (S.sc && S.sc.layout) {
+      const scLay = S.sc.layout;
+      const cardsN = (Number(scLay.pp) || 1) * (Number(scLay.tp) || 1) * (Number(scLay.dp) || 1)
+        * (Number(scLay.sp) || 1);
+      if (Number.isInteger(cardsN) && cardsN > 1 && cardsN <= ME_CHIP_MAX) n = cardsN;
+    }
+    el.value = String(n);
+  }
+}
+function mePointMarks(pt) {
+  const marks = [];
+  if (!pt) return marks;
+  marks.push(mePair(pt.tp, pt.ep));
+  if (pt.pp != null) marks.push('PP' + meIntText(pt.pp));
+  if (pt.dp != null) marks.push('DP' + meIntText(pt.dp));
+  if (pt.etp != null) marks.push('ETP' + meIntText(pt.etp));
+  if (pt.n_chips != null) marks.push(meIntText(pt.n_chips) + ' 芯片');
+  if (pt.layout) marks.push(String(pt.layout));
+  if (pt.batch != null) marks.push('batch ' + meIntText(pt.batch));
+  if (pt.prompt_len != null) marks.push('prompt ' + meIntText(pt.prompt_len));
+  if (pt.out_len != null) marks.push('输出 ' + meIntText(pt.out_len));
+  if (pt.link_GBps != null) marks.push('link ' + num(pt.link_GBps) + ' GB/s');
+  if (pt.moe_skew != null) marks.push('moe_skew ' + num(pt.moe_skew));
+  if (pt.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (pt.oom) marks.push('OOM');
+  if (pt.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (pt.ttft_ms != null) marks.push('TTFT ' + num(pt.ttft_ms) + ' ms');
+  if (pt.tpot_ms != null) marks.push('TPOT ' + num(pt.tpot_ms) + ' ms');
+  if (pt.decode_tok_s != null) marks.push(num(pt.decode_tok_s) + ' tok/s');
+  if (pt.tok_s != null) marks.push('tok_s ' + num(pt.tok_s));
+  if (pt.tok_s_per_chip != null) marks.push(num(pt.tok_s_per_chip) + ' tok/s/chip');
+  if (pt.prefill_tok_s != null) marks.push('prefill ' + num(pt.prefill_tok_s) + ' tok/s');
+  if (pt.a2a_ms != null) marks.push('All-to-All ' + num(pt.a2a_ms) + ' ms');
+  if (pt.tp_comm_ms != null) marks.push('TP 通信 ' + num(pt.tp_comm_ms) + ' ms');
+  if (pt.other_comm_ms != null) marks.push('其他通信 ' + num(pt.other_comm_ms) + ' ms');
+  if (pt.comm_ms != null) marks.push('通信合计 ' + num(pt.comm_ms) + ' ms');
+  if (pt.a2a_share_pct != null) marks.push('All-to-All 份额 ' + mePct(pt.a2a_share_pct));
+  if (pt.tp_comm_share_pct != null) marks.push('TP 份额 ' + mePct(pt.tp_comm_share_pct));
+  if (pt.comm_share_pct != null) marks.push('通信份额 ' + mePct(pt.comm_share_pct));
+  if (pt.a2a_bytes != null) marks.push('All-to-All ' + num(pt.a2a_bytes) + ' B');
+  if (pt.tp_comm_bytes != null) marks.push('TP 通信 ' + num(pt.tp_comm_bytes) + ' B');
+  if (pt.prefill_a2a_ms != null) marks.push('P All-to-All ' + num(pt.prefill_a2a_ms) + ' ms');
+  if (pt.prefill_tp_comm_ms != null) marks.push('P TP 通信 ' + num(pt.prefill_tp_comm_ms) + ' ms');
+  if (pt.prefill_comm_ms != null) marks.push('P 通信 ' + num(pt.prefill_comm_ms) + ' ms');
+  if (pt.prefill_a2a_share_pct != null) marks.push('P All-to-All 份额 ' + mePct(pt.prefill_a2a_share_pct));
+  if (pt.prefill_tp_comm_share_pct != null) marks.push('P TP 份额 ' + mePct(pt.prefill_tp_comm_share_pct));
+  if (pt.weight_gib != null) marks.push('权重 ' + num(pt.weight_gib) + ' GiB');
+  if (pt.expert_weight_gib != null) marks.push('专家权重 ' + num(pt.expert_weight_gib) + ' GiB');
+  if (pt.hot_weight_gib != null) marks.push('热权重 ' + num(pt.hot_weight_gib) + ' GiB');
+  if (pt.kv_gib != null) marks.push('KV ' + num(pt.kv_gib) + ' GiB');
+  if (pt.hbm_need_gib != null) marks.push('HBM 需求 ' + num(pt.hbm_need_gib) + ' GiB');
+  if (pt.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(pt.hbm_cap_gib) + ' GiB');
+  if (pt.hbm_util_pct != null) marks.push('HBM ' + mePct(pt.hbm_util_pct));
+  if (pt.weight_hbm_util_pct != null) marks.push('权重 HBM ' + mePct(pt.weight_hbm_util_pct));
+  if (pt.kv_hbm_util_pct != null) marks.push('KV HBM ' + mePct(pt.kv_hbm_util_pct));
+  if (pt.weight_bytes != null) marks.push('权重 ' + num(pt.weight_bytes) + ' B');
+  if (pt.expert_weight_bytes != null) marks.push('专家权重 ' + num(pt.expert_weight_bytes) + ' B');
+  if (pt.kv_bytes != null) marks.push('KV ' + num(pt.kv_bytes) + ' B');
+  if (pt.tokens_per_expert != null) marks.push('每专家 token ' + num(pt.tokens_per_expert));
+  if (pt.local_tokens_per_expert != null) marks.push('本地每专家 ' + num(pt.local_tokens_per_expert));
+  if (pt.pairs_local != null) marks.push('pairs_local ' + num(pt.pairs_local));
+  if (pt.hit_experts != null) marks.push('命中专家 ' + meIntText(pt.hit_experts));
+  if (pt.n_local_experts != null) marks.push('本地专家 ' + meIntText(pt.n_local_experts));
+  if (pt.m_e != null) marks.push('m_e ' + num(pt.m_e));
+  if (pt.arithmetic_intensity != null) marks.push('算术强度 ' + num(pt.arithmetic_intensity));
+  if (pt.decode_bound) marks.push('D ' + String(pt.decode_bound));
+  if (pt.prefill_bound) marks.push('P ' + String(pt.prefill_bound));
+  if (pt.decode_bound_kind) marks.push(meKind(pt.decode_bound_kind));
+  if (pt.prefill_bound_kind) marks.push('P ' + meKind(pt.prefill_bound_kind));
+  if (pt.comm_bound) marks.push('comm');
+  if (pt.compute_bound) marks.push('compute');
+  if (pt.memory_bound) marks.push('memory');
+  if (pt.error) marks.push(String(pt.error));
+  const warns = meList(pt.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function meSweepClass(row, homeTp, homeEp, bestTp, bestEp, ttftTp, ttftEp) {
+  const bits = [];
+  if (row.feasible === false || row.oom || row.fits_hbm === false) bits.push('oom');
+  if (homeTp != null && homeEp != null && row.tp === homeTp && row.ep === homeEp) bits.push('base');
+  if (bestTp != null && bestEp != null && row.tp === bestTp && row.ep === bestEp) bits.push('best');
+  if (ttftTp != null && ttftEp != null && row.tp === ttftTp && row.ep === ttftEp) bits.push('ttft');
+  return bits.join(' ') || null;
+}
+function meSweepMarks(row, homeTp, homeEp, bestTp, bestEp, ttftTp, ttftEp) {
+  const marks = mePointMarks(row);
+  if (homeTp != null && homeEp != null && row.tp === homeTp && row.ep === homeEp) marks.push('场景基线');
+  if (bestTp != null && bestEp != null && row.tp === bestTp && row.ep === bestEp) marks.push('decode 最优');
+  if (ttftTp != null && ttftEp != null && row.tp === ttftTp && row.ep === ttftEp) marks.push('TTFT 最优');
+  if (row.ep === 1) marks.push('纯 TP');
+  return marks;
+}
+function meSweepTable(rows, homeTp, homeEp, bestTp, bestEp, ttftTp, ttftEp) {
+  const body = meList(rows).map((row) => h('tr', { class: meSweepClass(row, homeTp, homeEp, bestTp, bestEp, ttftTp, ttftEp) },
+    h('td', { class: 'l' }, mePair(row.tp, row.ep)),
+    h('td', {}, num(row.ttft_ms) + ' ms'),
+    h('td', {}, num(row.tpot_ms) + ' ms'),
+    h('td', {}, num(row.decode_tok_s) + ' tok/s'),
+    h('td', {}, num(row.tok_s_per_chip)),
+    h('td', {}, num(row.a2a_ms) + ' / ' + num(row.tp_comm_ms) + ' ms'),
+    h('td', {}, mePct(row.a2a_share_pct) + ' / ' + mePct(row.tp_comm_share_pct)),
+    h('td', {}, mePct(row.hbm_util_pct) + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', { class: 'l' }, h('span', { class: 'badge' }, meKind(row.decode_bound_kind))),
+    h('td', { class: 'l' }, meSweepMarks(row, homeTp, homeEp, bestTp, bestEp, ttftTp, ttftEp)
+      .map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['(tp, ep)', 'Prefill TTFT', 'Decode TPOT', 'tok/s', 'tok/s/chip',
+      'All-to-All / TP 通信', '通信份额', 'HBM 利用率', '瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 8 || i === 9 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function meSweepChart(rows, homeTp, homeEp, bestTp, bestEp) {
+  const pts = meList(rows).filter((row) => row && isFinite(row.tp) && isFinite(row.ep));
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const toks = pts.map((row) => row.decode_tok_s).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, toks.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = meSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(meSvg('title', {}, '(tp, ep) 分解扫描：decode tok/s、瓶颈与 HBM 边界'));
+  svg.append(meSvg('text', { x: P.l, y: 16, fill: '#34d399', 'font-size': 11 }, '绿 decode 最优'));
+  svg.append(meSvg('text', { x: P.l + 108, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(meSvg('text', { x: P.l + 196, y: 16, fill: '#f87171', 'font-size': 11 }, '红 OOM'));
+  svg.append(meSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(meSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(meSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isBase = homeTp != null && homeEp != null && row.tp === homeTp && row.ep === homeEp;
+    const isBest = bestTp != null && bestEp != null && row.tp === bestTp && row.ep === bestEp;
+    const j = isFinite(row.decode_tok_s) ? row.decode_tok_s : 0;
+    const y = Y(j);
+    const fill = (row.feasible === false || row.fits_hbm === false) ? '#7f1d1d'
+      : (isBest ? '#34d399' : (isBase ? '#3d9cf0' : '#67e8f9'));
+    const rect = meSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isBase ? '#93c5fd' : '#1f2b3b',
+      'stroke-width': isBase ? 2 : 1,
+    });
+    const tip = mePair(row.tp, row.ep)
+      + ' · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms'
+      + ' · ' + num(row.decode_tok_s) + ' tok/s'
+      + ' · ' + num(row.tok_s_per_chip) + ' tok/s/chip'
+      + ' · All-to-All ' + num(row.a2a_ms) + ' ms'
+      + ' · TP 通信 ' + num(row.tp_comm_ms) + ' ms'
+      + ' · All-to-All 份额 ' + mePct(row.a2a_share_pct)
+      + ' · HBM ' + mePct(row.hbm_util_pct)
+      + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')
+      + ' · ' + meKind(row.decode_bound_kind)
+      + (isBase ? ' · 场景基线' : '')
+      + (isBest ? ' · decode 最优' : '');
+    rect.append(meSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false || row.fits_hbm === false) {
+      svg.append(meCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    }
+    svg.append(meSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isBase ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, mePair(row.tp, row.ep)));
+  });
+  svg.append(meSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '(tp, ep)（柱高为 decode tok/s；悬停看 TTFT、TPOT、All-to-All 与 HBM）'));
+  return svg;
+}
+function meBatchClass(bat, homeBatch) {
+  const bits = [];
+  if (bat.feasible === false || bat.oom || bat.fits_hbm === false) bits.push('oom');
+  if (homeBatch != null && bat.batch === homeBatch) bits.push('base');
+  return bits.join(' ') || null;
+}
+function meBatchMarks(bat, homeBatch) {
+  const marks = mePointMarks(bat);
+  if (homeBatch != null && bat.batch === homeBatch) marks.push('场景基线');
+  return marks;
+}
+function meBatchTable(rows, homeBatch) {
+  const body = meList(rows).map((bat) => h('tr', { class: meBatchClass(bat, homeBatch) },
+    h('td', { class: 'l' }, meIntText(bat.batch)),
+    h('td', {}, num(bat.tokens_per_expert)),
+    h('td', {}, num(bat.local_tokens_per_expert)),
+    h('td', {}, num(bat.arithmetic_intensity)),
+    h('td', {}, num(bat.tpot_ms) + ' ms'),
+    h('td', {}, num(bat.decode_tok_s) + ' tok/s'),
+    h('td', {}, mePct(bat.a2a_share_pct)),
+    h('td', { class: 'l' }, meBatchMarks(bat, homeBatch).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['batch', '每专家 token', '本地每专家', '算术强度', 'TPOT', '吞吐', 'All-to-All 份额', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function meBatchChart(rows, homeBatch) {
+  const pts = meList(rows).filter((bat) => bat && isFinite(bat.batch) && bat.batch > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const toks = pts.map((bat) => bat.tokens_per_expert).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, toks.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = meSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(meSvg('title', {}, 'Batch 扫描：每专家 token、算术强度与 All-to-All 份额'));
+  svg.append(meSvg('text', { x: P.l, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(meSvg('text', { x: P.l + 96, y: 16, fill: '#f87171', 'font-size': 11 }, '红 OOM'));
+  svg.append(meSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(meSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(meSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((bat, i) => {
+    const x = P.l + i * bw;
+    const isBase = homeBatch != null && bat.batch === homeBatch;
+    const j = isFinite(bat.tokens_per_expert) ? bat.tokens_per_expert : 0;
+    const y = Y(j);
+    const fill = (bat.feasible === false || bat.fits_hbm === false) ? '#7f1d1d'
+      : (isBase ? '#3d9cf0' : '#67e8f9');
+    const rect = meSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isBase ? '#93c5fd' : '#1f2b3b',
+      'stroke-width': isBase ? 2 : 1,
+    });
+    const tip = 'batch ' + meIntText(bat.batch)
+      + ' · 每专家 ' + num(bat.tokens_per_expert)
+      + ' · 本地 ' + num(bat.local_tokens_per_expert)
+      + ' · 算术强度 ' + num(bat.arithmetic_intensity)
+      + ' · TPOT ' + num(bat.tpot_ms) + ' ms'
+      + ' · ' + num(bat.decode_tok_s) + ' tok/s'
+      + ' · All-to-All 份额 ' + mePct(bat.a2a_share_pct)
+      + (isBase ? ' · 场景基线' : '');
+    rect.append(meSvg('title', {}, tip));
+    svg.append(rect);
+    svg.append(meSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isBase ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, meIntText(bat.batch)));
+  });
+  svg.append(meSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, 'batch（柱高为每专家 token = B × top_k / n_experts）'));
+  return svg;
+}
+function meBwClass(bw) {
+  const bits = [];
+  if (bw.feasible === false || bw.oom || bw.fits_hbm === false) bits.push('oom');
+  if (bw.scale === 1 || bw.scale === 1.0) bits.push('base');
+  return bits.join(' ') || null;
+}
+function meBwMarks(bw) {
+  const marks = mePointMarks(bw);
+  if (bw.scale != null) marks.push(num(bw.scale) + 'x');
+  if (bw.link_field) marks.push(String(bw.link_field));
+  if (bw.scale === 1 || bw.scale === 1.0) marks.push('场景基线');
+  return marks;
+}
+function meBwTable(rows) {
+  const body = meList(rows).map((bw) => h('tr', { class: meBwClass(bw) },
+    h('td', { class: 'l' }, num(bw.scale) + 'x'),
+    h('td', {}, num(bw.link_GBps) + ' GB/s'),
+    h('td', {}, num(bw.tpot_ms) + ' ms'),
+    h('td', {}, num(bw.decode_tok_s) + ' tok/s'),
+    h('td', {}, num(bw.a2a_ms) + ' ms'),
+    h('td', {}, mePct(bw.a2a_share_pct)),
+    h('td', { class: 'l' }, h('span', { class: 'badge' }, meKind(bw.decode_bound_kind))),
+    h('td', { class: 'l' }, meBwMarks(bw).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['带宽倍率', 'link.GBps', 'TPOT', '吞吐', 'All-to-All', 'All-to-All 份额', '瓶颈', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function meImbClass(imb, homeSkew) {
+  const bits = [];
+  if (imb.feasible === false || imb.oom || imb.fits_hbm === false) bits.push('oom');
+  if (homeSkew != null && imb.skew === homeSkew) bits.push('base');
+  return bits.join(' ') || null;
+}
+function meImbMarks(imb, homeSkew) {
+  const marks = mePointMarks(imb);
+  if (imb.skew != null) marks.push('skew ' + num(imb.skew));
+  if (imb.source) marks.push(String(imb.source));
+  if (homeSkew != null && imb.skew === homeSkew) marks.push('场景基线');
+  return marks;
+}
+function meImbTable(rows, homeSkew) {
+  const body = meList(rows).map((imb) => h('tr', { class: meImbClass(imb, homeSkew) },
+    h('td', { class: 'l' }, num(imb.skew)),
+    h('td', {}, num(imb.local_tokens_per_expert)),
+    h('td', {}, num(imb.tpot_ms) + ' ms'),
+    h('td', {}, num(imb.decode_tok_s) + ' tok/s'),
+    h('td', {}, num(imb.a2a_ms) + ' ms'),
+    h('td', {}, mePct(imb.a2a_share_pct)),
+    h('td', { class: 'l' }, meImbMarks(imb, homeSkew).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['moe_skew', '本地每专家', 'TPOT', '吞吐', 'All-to-All', 'All-to-All 份额', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function meHbmClass(hb, minEp) {
+  const bits = [];
+  if (hb.feasible === false || hb.oom || hb.fits_hbm === false) bits.push('oom');
+  if (hb.fits_hbm) bits.push('fit');
+  if (minEp != null && hb.ep === minEp) bits.push('base');
+  return bits.join(' ') || null;
+}
+function meHbmMarks(hb, minEp) {
+  const marks = mePointMarks(hb);
+  if (minEp != null && hb.ep === minEp) marks.push('最小可放下 EP');
+  return marks;
+}
+function meHbmTable(rows, minEp) {
+  const body = meList(rows).map((hb) => h('tr', { class: meHbmClass(hb, minEp) },
+    h('td', { class: 'l' }, 'EP' + meIntText(hb.ep)),
+    h('td', {}, num(hb.expert_weight_gib) + ' GiB'),
+    h('td', {}, num(hb.weight_gib) + ' GiB'),
+    h('td', {}, mePct(hb.hbm_util_pct) + (hb.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', {}, num(hb.decode_tok_s) + ' tok/s'),
+    h('td', { class: 'l' }, meHbmMarks(hb, minEp).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['EP (TP=1)', '专家权重 / 卡', '权重 / 卡', 'HBM 利用率', '吞吐', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 5 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function meRecs(rows) {
+  const list = meList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.wall ? (' · ' + meWall(rec.wall)) : '')
+      + (rec.tp == null ? '' : (' · TP' + meIntText(rec.tp)))
+      + (rec.ep == null ? '' : (' · EP' + meIntText(rec.ep)))
+      + (rec.speedup == null ? '' : (' · ' + num(rec.speedup) + 'x')))));
+}
+async function runInsightMoe() {
+  const v0 = S.ver;
+  const chipsEl = $('ins-moe-chips');
+  const maxEl = $('ins-moe-max');
+  const gridEl = $('ins-moe-grid');
+  const batchesEl = $('ins-moe-batches');
+  const bwEl = $('ins-moe-bw');
+  const skewsEl = $('ins-moe-skews');
+  const nChips = meReadOptInt(chipsEl, 1, ME_CHIP_MAX);
+  const maxChips = meReadOptInt(maxEl, 1, ME_CHIP_MAX);
+  const grid = meReadGrid(gridEl);
+  const batches = meReadInts(batchesEl, 1, ME_SERVING_MAX, 64);
+  const scales = meReadFloats(bwEl, 0, ME_BW_MAX, 64);
+  const skews = meReadFloats(skewsEl, 1, ME_SKEW_MAX, 64);
+  if (nChips === undefined || maxChips === undefined || grid === undefined
+      || batches === undefined || scales === undefined || skews === undefined) {
+    $('ins-moe-status').textContent = '错误：芯片预算、(tp, ep) 网格和扫描列表须合法';
+    $('ins-moe-status').dataset.done = '1';
+    return;
+  }
+  $('ins-moe-status').textContent = '计算中（MoE 专家并行与 All-to-All 通信选型）…';
+  delete $('ins-moe-status').dataset.done;
+  try {
+    const r = await track(req('insight_moe', '/api/insight_moe', body({
+      n_chips: nChips, max_chips: maxChips, tp_ep_grid: grid,
+      batches: batches, bw_scales: scales, skews: skews,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const lay = r.layout || {};
+    const xo = r.ep_vs_tp_crossover || sum.ep_vs_tp_crossover || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const optThr = r.optimal_tp_ep_throughput || {};
+    const optTtft = r.optimal_tp_ep_ttft || {};
+    const bestThr = r.best_throughput || {};
+    const bestTtft = r.best_ttft || {};
+    const bestTpot = r.best_tpot || {};
+    const pure = r.pure_tp || {};
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密'),
+      (r.chip || '—') + ' · ' + meIntText(r.n_chips) + ' 芯片 · 上限 ' + meIntText(r.max_chips)
+        + ' · 映射 ' + (r.mapping || '—'),
+      '专家 ' + meIntText(r.n_experts) + ' · top_k ' + meIntText(r.top_k)
+        + ' · 层数 ' + meIntText(r.n_layers),
+      '布局 TP' + meIntText(lay.tp) + ' PP' + meIntText(lay.pp) + ' EP' + meIntText(lay.ep)
+        + ' DP' + meIntText(lay.dp) + (lay.etp == null ? '' : (' ETP' + meIntText(lay.etp))),
+      'batch ' + meIntText(r.batch) + ' · ctx ' + meIntText(r.ctx)
+        + ' · prompt ' + meIntText(r.prompt)
+        + (r.prompt_len == null ? '' : (' · prompt_len ' + meIntText(r.prompt_len)))
+        + ' · 输出 ' + meIntText(r.output_len != null ? r.output_len : r.out_len)
+        + (r.gen_len == null ? '' : (' · gen_len ' + meIntText(r.gen_len))),
+      'link ' + num(r.link_GBps) + ' GB/s'
+        + (r.link_field ? (' · ' + String(r.link_field)) : ''),
+      '(tp, ep) 网格 ' + meList(r.tp_ep_grid).map((pair) => mePair(pair.tp, pair.ep)).join(', '),
+      'batch 网格 ' + meJoin(r.batches)
+        + ' · 带宽倍率 ' + meJoin(r.bw_scales)
+        + ' · moe_skew ' + meJoin(r.skews),
+      '基线 ' + mePair(base.tp, base.ep)
+        + (base.feasible ? ' · 可行' : ' · 不可行')
+        + (base.oom ? ' · OOM' : '')
+        + (base.fits_hbm ? ' · fits_hbm' : ' · HBM 放不下')
+        + (base.decode_bound_kind ? (' · ' + meKind(base.decode_bound_kind)) : ''),
+      '首先碰到 ' + meWall(sum.first_wall)
+        + (sum.best_throughput && sum.best_throughput.tp != null
+          ? (' · 摘要 decode ' + mePair(sum.best_throughput.tp, sum.best_throughput.ep)) : '')
+        + (sum.best_ttft && sum.best_ttft.tp != null
+          ? (' · 摘要 TTFT ' + mePair(sum.best_ttft.tp, sum.best_ttft.ep)) : ''),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after layout / serving.batch / link.GBps / serving.moe_skew replacement',
+      '评估 ' + meIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-moe-summary').textContent = bits.join(' · ');
+    put($('ins-moe-recs'), meRecs(recs));
+    const thrTp = optThr.tp != null ? optThr.tp : (bestThr.tp != null ? bestThr.tp : null);
+    const thrEp = optThr.ep != null ? optThr.ep : (bestThr.ep != null ? bestThr.ep : null);
+    const ttftTp = optTtft.tp != null ? optTtft.tp : (bestTtft.tp != null ? bestTtft.tp : null);
+    const ttftEp = optTtft.ep != null ? optTtft.ep : (bestTtft.ep != null ? bestTtft.ep : null);
+    const speed = xo.speedup_vs_pure_tp;
+    const minEp = r.min_hbm_fitting_ep != null ? r.min_hbm_fitting_ep : sum.min_hbm_fitting_ep;
+    put($('ins-moe-kpis'),
+      kpi('Decode 最优 (tp, ep)',
+        mePair(thrTp, thrEp),
+        (bestThr.decode_tok_s == null ? '' : (num(bestThr.decode_tok_s) + ' tok/s'))
+          + (bestThr.tpot_ms == null ? '' : (' · TPOT ' + num(bestThr.tpot_ms) + ' ms'))
+          + (bestThr.decode_bound_kind ? (' · ' + meKind(bestThr.decode_bound_kind)) : '')
+          + (bestTpot.tp == null ? '' : (' · TPOT 最优 ' + mePair(bestTpot.tp, bestTpot.ep))),
+        thrTp == null ? 'warn' : 'good'),
+      kpi('TTFT 最优 (tp, ep)',
+        mePair(ttftTp, ttftEp),
+        (bestTtft.ttft_ms == null ? '' : ('TTFT ' + num(bestTtft.ttft_ms) + ' ms'))
+          + (bestTtft.decode_tok_s == null ? '' : (' · ' + num(bestTtft.decode_tok_s) + ' tok/s'))
+          + (bestTtft.prefill_bound_kind ? (' · P ' + meKind(bestTtft.prefill_bound_kind)) : ''),
+        ttftTp == null ? 'warn' : ''),
+      kpi('相对纯 TP 加速',
+        speed == null ? '—' : (num(speed) + 'x'),
+        (pure.ep == null ? '无纯 TP 对照' : ('纯 TP ' + mePair(pure.tp, pure.ep)))
+          + (xo.pure_tp_tok_s == null ? '' : (' · ' + num(xo.pure_tp_tok_s) + ' tok/s'))
+          + (xo.best_ep_tok_s == null ? '' : (' · 最优 EP ' + num(xo.best_ep_tok_s) + ' tok/s'))
+          + (xo.tp == null ? '' : (' · 交叉 ' + mePair(xo.tp, xo.ep)))
+          + (xo.pure_tp_tpot_ms == null ? '' : (' · 纯 TP TPOT ' + num(xo.pure_tp_tpot_ms) + ' ms'))
+          + (xo.best_ep_tpot_ms == null ? '' : (' · 最优 EP TPOT ' + num(xo.best_ep_tpot_ms) + ' ms')),
+        speed != null && speed > 1 ? 'good' : ''),
+      kpi('最小可放下 EP',
+        minEp == null ? '上限内放不下' : ('EP' + meIntText(minEp)),
+        (base.fits_hbm ? '基线 fits_hbm' : '基线 OOM')
+          + (base.hbm_util_pct == null ? '' : (' · HBM ' + mePct(base.hbm_util_pct)))
+          + (base.expert_weight_gib == null ? '' : (' · 专家权重 ' + num(base.expert_weight_gib) + ' GiB/卡'))
+          + (base.hbm_need_gib == null ? '' : (' · 需求 ' + num(base.hbm_need_gib) + ' GiB'))
+          + (base.hbm_cap_gib == null ? '' : (' / ' + num(base.hbm_cap_gib) + ' GiB')),
+        minEp == null || base.fits_hbm === false ? 'warn' : 'good'));
+    put($('ins-moe-chart'), meSweepChart(r.ep_tp_sweep, lay.tp, lay.ep, thrTp, thrEp));
+    put($('ins-moe-tbl'), meSweepTable(r.ep_tp_sweep, lay.tp, lay.ep, thrTp, thrEp, ttftTp, ttftEp));
+    put($('ins-moe-batch-chart'), meBatchChart(r.batch_sweep, r.batch));
+    put($('ins-moe-batch-tbl'), meBatchTable(r.batch_sweep, r.batch));
+    put($('ins-moe-bw-tbl'), meBwTable(r.bw_sensitivity));
+    const homeSkew = base.moe_skew;
+    put($('ins-moe-imb-tbl'), meImbTable(r.imbalance_sensitivity, homeSkew));
+    put($('ins-moe-hbm-tbl'), meHbmTable(r.ep_hbm_sweep, minEp));
+    $('ins-moe-status').textContent = '完成 · ' + (r.model_id || '—')
+      + (thrTp == null ? '' : (' · decode ' + mePair(thrTp, thrEp)))
+      + (ttftTp == null ? '' : (' · TTFT ' + mePair(ttftTp, ttftEp)))
+      + (speed == null ? '' : (' · ' + num(speed) + 'x vs 纯 TP'))
+      + (minEp == null ? '' : (' · 最小 EP ' + meIntText(minEp)))
+      + staleTag(v0);
+    $('ins-moe-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-moe-status').textContent = '错误：' + meErrText(raw);
+    $('ins-moe-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -8152,6 +8795,7 @@ function paintPanel() {
   syncSramInputs();
   syncPowerTcoInputs();
   syncContextInputs();
+  syncMoeInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -8454,6 +9098,7 @@ async function init() {
   syncSramInputs();
   syncPowerTcoInputs();
   syncContextInputs();
+  syncMoeInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -8516,6 +9161,13 @@ async function init() {
   $('ins-ctx-ttft').addEventListener('input', () => { $('ins-ctx-ttft').dataset.touched = '1'; });
   $('ins-ctx-compare').addEventListener('change', () => { $('ins-ctx-compare').dataset.touched = '1'; });
   $('ins-ctx-models').addEventListener('input', () => { $('ins-ctx-models').dataset.touched = '1'; });
+  $('ins-moe-run').addEventListener('click', runInsightMoe);   // 0.569
+  $('ins-moe-chips').addEventListener('input', () => { $('ins-moe-chips').dataset.touched = '1'; });
+  $('ins-moe-max').addEventListener('input', () => { $('ins-moe-max').dataset.touched = '1'; });
+  $('ins-moe-grid').addEventListener('input', () => { $('ins-moe-grid').dataset.touched = '1'; });
+  $('ins-moe-batches').addEventListener('input', () => { $('ins-moe-batches').dataset.touched = '1'; });
+  $('ins-moe-bw').addEventListener('input', () => { $('ins-moe-bw').dataset.touched = '1'; });
+  $('ins-moe-skews').addEventListener('input', () => { $('ins-moe-skews').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();
