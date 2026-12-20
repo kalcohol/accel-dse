@@ -478,3 +478,21 @@ details.sec.sub > summary:hover h4 { color: var(--accent); }
 #ins-ctx-chart svg rect { cursor: pointer; }
 #ins-ctx-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
 
+/* 0.569: MoE expert parallelism and All-to-All communication */
+#ins-moe-kpis { margin: 8px 0; }
+#ins-moe-kpis .badge { margin-right: 4px; }
+#ins-moe-recs { margin: 8px 0; }
+#ins-moe-recs ul { margin: 4px 0 0 1.2em; padding: 0; }
+#ins-moe-tbl tr.best td { background: rgba(52, 211, 153, .12); }
+#ins-moe-tbl tr.ttft td { background: rgba(245, 158, 11, .14); }
+#ins-moe-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-moe-tbl tr.oom td { color: var(--danger); }
+#ins-moe-tbl td .badge, #ins-moe-batch-tbl td .badge, #ins-moe-bw-tbl td .badge,
+#ins-moe-imb-tbl td .badge, #ins-moe-hbm-tbl td .badge { margin: 0 4px 2px 0; }
+#ins-moe-batch-tbl tr.base td, #ins-moe-bw-tbl tr.base td, #ins-moe-imb-tbl tr.base td { background: rgba(61, 156, 240, .10); }
+#ins-moe-batch-tbl tr.oom td, #ins-moe-bw-tbl tr.oom td, #ins-moe-imb-tbl tr.oom td,
+#ins-moe-hbm-tbl tr.oom td { color: var(--danger); }
+#ins-moe-hbm-tbl tr.fit td { background: rgba(52, 211, 153, .12); }
+#ins-moe-chart svg rect, #ins-moe-batch-chart svg rect { cursor: pointer; }
+#ins-moe-chart svg rect:hover, #ins-moe-batch-chart svg rect:hover { stroke: #e7eef6; stroke-width: 2; }
+

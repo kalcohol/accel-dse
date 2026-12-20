@@ -6,6 +6,22 @@
 
 
 
+## [0.569.0] — 2026-12-20
+
+### MoE 专家并行与 All-to-All 通信选型面板
+
+Insight 页新增「MoE 专家并行与 All-to-All 通信选型」（MoE Expert Parallelism & All-to-All Communication）。按钮「运行 MoE / All-to-All 选型」调用 0.567 的 `POST /api/insight_moe`，提交当前场景，以及芯片预算 `n_chips`（默认 8；未改过该框时跟随场景卡数）、可选上限 `max_chips`、可选 `(tp, ep)` 网格 `tp_ep_grid`（`tp:ep` 逗号分隔；留空则按芯片预算自动分解）、batch 扫描 `batches`（默认 1、4、16、32、64、128、256；并加入场景 batch）、链路带宽倍率 `bw_scales`（默认 0.25、0.5、1、2、4）和 `moe_skew` 扫描 `skews`（默认 1、1.25、1.5、2、4）。
+
+- 摘要条：decode 最优 `(tp, ep)`、TTFT 最优 `(tp, ep)`、相对纯 TP（`ep=1`）的加速比、`min_hbm_fitting_ep`，以及 `summary_zh` 与 `recommendations` 工程建议。
+- `(tp, ep)` 分解扫描：`ep_tp_sweep` 给出 prefill TTFT、decode TPOT、tok/s 与 tok/s/chip、All-to-All 与 TP 通信时间及份额、HBM 利用率与 `fits_hbm`，并以 `comm` / `compute` / `memory` 标记瓶颈。
+- Batch 扫描：`batch_sweep` 给出每专家 token（`B * top_k / n_experts`）、本地每专家 token、算术强度、TPOT、吞吐和 All-to-All 份额。
+- 敏感度：`bw_sensitivity` 扫链路带宽倍率 0.25x–4.0x，`imbalance_sensitivity` 扫 `moe_skew`，`ep_hbm_sweep` 给出 TP=1 时每卡专家权重随 EP 下降。
+- 稠密模型、非法芯片预算、非正 batch / 带宽 / skew、非法 `(tp, ep)` 网格等 HTTP 400 在本面板给出中文错误，不影响其他面板。
+
+静态构建在 0.567 已把 `/api/insight_moe` 放进慢车道。已有 `insight_context`、`insight_power_tco`、`insight_sram`、`insight_pd`、`insight_spec`、`insight_quant`、`insight_sla`、`insight_parallel`、`insight_kv`、`insight_vec`、eval 和其他 insight 面板及这些接口的响应不变。
+
+目录仍是 388 行。前 60 行不动。`UNBOUND_PRODUCT_RULES` 仍是 40，`UNBOUND_MULTI_PRODUCT_RULES` 仍是 42。四个指纹不动：stage `f54f33dfa13cdd41`，pipe `e690d8b4df648f44`，去掉 DeepSeek-V4 的 stage `5c058c9ed0f8f61e`、pipe `8b2b2628ae241327`。
+
 ## [0.568.0] — 2026-12-20
 
 ### Step-5 / MiMo-V2.6 / Jais-3-32B / GLM-5.1 / Kimi-K3.1 审计：没有新的 Phase C 入账行

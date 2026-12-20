@@ -881,6 +881,32 @@
     <div class="scroll"><table class="tbl tight" id="ins-ctx-tbl"></table></div>
     <p class="small muted">跨架构对比</p>
     <div class="scroll"><table class="tbl tight" id="ins-ctx-cmp"></table></div>
+    <h4 title="0.569: MoE Expert Parallelism &amp; All-to-All Communication. Current-scenario (tp, ep) factorization, batch / link-bandwidth / moe_skew sensitivity and per-chip expert-weight reduction. Every TTFT, TPOT, tok/s, All-to-All time, TP comm time, HBM byte count and fits_hbm flag is a real evaluate() after replacing layout, serving.batch, link.GBps or serving.moe_skew.">MoE 专家并行与 All-to-All 通信选型</h4>
+    <div class="row">
+      <label title="总芯片预算。留空则用场景卡数（大于 1）或 8。须为正整数，且不超过 64。">芯片预算<input type="number" id="ins-moe-chips" min="1" max="64" step="1" value="8" style="width:5em"></label>
+      <label title="可选芯片上限。留空则用 16。须为正整数，且不超过 64；n_chips 不得超过该上限。">芯片上限<input type="number" id="ins-moe-max" min="1" max="64" step="1" value="" placeholder="16" style="width:5em"></label>
+      <label title="可选 (tp, ep) 网格，格式 tp:ep，逗号分隔。留空则按芯片预算自动分解。每对须满足 tp × ep = 芯片预算，且 ep 不超过专家数。">TP:EP 网格<input type="text" id="ins-moe-grid" value="" placeholder="空 = 自动分解" style="width:16em"></label>
+      <label title="batch 扫描网格，逗号分隔。留空则用 1、4、16、32、64、128、256，并加入场景 batch。须为正整数。">batch 网格<input type="text" id="ins-moe-batches" value="1, 4, 16, 32, 64, 128, 256" style="width:16em"></label>
+      <label title="链路带宽倍率，逗号分隔，相对当前芯片 link.GBps。留空则用 0.25、0.5、1、2、4。须为正有限数，且不超过 64。">链路带宽倍率<input type="text" id="ins-moe-bw" value="0.25, 0.5, 1, 2, 4" style="width:14em"></label>
+      <label title="moe_skew 扫描，逗号分隔。留空则用 1、1.25、1.5、2、4，并加入场景 moe_skew。须为不小于 1 的有限数。">moe_skew<input type="text" id="ins-moe-skews" value="1, 1.25, 1.5, 2, 4" style="width:12em"></label>
+      <button class="btn" id="ins-moe-run">运行 MoE / All-to-All 选型</button>
+      <span class="small muted" id="ins-moe-status"></span>
+    </div>
+    <div class="kpis" id="ins-moe-kpis"></div>
+    <div class="note small" id="ins-moe-summary"></div>
+    <div class="note small" id="ins-moe-recs"></div>
+    <p class="small muted">(tp, ep) 分解扫描</p>
+    <div class="chart" id="ins-moe-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-moe-tbl"></table></div>
+    <p class="small muted">Batch 与每专家 token</p>
+    <div class="chart" id="ins-moe-batch-chart"></div>
+    <div class="scroll"><table class="tbl tight" id="ins-moe-batch-tbl"></table></div>
+    <p class="small muted">链路带宽敏感度</p>
+    <div class="scroll"><table class="tbl tight" id="ins-moe-bw-tbl"></table></div>
+    <p class="small muted">moe_skew 负载不均衡</p>
+    <div class="scroll"><table class="tbl tight" id="ins-moe-imb-tbl"></table></div>
+    <p class="small muted">EP 与每卡专家权重</p>
+    <div class="scroll"><table class="tbl tight" id="ins-moe-hbm-tbl"></table></div>
   </section>
 
   <section class="tab" id="tab-models" hidden>
