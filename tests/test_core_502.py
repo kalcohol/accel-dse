@@ -72,7 +72,7 @@ def _fpx(top):
 
 
 def test_version_and_catalog_stay():
-    assert __version__ == "0.564.0"
+    assert __version__ == "0.565.0"
     ids = [e["id"] for e in entries()]
     assert len(ids) == 388
     assert ids[:60][-2:] == ["wan2.1-14b", "wan2.1-1.3b"]

@@ -143,7 +143,7 @@ function cancel(chan) {
    (Pyodide) build also reports its first-load phases here (download / init / package). */
 const STAGE = { eval: 'eval 评估', sensitivity: 'sensitivity 敏感度', fit: 'fit 容量修正搜索', memory: 'memory 内存',
   compare: 'compare 映射对比', layouts: 'layouts 布局搜索', stability: 'stability 排名稳定性', sweep: 'sweep 扫描',
-  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
+  pareto: 'pareto', insight: 'insight 设计洞察', insight_path: 'path 升级路径', insight_sizing: 'sizing 缩减余量', insight_slc: 'SLC 能耗最优', insight_speech: '语音瓶颈', insight_speech_streams: '语音实时路数 vs SLC', insight_dispatch: 'LLM 派发敏感度', insight_noc: 'NoC 能耗', insight_vec: '向量 / SFU 选型', insight_kv: 'KV-Cache 与上下文', insight_parallel: '多芯片并行', insight_sla: '服务 SLA 良吞吐', insight_quant: '量化精度与低比特算力', insight_spec: '投机解码与 MTP', insight_pd: 'Prefill-Decode 分离', insight_sram: '片上 SRAM 与访存层次', insight_power_tco: '功耗、能效与 TCO', insight_context: '长上下文与注意力架构缩放', insight_dse: '能耗设计搜索', report: 'report 设计结论报告', report_cmp: 'compare 设计对比',
   health: 'catalog 载入目录', catalog: 'catalog 载入目录', models: 'catalog 载入目录' };
 const CHAN_STAGE = new Set(['report_cmp']);     // 0.322: stage keyed by channel, not endpoint
 const LOAD_ZH = { download: '下载 Python 运行时', init: '初始化 Pyodide', package: '载入 accel_dse 包', ready: '就绪', error: '静态版加载失败' };
@@ -588,6 +588,7 @@ function cardsNote() {
   syncPdInputs();
   syncSramInputs();
   syncPowerTcoInputs();
+  syncContextInputs();
 }
 
 /* ------------------------------------------------------------------ chip */
@@ -742,7 +743,8 @@ function invalidate() {
   // 0.553: + the prefill-decode disaggregation panel (channel insight_pd is the req() cancel key)
   // 0.557: + the on-chip SRAM / dataflow hierarchy panel (channel insight_sram is the req() cancel key)
   // 0.561: + the power / energy / TCO panel (channel insight_power_tco is the req() cancel key)
-  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
+  // 0.565: + the long-context / attention-architecture panel (channel insight_context is the req() cancel key)
+  for (const id of ['ins-sp-status', 'ins-sps-status', 'ins-dp-status', 'ins-vec-status', 'ins-kv-status', 'ins-par-status', 'ins-sla-status', 'ins-quant-status', 'ins-spec-status', 'ins-pd-status', 'ins-sram-status', 'ins-pt-status', 'ins-ctx-status', 'ins-status', 'ins-slc-status', 'ins-size-status',
     'ins-path-status', 'ins-noc-status', 'ins-dse-status', 'ins-dse-report-status', 'ins-dse-compare-status']) {
     const el = $(id);
     if (el && el.dataset.done && !el.textContent.includes(STALE)) el.textContent += ` · ${STALE}`;
@@ -7102,6 +7104,493 @@ async function runInsightPowerTco() {
   }
 }
 
+/* 0.565: Long-context and attention architecture scaling (/api/insight_context, core/context_insight.py).
+   Text goes through h() / textContent. The insight_context channel aborts the previous run. */
+const CX_SERVING_MAX = 16777216;
+const CX_SLA_MAX = 1e9;
+const CX_LEN_DEFAULT = [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
+const CX_MARKS = ['32768', '131072', '262144'];
+function cxIntText(n) {
+  if (n === null || n === undefined || !isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
+}
+function cxList(rows) {
+  return Array.isArray(rows) ? rows : [];
+}
+function cxJoin(xs) {
+  const list = cxList(xs);
+  if (!list.length) return '—';
+  return list.map((x) => String(x)).join(', ');
+}
+function cxPct(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  return num(v) + '%';
+}
+function cxArch(arch) {
+  const key = String(arch || '');
+  if (key === 'gqa') return 'GQA';
+  if (key === 'mla') return 'MLA';
+  if (key === 'hybrid') return '混合注意力';
+  if (key === 'linear') return '线性注意力';
+  if (key === 'other') return '其他';
+  return key || '—';
+}
+function cxWall(wall) {
+  const key = String(wall || '');
+  if (key === 'quadratic_attention') return '二次注意力';
+  if (key === 'kv_bandwidth') return 'KV 带宽';
+  if (key === 'hbm_capacity') return 'HBM 容量';
+  if (key === 'none') return '尚未碰到墙';
+  return key || '—';
+}
+function cxLever(lever) {
+  const key = String(lever || '');
+  if (key === 'larger_hbm') return '更大 HBM';
+  if (key === 'kv_quant_or_larger_hbm') return 'KV 量化或更大 HBM';
+  if (key === 'kv_quant') return 'KV 量化';
+  if (key === 'kv_quant_fp8_int4') return 'KV 量化 FP8/INT4';
+  if (key === 'context_parallel') return 'context parallel';
+  if (key === 'mla_or_linear_or_cp') return 'MLA / 线性注意力或 CP';
+  if (key === 'hold') return '维持现状';
+  return key || '—';
+}
+function cxSvg(tag, attrs, txt) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (txt !== undefined) node.textContent = txt;
+  return node;
+}
+function cxCross(x, y, color) {
+  const d = 4.5;
+  return cxSvg('path', {
+    d: 'M' + (x - d) + ' ' + (y - d) + ' L' + (x + d) + ' ' + (y + d)
+      + ' M' + (x + d) + ' ' + (y - d) + ' L' + (x - d) + ' ' + (y + d),
+    fill: 'none', stroke: color, 'stroke-width': 1.6,
+  });
+}
+function cxErrText(msg) {
+  const s = String(msg || '');
+  if (s.indexOf('autoregressive') >= 0) {
+    return '长上下文洞察需要自回归 LLM / VLM。请切换到带 KV cache 或循环状态的模型。';
+  }
+  if (s.indexOf('KV cache') >= 0 || s.indexOf('recurrent') >= 0) {
+    return '长上下文洞察需要 KV cache 或循环状态。请切换模型。';
+  }
+  if (s.indexOf('OOM') >= 0 || s.indexOf('oom') >= 0 || s.indexOf('does not fit') >= 0
+      || s.indexOf('out of memory') >= 0) {
+    return '当前场景放不下模型（OOM）。请增加卡数、降低 batch / 上下文，或换更大显存。';
+  }
+  if (s.indexOf('prompt_lens') >= 0 || s.indexOf('ctx_points') >= 0 || s.indexOf('context_lens') >= 0
+      || s.indexOf('prompt_len') >= 0) {
+    return '上下文长度须为正整数。';
+  }
+  if (s.indexOf('batch_size') >= 0 || s.indexOf('batch') >= 0) {
+    return 'batch 须为正整数。';
+  }
+  if (s.indexOf('gen_len') >= 0 || s.indexOf('output_len') >= 0) {
+    return '输出长度须为正整数。';
+  }
+  if (s.indexOf('max_tpot_ms') >= 0 || s.indexOf('max_ttft_ms') >= 0) {
+    return 'TPOT / TTFT SLA 须为正有限数。';
+  }
+  if (s.indexOf('compare_models') >= 0 || s.indexOf('compare') >= 0) {
+    return '对比模型须为 1 到 16 个已知自回归模型 id。';
+  }
+  return s;
+}
+function cxReadInts(el, lo, hi, nmax) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > nmax) return undefined;
+  const out = [];
+  for (const part of parts) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < lo || n > hi) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+function cxReadOptFloat(el, lo, hi) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n) || !(n > lo) || n > hi) return undefined;
+  return n;
+}
+function cxReadModels(el) {
+  if (!el) return null;
+  const raw = String(el.value == null ? '' : el.value).trim();
+  if (raw === '') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 16) return undefined;
+  for (const part of parts) {
+    if (!part) return undefined;
+  }
+  return parts;
+}
+function syncContextInputs() {
+  const el = $('ins-ctx-lens');
+  if (el && !el.dataset.touched) {
+    const vals = CX_LEN_DEFAULT.slice();
+    if (S.sc && S.sc.serving && Number.isInteger(S.sc.serving.prompt) && S.sc.serving.prompt >= 1
+        && S.sc.serving.prompt <= CX_SERVING_MAX && vals.indexOf(S.sc.serving.prompt) < 0) {
+      vals.push(S.sc.serving.prompt);
+    }
+    vals.sort((a, b) => a - b);
+    el.value = vals.join(', ');
+  }
+}
+function cxSweepClass(row, homePrompt) {
+  const bits = [];
+  if (row.feasible === false || row.oom || row.fits_hbm === false) bits.push('oom');
+  if (row.sla_ok === false) bits.push('sla');
+  if (homePrompt != null && row.prompt_len === homePrompt) bits.push('base');
+  if (row.attn_dominant) bits.push('attn');
+  if (row.kv_dominant) bits.push('kv');
+  return bits.join(' ') || null;
+}
+function cxSweepMarks(row, homePrompt) {
+  const marks = [];
+  if (row.feasible) marks.push('可行');
+  else marks.push('不可行');
+  if (row.oom) marks.push('OOM');
+  if (row.fits_hbm) marks.push('fits_hbm');
+  else marks.push('HBM 放不下');
+  if (row.sla_ok) marks.push('SLA 通过');
+  else marks.push('SLA 未过');
+  if (homePrompt != null && row.prompt_len === homePrompt) marks.push('场景基线');
+  if (row.attn_dominant) marks.push('attn_dominant');
+  if (row.kv_dominant) marks.push('KV 主导');
+  if (row.exceeds_model_max_ctx) marks.push('超过模型 max_ctx');
+  if (row.prefill_bound) marks.push('P ' + String(row.prefill_bound));
+  if (row.decode_bound) marks.push('D ' + String(row.decode_bound));
+  if (row.prefill_tok_s != null) marks.push('prefill ' + num(row.prefill_tok_s) + ' tok/s');
+  if (row.decode_tok_s != null) marks.push(num(row.decode_tok_s) + ' tok/s');
+  if (row.prefill_attn_ms != null) marks.push('注意力 ' + num(row.prefill_attn_ms) + ' ms');
+  if (row.prefill_gemm_ms != null) marks.push('GEMM ' + num(row.prefill_gemm_ms) + ' ms');
+  if (row.prefill_ffn_share_pct != null) marks.push('FFN ' + cxPct(row.prefill_ffn_share_pct));
+  if (row.prefill_gemm_share_pct != null) marks.push('GEMM 份额 ' + cxPct(row.prefill_gemm_share_pct));
+  if (row.kv_bytes != null) marks.push('KV ' + num(row.kv_bytes) + ' B');
+  if (row.kv_bytes_per_tok != null) marks.push(num(row.kv_bytes_per_tok) + ' B/tok');
+  if (row.kv_traffic_bytes != null) marks.push('KV 流量 ' + num(row.kv_traffic_bytes) + ' B');
+  if (row.weight_traffic_bytes != null) marks.push('权重流量 ' + num(row.weight_traffic_bytes) + ' B');
+  if (row.hbm_need_gib != null) marks.push('HBM 需求 ' + num(row.hbm_need_gib) + ' GiB');
+  if (row.hbm_cap_gib != null) marks.push('HBM 容量 ' + num(row.hbm_cap_gib) + ' GiB');
+  if (row.ctx != null) marks.push('ctx ' + cxIntText(row.ctx));
+  if (row.batch != null) marks.push('batch ' + cxIntText(row.batch));
+  if (row.out_len != null) marks.push('输出 ' + cxIntText(row.out_len));
+  if (row.gen_len != null) marks.push('gen_len ' + cxIntText(row.gen_len));
+  if (row.error) marks.push(String(row.error));
+  const warns = cxList(row.warnings);
+  if (warns.length) marks.push(warns.map((w) => String(w)).join(' / '));
+  return marks;
+}
+function cxSweepTable(rows, homePrompt) {
+  const body = cxList(rows).map((row) => h('tr', { class: cxSweepClass(row, homePrompt) },
+    h('td', { class: 'l' }, cxIntText(row.prompt_len)),
+    h('td', {}, num(row.ttft_ms) + ' ms'),
+    h('td', {}, cxPct(row.prefill_attn_share_pct)
+      + (row.attn_dominant ? ' · attn_dominant' : '')),
+    h('td', {}, num(row.tpot_ms) + ' ms'),
+    h('td', {}, num(row.kv_gib) + ' GiB'),
+    h('td', {}, cxPct(row.kv_share_of_decode_traffic_pct)),
+    h('td', {}, cxPct(row.hbm_util_pct)
+      + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')),
+    h('td', { class: 'l' }, cxSweepMarks(row, homePrompt).map((lab) => h('span', { class: 'badge' }, lab)))));
+  return [h('thead', {}, h('tr', {},
+    ['上下文', 'TTFT', '注意力份额', 'TPOT', 'KV GiB', 'KV 流量份额', 'HBM 利用率', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 7 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function cxSweepChart(rows, homePrompt, attnX, kvX, fitX) {
+  const pts = cxList(rows).filter((row) => row && isFinite(row.prompt_len) && row.prompt_len > 0);
+  if (!pts.length) return h('div', { class: 'empty' }, '无扫描数据');
+  const W = 760, H = 280, P = { l: 64, r: 24, t: 36, b: 52 };
+  const n = pts.length;
+  const bw = (W - P.l - P.r) / Math.max(1, n);
+  const ttft = pts.map((row) => row.ttft_ms).filter((v) => isFinite(v));
+  const yMax = (Math.max.apply(null, ttft.concat([0])) * 1.12) || 1;
+  const Y = (v) => H - P.b - (Math.max(0, Math.min(v, yMax)) / yMax) * (H - P.t - P.b);
+  const svg = cxSvg('svg', {
+    viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+    'font-family': 'ui-sans-serif, system-ui, sans-serif',
+    style: 'shape-rendering:geometricPrecision',
+  });
+  svg.append(cxSvg('title', {}, '上下文长度扫描：TTFT、注意力主导与 HBM 边界'));
+  svg.append(cxSvg('text', { x: P.l, y: 16, fill: '#f59e0b', 'font-size': 11 }, '黄 注意力主导'));
+  svg.append(cxSvg('text', { x: P.l + 96, y: 16, fill: '#3d9cf0', 'font-size': 11 }, '蓝 场景基线'));
+  svg.append(cxSvg('text', { x: P.l + 184, y: 16, fill: '#f87171', 'font-size': 11 }, '红 OOM / SLA 未过'));
+  svg.append(cxSvg('line', { x1: P.l, y1: H - P.b, x2: W - P.r, y2: H - P.b, stroke: '#2e3f55' }));
+  for (let i = 0; i <= 4; i++) {
+    const ys = (yMax * i) / 4;
+    svg.append(cxSvg('line', { x1: P.l, x2: W - P.r, y1: Y(ys), y2: Y(ys), stroke: '#1f2b3b' }));
+    svg.append(cxSvg('text', { x: P.l - 6, y: Y(ys) + 4, 'text-anchor': 'end', fill: '#8fa3b8', 'font-size': 11 }, num(ys)));
+  }
+  pts.forEach((row, i) => {
+    const x = P.l + i * bw;
+    const isBase = homePrompt != null && row.prompt_len === homePrompt;
+    const j = isFinite(row.ttft_ms) ? row.ttft_ms : 0;
+    const y = Y(j);
+    const fill = (row.feasible === false || row.fits_hbm === false || row.sla_ok === false) ? '#7f1d1d'
+      : (row.attn_dominant ? '#f59e0b' : (isBase ? '#3d9cf0' : '#67e8f9'));
+    const rect = cxSvg('rect', {
+      x: x + 6, y: y, width: Math.max(6, bw - 12), height: Math.max(2, H - P.b - y),
+      fill: fill,
+      stroke: isBase ? '#93c5fd' : '#1f2b3b',
+      'stroke-width': isBase ? 2 : 1,
+    });
+    const tip = 'prompt ' + cxIntText(row.prompt_len)
+      + ' · TTFT ' + num(row.ttft_ms) + ' ms'
+      + ' · 注意力 ' + cxPct(row.prefill_attn_share_pct)
+      + (row.attn_dominant ? ' · attn_dominant' : '')
+      + ' · TPOT ' + num(row.tpot_ms) + ' ms'
+      + ' · KV ' + num(row.kv_gib) + ' GiB'
+      + ' · KV 流量 ' + cxPct(row.kv_share_of_decode_traffic_pct)
+      + ' · HBM ' + cxPct(row.hbm_util_pct)
+      + (row.fits_hbm ? ' · fits_hbm' : ' · OOM')
+      + (row.sla_ok ? ' · SLA 通过' : ' · SLA 未过')
+      + (isBase ? ' · 场景基线' : '')
+      + (attnX != null && row.prompt_len >= attnX ? ' · 过注意力交叉' : '')
+      + (kvX != null && row.prompt_len >= kvX ? ' · 过 KV 交叉' : '')
+      + (fitX != null && row.prompt_len > fitX ? ' · 过 HBM 上限' : '');
+    rect.append(cxSvg('title', {}, tip));
+    svg.append(rect);
+    if (row.feasible === false || row.fits_hbm === false || row.sla_ok === false) {
+      svg.append(cxCross(x + bw / 2, H - P.b - 8, '#f87171'));
+    }
+    svg.append(cxSvg('text', {
+      x: x + bw / 2, y: H - P.b + 16, 'text-anchor': 'middle',
+      fill: isBase ? '#93c5fd' : '#8fa3b8', 'font-size': 10,
+    }, cxIntText(row.prompt_len)));
+  });
+  svg.append(cxSvg('text', {
+    x: W / 2, y: H - 4, 'text-anchor': 'middle', fill: '#8fa3b8', 'font-size': 11,
+  }, '上下文长度（柱高为 TTFT ms；悬停看注意力份额、TPOT、KV 与 HBM）'));
+  return svg;
+}
+function cxMarkText(mk) {
+  if (!mk) return '—';
+  return 'TTFT ' + num(mk.ttft_ms) + ' ms'
+    + ' · TPOT ' + num(mk.tpot_ms) + ' ms'
+    + ' · 注意力 ' + cxPct(mk.prefill_attn_share_pct)
+    + ' · KV ' + num(mk.kv_gib) + ' GiB'
+    + (mk.fits_hbm ? ' · fits_hbm' : ' · OOM')
+    + (mk.attn_dominant ? ' · attn_dominant' : '')
+    + (mk.kv_dominant ? ' · KV 主导' : '');
+}
+function cxCmpClass(cmp, homeModel) {
+  const bits = [];
+  const sweep = cxList(cmp.context_sweep);
+  if (sweep.some((row) => row.fits_hbm === false || row.oom)) bits.push('oom');
+  if (homeModel && cmp.model_id === homeModel) bits.push('home');
+  return bits.join(' ') || null;
+}
+function cxCmpMarks(cmp) {
+  const marks = [];
+  if (cmp.arch) marks.push(cxArch(cmp.arch));
+  if (cmp.moe) marks.push('MoE');
+  else marks.push('稠密');
+  if (cmp.model_max_ctx != null) marks.push('max_ctx ' + cxIntText(cmp.model_max_ctx));
+  const xo = cmp.crossovers || {};
+  if (xo.attn_crossover_tokens != null) marks.push('注意力交叉 ' + cxIntText(xo.attn_crossover_tokens));
+  if (xo.kv_crossover_tokens != null) marks.push('KV 交叉 ' + cxIntText(xo.kv_crossover_tokens));
+  if (xo.max_fit_context_tokens != null) marks.push('HBM 上限 ' + cxIntText(xo.max_fit_context_tokens));
+  if (xo.max_sla_context_tokens != null) marks.push('SLA 上限 ' + cxIntText(xo.max_sla_context_tokens));
+  if (xo.max_batch_at_longest_context != null) {
+    marks.push('最长点最大 batch ' + cxIntText(xo.max_batch_at_longest_context));
+  }
+  if (xo.search_hi_tokens != null) marks.push('搜索上界 ' + cxIntText(xo.search_hi_tokens));
+  if (xo.longest_scanned_tokens != null) marks.push('最长扫描 ' + cxIntText(xo.longest_scanned_tokens));
+  return marks;
+}
+function cxCmpTable(rows, homeModel) {
+  const list = cxList(rows);
+  if (!list.length) {
+    return [h('thead', {}, h('tr', {},
+      ['模型', '架构', '注意力交叉', 'KV 交叉', 'HBM 上限', '32K / 128K / 256K', '标记']
+        .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+    h('tbody', {}, h('tr', {}, h('td', { class: 'l', colspan: 7 }, '未启用跨架构对比')))];
+  }
+  const body = list.map((cmp) => {
+    const xo = cmp.crossovers || {};
+    const marks = cmp.marks || {};
+    const mk32 = marks['32768'];
+    const mk128 = marks['131072'];
+    const mk256 = marks['262144'];
+    return h('tr', { class: cxCmpClass(cmp, homeModel) },
+      h('td', { class: 'l' }, cmp.model_id || '—'),
+      h('td', {}, cxArch(cmp.arch)),
+      h('td', {}, xo.attn_crossover_tokens == null ? '—' : (cxIntText(xo.attn_crossover_tokens) + ' tok')),
+      h('td', {}, xo.kv_crossover_tokens == null ? '—' : (cxIntText(xo.kv_crossover_tokens) + ' tok')),
+      h('td', {}, xo.max_fit_context_tokens == null ? '—' : (cxIntText(xo.max_fit_context_tokens) + ' tok')),
+      h('td', { class: 'l' },
+        '32K ' + cxMarkText(mk32) + ' · 128K ' + cxMarkText(mk128) + ' · 256K ' + cxMarkText(mk256)),
+      h('td', { class: 'l' }, cxCmpMarks(cmp).map((lab) => h('span', { class: 'badge' }, lab))));
+  });
+  return [h('thead', {}, h('tr', {},
+    ['模型', '架构', '注意力交叉', 'KV 交叉', 'HBM 上限', '32K / 128K / 256K', '标记']
+      .map((x, i) => h('th', { class: i === 0 || i === 6 ? 'l' : '' }, x)))),
+  h('tbody', {}, body)];
+}
+function cxRecs(rows) {
+  const list = cxList(rows);
+  if (!list.length) return h('div', { class: 'empty' }, '暂无选型建议');
+  return h('ul', {}, list.map((rec) => h('li', {},
+    (rec.kind ? ('[' + rec.kind + '] ') : '')
+      + (rec.text || '—')
+      + (rec.wall ? (' · ' + cxWall(rec.wall)) : '')
+      + (rec.lever ? (' · ' + cxLever(rec.lever)) : '')
+      + (rec.tokens == null ? '' : (' · ' + cxIntText(rec.tokens) + ' tok')))));
+}
+async function runInsightContext() {
+  const v0 = S.ver;
+  const lensEl = $('ins-ctx-lens');
+  const tpotEl = $('ins-ctx-tpot');
+  const ttftEl = $('ins-ctx-ttft');
+  const cmpEl = $('ins-ctx-compare');
+  const modelsEl = $('ins-ctx-models');
+  const lens = cxReadInts(lensEl, 1, CX_SERVING_MAX, 64);
+  const tpot = cxReadOptFloat(tpotEl, 0, CX_SLA_MAX);
+  const ttft = cxReadOptFloat(ttftEl, 0, CX_SLA_MAX);
+  const mode = cmpEl ? String(cmpEl.value || '') : '';
+  let compare = null;
+  let models = null;
+  if (mode === 'default') compare = true;
+  if (mode === 'custom') {
+    models = cxReadModels(modelsEl);
+    if (models === undefined || models === null) {
+      $('ins-ctx-status').textContent = '错误：自定义对比须填写 1 到 16 个模型 id';
+      $('ins-ctx-status').dataset.done = '1';
+      return;
+    }
+  }
+  if (lens === undefined || tpot === undefined || ttft === undefined) {
+    $('ins-ctx-status').textContent = '错误：上下文长度网格和 SLA 须合法';
+    $('ins-ctx-status').dataset.done = '1';
+    return;
+  }
+  $('ins-ctx-status').textContent = '计算中（长上下文与注意力架构缩放）…';
+  delete $('ins-ctx-status').dataset.done;
+  try {
+    const r = await track(req('insight_context', '/api/insight_context', body({
+      prompt_lens: lens, max_tpot_ms: tpot, max_ttft_ms: ttft,
+      compare_models: models, compare: compare,
+    })));
+    if (!r) return;
+    const sum = r.summary || {};
+    const base = r.baseline || {};
+    const lay = r.layout || {};
+    const xo = r.crossovers || {};
+    const recs = r.recommendations || sum.recommendations || [];
+    const bits = [
+      r.summary_zh || sum.summary_zh || sum.recommendation || sum.headline || '—',
+      (r.model_id || '—') + (r.moe ? ' · MoE' : ' · 稠密') + ' · ' + cxArch(r.arch || sum.arch),
+      (r.chip || '—') + ' · ' + cxIntText(r.n_chips) + ' 芯片 · 映射 ' + (r.mapping || '—'),
+      '布局 TP' + cxIntText(lay.tp) + ' PP' + cxIntText(lay.pp) + ' EP' + cxIntText(lay.ep) + ' DP' + cxIntText(lay.dp),
+      'batch ' + cxIntText(r.batch) + ' · ctx ' + cxIntText(r.ctx)
+        + ' · prompt ' + cxIntText(r.prompt)
+        + (r.prompt_len == null ? '' : (' · prompt_len ' + cxIntText(r.prompt_len)))
+        + ' · 输出 ' + cxIntText(r.output_len != null ? r.output_len : r.out_len)
+        + (r.gen_len == null ? '' : (' · gen_len ' + cxIntText(r.gen_len))),
+      r.model_max_ctx == null ? '模型 max_ctx —' : ('模型 max_ctx ' + cxIntText(r.model_max_ctx)),
+      (r.max_tpot_ms == null ? 'TPOT SLA 不限' : ('TPOT SLA ' + num(r.max_tpot_ms) + ' ms'))
+        + ' · ' + (r.max_ttft_ms == null ? 'TTFT SLA 不限' : ('TTFT SLA ' + num(r.max_ttft_ms) + ' ms')),
+      '上下文网格 ' + cxJoin(r.prompt_lens)
+        + (r.context_lens == null ? '' : (' · context_lens ' + cxJoin(r.context_lens))),
+      r.compare_models == null ? '未对比架构' : ('对比 ' + cxJoin(r.compare_models)),
+      '基线 prompt ' + cxIntText(base.prompt_len) + ' · ctx ' + cxIntText(base.ctx)
+        + ' · batch ' + cxIntText(base.batch)
+        + ' · 输出 ' + cxIntText(base.out_len)
+        + (base.gen_len == null ? '' : (' · gen_len ' + cxIntText(base.gen_len)))
+        + (base.feasible ? ' · 可行' : ' · 不可行')
+        + (base.oom ? ' · OOM' : '')
+        + (base.exceeds_model_max_ctx ? ' · 超过模型 max_ctx' : '')
+        + (base.prefill_tok_s == null ? '' : (' · prefill ' + num(base.prefill_tok_s) + ' tok/s'))
+        + (base.prefill_ffn_share_pct == null ? '' : (' · FFN ' + cxPct(base.prefill_ffn_share_pct)))
+        + (base.prefill_gemm_share_pct == null ? '' : (' · GEMM 份额 ' + cxPct(base.prefill_gemm_share_pct)))
+        + (base.prefill_bound ? (' · P ' + String(base.prefill_bound)) : '')
+        + (base.decode_bound ? (' · D ' + String(base.decode_bound)) : '')
+        + (base.kv_bytes == null ? '' : (' · KV ' + num(base.kv_bytes) + ' B'))
+        + (base.kv_bytes_per_tok == null ? '' : (' · ' + num(base.kv_bytes_per_tok) + ' B/tok'))
+        + (base.kv_traffic_bytes == null ? '' : (' · KV 流量 ' + num(base.kv_traffic_bytes) + ' B'))
+        + (base.weight_traffic_bytes == null ? '' : (' · 权重流量 ' + num(base.weight_traffic_bytes) + ' B'))
+        + (base.error ? (' · ' + String(base.error)) : '')
+        + (cxList(base.warnings).length ? (' · ' + cxList(base.warnings).map((w) => String(w)).join(' / ')) : ''),
+      '首先碰到 ' + cxWall(sum.first_wall) + ' · 杠杆 ' + cxLever(sum.highest_leverage_lever),
+      r.chips && r.chips.length ? ('芯片目录 ' + r.chips.length) : '',
+      r.basis || 'evaluate() after serving.prompt / serving.ctx replacement',
+      '评估 ' + cxIntText(r.evals) + ' 次',
+    ].filter(Boolean);
+    $('ins-ctx-summary').textContent = bits.join(' · ');
+    put($('ins-ctx-recs'), cxRecs(recs));
+    const attnX = r.attn_crossover_tokens != null ? r.attn_crossover_tokens
+      : (sum.attn_crossover_tokens != null ? sum.attn_crossover_tokens : xo.attn_crossover_tokens);
+    const kvX = r.kv_crossover_tokens != null ? r.kv_crossover_tokens
+      : (sum.kv_crossover_tokens != null ? sum.kv_crossover_tokens : xo.kv_crossover_tokens);
+    const fitX = r.max_fit_context_tokens != null ? r.max_fit_context_tokens
+      : (sum.max_fit_context_tokens != null ? sum.max_fit_context_tokens : xo.max_fit_context_tokens);
+    const slaX = r.max_sla_context_tokens != null ? r.max_sla_context_tokens
+      : (sum.max_sla_context_tokens != null ? sum.max_sla_context_tokens : xo.max_sla_context_tokens);
+    put($('ins-ctx-kpis'),
+      kpi('注意力交叉点',
+        attnX == null ? '尚未交叉' : (cxIntText(attnX) + ' tok'),
+        '基线注意力份额 ' + cxPct(sum.baseline_attn_share_pct != null
+          ? sum.baseline_attn_share_pct : base.prefill_attn_share_pct)
+          + (base.attn_dominant ? ' · 基线已 attn_dominant' : ' · 基线尚未主导')
+          + (base.prefill_attn_ms == null ? '' : (' · ' + num(base.prefill_attn_ms) + ' ms'))
+          + (base.prefill_gemm_ms == null ? '' : (' · GEMM ' + num(base.prefill_gemm_ms) + ' ms'))
+          + (base.ttft_ms == null ? '' : (' · TTFT ' + num(base.ttft_ms) + ' ms')),
+        attnX == null ? '' : 'warn'),
+      kpi('KV 交叉点',
+        kvX == null ? '尚未交叉' : (cxIntText(kvX) + ' tok'),
+        '基线 KV ' + num(sum.baseline_kv_gib != null ? sum.baseline_kv_gib : base.kv_gib) + ' GiB'
+          + (base.kv_share_of_decode_traffic_pct == null ? ''
+            : (' · 流量份额 ' + cxPct(base.kv_share_of_decode_traffic_pct)))
+          + (base.kv_dominant ? ' · 基线 KV 主导' : ' · 基线权重流量更大')
+          + (base.tpot_ms == null ? '' : (' · TPOT ' + num(base.tpot_ms) + ' ms'))
+          + (base.decode_tok_s == null ? '' : (' · ' + num(base.decode_tok_s) + ' tok/s')),
+        kvX == null ? '' : 'warn'),
+      kpi('HBM 最长上下文',
+        fitX == null ? '当前 batch 放不下' : (cxIntText(fitX) + ' tok'),
+        (base.fits_hbm ? '基线 fits_hbm' : '基线 OOM')
+          + (base.hbm_util_pct == null ? '' : (' · HBM ' + cxPct(base.hbm_util_pct)))
+          + (base.hbm_need_gib == null ? '' : (' · 需求 ' + num(base.hbm_need_gib) + ' GiB'))
+          + (base.hbm_cap_gib == null ? '' : (' / ' + num(base.hbm_cap_gib) + ' GiB'))
+          + (xo.max_batch_at_longest_context == null && sum.max_batch_at_longest_context == null ? ''
+            : (' · 最长点最大 batch '
+              + cxIntText(sum.max_batch_at_longest_context != null
+                ? sum.max_batch_at_longest_context : xo.max_batch_at_longest_context))),
+        fitX == null || base.fits_hbm === false ? 'warn' : 'good'),
+      kpi('SLA 上限',
+        slaX == null ? ((r.max_tpot_ms == null && r.max_ttft_ms == null) ? '未设 SLA' : '无可行点')
+          : (cxIntText(slaX) + ' tok'),
+        (r.max_tpot_ms == null ? 'TPOT 不限' : ('TPOT ≤ ' + num(r.max_tpot_ms) + ' ms'))
+          + ' · ' + (r.max_ttft_ms == null ? 'TTFT 不限' : ('TTFT ≤ ' + num(r.max_ttft_ms) + ' ms'))
+          + (base.sla_ok === false ? ' · 基线未过 SLA' : ' · 基线 SLA 通过')
+          + (xo.search_hi_tokens == null ? '' : (' · 搜索上界 ' + cxIntText(xo.search_hi_tokens)))
+          + (xo.longest_scanned_tokens == null ? '' : (' · 最长扫描 ' + cxIntText(xo.longest_scanned_tokens))),
+        slaX == null && (r.max_tpot_ms != null || r.max_ttft_ms != null) ? 'warn' : ''));
+    put($('ins-ctx-chart'), cxSweepChart(r.context_sweep, r.prompt, attnX, kvX, fitX));
+    put($('ins-ctx-tbl'), cxSweepTable(r.context_sweep, r.prompt));
+    put($('ins-ctx-cmp'), cxCmpTable(r.arch_comparison, r.model_id));
+    $('ins-ctx-status').textContent = '完成 · ' + (r.model_id || '—') + ' · '
+      + cxArch(r.arch)
+      + (attnX == null ? '' : (' · 注意力交叉 ' + cxIntText(attnX)))
+      + (kvX == null ? '' : (' · KV 交叉 ' + cxIntText(kvX)))
+      + (fitX == null ? '' : (' · HBM 上限 ' + cxIntText(fitX)))
+      + (slaX == null ? '' : (' · SLA 上限 ' + cxIntText(slaX)))
+      + staleTag(v0);
+    $('ins-ctx-status').dataset.done = '1';
+  } catch (e) {
+    const raw = e && e.message ? e.message : String(e);
+    $('ins-ctx-status').textContent = '错误：' + cxErrText(raw);
+    $('ins-ctx-status').dataset.done = '1';
+  }
+}
+
 /* 0.276: real-time streams per card vs SLC size (/api/insight_speech_streams) */
 const SPS_OUT = ['moshiko-7b', 'moshika-7b', 'kimi-audio-7b-instruct', 'kimi-audio-7b', 'step-audio-2-mini', 'step-audio-2-mini-base', 'step-audio-2-mini-think', 'qwen2.5-omni-7b', 'qwen2.5-omni-3b', 'qwen3-omni-30b-a3b', 'moss-tts', 'cosyvoice2-0.5b',
   'fun-cosyvoice3-0.5b-2512', 'fireredtts3-base', 'drama-3', 'ming-3.0-tts-tiny', 'ming-3.0-tts-0.5b', 'ming-omni-tts-0.5b',
@@ -7662,6 +8151,7 @@ function paintPanel() {
   syncPdInputs();
   syncSramInputs();
   syncPowerTcoInputs();
+  syncContextInputs();
 }
 // metric cards: notes clamp to 3 lines; a card whose note overflows gets an expand toggle (full text also on hover)
 function markKpis() {
@@ -7963,6 +8453,7 @@ async function init() {
   syncPdInputs();
   syncSramInputs();
   syncPowerTcoInputs();
+  syncContextInputs();
 
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) activate(b.dataset.tab); });
   $('honesty-chip').addEventListener('click', () => activate('about'));
@@ -8019,6 +8510,12 @@ async function init() {
   $('ins-pt-life').addEventListener('input', () => { $('ins-pt-life').dataset.touched = '1'; });
   $('ins-pt-tpot').addEventListener('input', () => { $('ins-pt-tpot').dataset.touched = '1'; });
   $('ins-pt-ttft').addEventListener('input', () => { $('ins-pt-ttft').dataset.touched = '1'; });
+  $('ins-ctx-run').addEventListener('click', runInsightContext);   // 0.565
+  $('ins-ctx-lens').addEventListener('input', () => { $('ins-ctx-lens').dataset.touched = '1'; });
+  $('ins-ctx-tpot').addEventListener('input', () => { $('ins-ctx-tpot').dataset.touched = '1'; });
+  $('ins-ctx-ttft').addEventListener('input', () => { $('ins-ctx-ttft').dataset.touched = '1'; });
+  $('ins-ctx-compare').addEventListener('change', () => { $('ins-ctx-compare').dataset.touched = '1'; });
+  $('ins-ctx-models').addEventListener('input', () => { $('ins-ctx-models').dataset.touched = '1'; });
   $('ins-slc-cmp').addEventListener('click', () => runInsightSlc(true));
   for (const f of ['csv', 'json']) { $('ins-exp-' + f).addEventListener('click', () => doExport('ins', f)); $('ins-path-exp-' + f).addEventListener('click', () => doExport('ins-path', f)); }
   fillSweepPaths();

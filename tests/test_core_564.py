@@ -194,7 +194,7 @@ def _walk_family(obj, hits):
 
 
 def test_version_catalog_and_tables():
-    assert __version__ == "0.564.0"
+    assert __version__ == "0.565.0"
     assert _WIDTH_24T == 2072576
     assert _WIDTH_397 == 675840
     assert _WIDTH_122 == 442368
